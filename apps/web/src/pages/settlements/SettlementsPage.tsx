@@ -705,20 +705,19 @@ export function SettlementsPage() {
         */}
         <div className="tf">
           <span>共 {rows.length} 条</span>
-          {(pageIndex > 0 || nextCursor !== null) && (
-            <BatchPager
-              batch={pageIndex + 1}
-              hasPrev={pageIndex > 0}
-              hasNext={nextCursor !== null}
-              onPrev={() => setPageIndex((index) => Math.max(0, index - 1))}
-              onNext={() => {
-                if (!nextCursor) return;
-                setCursors((items) => [...items.slice(0, pageIndex + 1), nextCursor]);
-                setPageIndex((index) => index + 1);
-              }}
-              label="结算单分批翻页"
-            />
-          )}
+          {/* 分页条始终画（照稿子），单个批次时两个箭头置灰、位置不动；理由同 N 页 */}
+          <BatchPager
+            batch={pageIndex + 1}
+            hasPrev={pageIndex > 0}
+            hasNext={nextCursor !== null}
+            onPrev={() => setPageIndex((index) => Math.max(0, index - 1))}
+            onNext={() => {
+              if (!nextCursor) return;
+              setCursors((items) => [...items.slice(0, pageIndex + 1), nextCursor]);
+              setPageIndex((index) => index + 1);
+            }}
+            label="结算单分批翻页"
+          />
         </div>
       </div>
 

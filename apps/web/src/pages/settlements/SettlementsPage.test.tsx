@@ -267,7 +267,9 @@ describe('结算单 C 页面', () => {
   it('游标分页只给「上一批 / 下一批」，不画页码（C 单 ListQuery 没有 page/sort）', () => {
     const html = renderPage(seedClient({ me: FULL, orders: [ORDER] }));
 
-    expect(html).not.toContain('下一批');
+    // 分页条始终画（照稿子），单批时两个箭头置灰；契约没有 page / sort，所以不画页码与排序
+    expect(html).toContain('第 1 批');
+    expect(html).toContain('aria-label="下一批" title="下一批" disabled=""');
     expect(html).not.toContain('data-sort');
   });
 
