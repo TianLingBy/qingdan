@@ -7,7 +7,7 @@
 
 | 文件 | 看什么 |
 | --- | --- |
-| `parity-audit.md` | 机器逐块对照的方法与六页结果（132 项分类：一致 / 数据依赖 / 已登记 / 真不一致） |
+| `parity-audit.md` | 机器逐块对照的方法与结果：**列表**六页 132 项（一致 / 数据依赖 / 已登记 / 真不一致）+ **详情**五页 × 8 块（有 / 已登记 / 等后端 / 缺） |
 | `decisions.md` | **待拍板清单 D1–D8** —— 重做期间遇到的所有「不是我能单方面定」的口径问题 |
 
 ## 六页
@@ -15,11 +15,14 @@
 | 页 | 记录 | 截图（1440×1000 同宽） | PR | 与稿子的差别 |
 | --- | --- | --- | --- | --- |
 | 采购单 A（样板） | `purchase.md` | `purchase-{before,after,proto}.png` + `purchase-after-detail.png` | #481 | 少「导出 CSV」（#425 本期不接） |
-| 加工单 B | `processing.md` | `processing-{before,after,proto}.png` | #482 | 表头不可排序（契约无 sort） |
+| 加工单 B | `processing.md` | `processing-{before,after,proto}.png` + `processing-after-detail.png` | #482 | 表头不可排序（契约无 sort） |
 | 销售单 E | `sales.md` | `sales-{before,after,proto}.png` + `sales-after-detail.png` | #490 | 少「毛利率」列、少「待审批」片（均登记 waiver） |
 | 内部交易单 N | `internal.md` | `internal-{before,after,proto}.png` + `internal-after-detail.png` | #491 | 表头不可排序（契约无 sort） |
 | 结算单 C | `settlement.md` | `settlement-{before,after,proto}.png` + `settlement-after-detail.png` | #493 | 多「提成比例配置」按钮（唯一入口）、不可排序 |
 | 冲正单据 R/S/I | `reversals.md` | `reversals-{after,proto}.png` | #494（同 PR） | **三栏只读 vs 同页分栏 + 表格**，见 D6 |
+
+`*-after-detail.png` 是**点开一行之后**的样子（详情面板已滚到顶），五张分别停在五个不同的当前站：
+A「进行中」/ B「进行中」/ E「已完成」/ N「在途」/ C「待确认」，用来验状态轨道。
 
 ## 复跑
 
@@ -33,7 +36,12 @@ pnpm -C apps/web dev --port 5173 &                # Web :5173
 # 无头 Chrome --remote-debugging-port=9222，然后跑四个种子脚本
 node .tmp/e2e-v013/seed-purchase.mjs && node .tmp/e2e-v013/seed-processing.mjs \
   && node .tmp/e2e-v013/seed-sales.mjs && node .tmp/e2e-v013/seed-trade.mjs
-node tools/ui-parity/audit-pages.mjs
+node .tmp/e2e-v013/confirm-one-settlement.mjs     # C 页要一张「已结算」的才有个头
+node tools/ui-parity/audit-pages.mjs              # 列表：六页 × 22 项
+node tools/ui-parity/audit-detail.mjs             # 详情：五页 × 8 块
+
+# 3. 重拍详情图（<页> 可选 purchase|processing|sales|internal|settlement，第二个参数按状态挑行）
+node .tmp/e2e-v013/shoot-detail-redo.mjs purchase 进行中
 ```
 
 ## 一份页面记录里都有什么
