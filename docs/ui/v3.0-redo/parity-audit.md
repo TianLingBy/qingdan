@@ -86,5 +86,81 @@
 稿子详情的「流转记录」是一段时间线（谁在什么时候做了什么）。本仓取不到：
 `GET /api/v1/audit-logs` 的查询参数只有 `PageQuerySchema`（cursor / limit），
 **没有 `objectType` / `objectId` 过滤**，所以拿不到「这一张单」的日志；
-单据详情契约里也没有内嵌时间线。要补得动 `apps/api`，本批不动 —— 已登记在
-`docs/ui/v3.0-redo/settlement.md` 与各页「有意差异」里。
+单据详情契约里也没有内嵌时间线。要补得动 `apps/api`，本批不动 —— 已登记在`docs/ui/v3.0-redo/settlement.md` 与各页「有意差异」里。
+
+---
+
+# 另一半：详情面板（`audit-detail.mjs`）
+
+- 脚本：`tools/ui-parity/audit-detail.mjs`（同样只读 DOM，不进 CI）
+- 复跑：`node tools/ui-parity/audit-detail.mjs`（单页结果落 `.tmp/e2e-v013/audit-detail.json`）
+- 结果快照（五页 × 8 块 = 40 项）：**未登记的不一致 0** · 已登记 3 · 等后端 1（流转记录，五页共 5 行）
+
+## 它量什么
+
+稿子点一行开的是右侧抽屉 `#drawer`，我们点一行开的是列表下方的内联卡片 `section.card.detail`。
+两边**形态本来就不同**（D7 待拍板），所以这里不算像素，只算**有没有这块、块里有几条**：
+
+| 块 | 稿子侧 | 实现侧 |
+| --- | --- | --- |
+| 单据信息 | `.dl dt` | `.dl dt` |
+| 行明细 | `.ln thead th` / `.ln tfoot` | 同 |
+| 状态轨道 | `.track .stp` | 同 |
+| 流转记录 | `.tl li` | `.tl li`（待后端，见上节） |
+| 主动作 | `.act-g .act b` | `.detail-tools button:not(.btn-ghost)` + `.detail-acts button:not(.act-end)` |
+| 动作旁的原因小字 | `.act small` | `.detail-acts .detail-why` |
+| 次级动作 | `.sub-acts button` | `.detail-acts button.act-end` |
+
+判四态：**有** / **已登记**（有意不同）/ **等后端** / **缺**（未登记，要动手）；
+外加「不适用」——两边都没有的块（结算单的动作小字就属这类）。
+
+## 第一轮跑出来两个「缺」，其实是脚本自己写错了
+
+第一版实现侧把 `subActs` 直接写成 `subActs: []`，又把主动作只取 `.detail-acts button`。
+于是报出「五页次级动作全缺」「结算单主动作全缺」——**假警报**，会白改一遍页面。真实原因是：
+
+- 我们的次级动作是**底部动作行里带 `.act-end` 的那个**（`取消采购单` 这类危险 / 收尾动作推到右边），
+  不是稿子那种独立的 `.sub-acts` 一行；
+- 结算单的 `确认结算` / `撤销结算` 在**页头工具区 `.detail-tools`**（页级动作），底部没有动作行；
+- `关闭` 按钮每个详情都有且是 `.btn-ghost`，不能算进动作。
+
+改成上表的取法后，五页次级动作都能量到（`取消采购单` / `取消加工单` / `取消销售单` / `取消单据`），
+结算单主动作量到 `确认结算`。**教训：审计脚本报「缺」之前，先确认选择器认的是本仓的 DOM，不是稿子的类名。**
+
+## 第一轮的真发现：五页详情全缺「状态轨道」
+
+这是唯一一处真的漏项，已补：
+
+- `apps/web/src/components/OrderDetailUI.tsx` 新增 `DetailTrack({ steps, current })`，
+  2px 连接线用 `::before`、圆点用 `::after`，照 `design/v3.0/index.html:297–303`；
+- `apps/web/src/styles/app-v30.css` §8.1b 补 `.track` / `.stp`（`.done` / `.cur`），颜色走 `--v30-*` 令牌；
+- A / B / E / N 各补 `*_STEPS` 常量（`进行中 → 在途|已发货 → 已完成`），C 补两站 `待确认 → 已结算`；
+- **支路终态不画 `cur`**：`已取消` / `已驳回` 不在主流程上，整条灰掉 —— 画成「走到已取消」
+  会让人以为它是正常终点（与 D9 状态机一致：`cancel` 不接在 `transit` 后面）。这条由
+  `components/OrderDetailUI.test.tsx` 的 7 条用例钉死。
+
+复跑结果：五页「状态轨道」全部 `有`，站点串与稿子逐字相同（销售单的中间站是 **已发货**，不是在途）。
+
+## 剩下两处已登记
+
+| 页 / 块 | 判 | 理由 |
+| --- | --- | --- |
+| 结算单 C · 行明细列 / 合计行 | 已登记（有意不同） | C 单是计算与结算凭证，不重复列商品明细，以来源 E / N 单为准（详情 note 里已写明） |
+| 采购单 A · 动作旁的原因小字 | 已登记（数据依赖） | 点开的是「进行中」单，没有点不动的动作就没有原因小字；B / E / N 点到的首行是终态单才有 |
+| 五页 · 流转记录 | 等后端 | 见上一节：`audit-logs` 没有 `objectType` / `objectId` 过滤 |
+
+## 改后截图
+
+`docs/ui/v3.0-redo/<页>-after-detail.png`（1440×1000，与列表三图同宽，详情面板已滚到顶）：
+
+| 文件 | 打开的单 | 轨道上的当前站 |
+| --- | --- | --- |
+| `purchase-after-detail.png` | A-0001-20261128-0004 | 进行中 |
+| `processing-after-detail.png` | B-0001-20261128-0001 | 进行中 |
+| `sales-after-detail.png` | E-0001-20261128-0005 | 已完成（前两站已走过，整条线变深） |
+| `internal-after-detail.png` | N-0001-20261128-0003 | 在途 |
+| `settlement-after-detail.png` | C-0001-20261128-0003 | 待确认（两站） |
+
+采购 / 加工两页的详情里「单据信息」在明细表**下方**（先看货、再看单头），
+这一点与稿子的抽屉相反 —— 属于 D7 的形态分歧，等拍板时一起定，不单独改。
+

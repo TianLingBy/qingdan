@@ -504,3 +504,35 @@ describe('开单现场建档（D100）', () => {
     expect(html).toContain('value="宏发五金"');
   });
 });
+
+/**
+ * 状态轨道（v3.0 稿子 `.track` / `.stp`，`design/v3.0/index.html:297–303`）。
+ *
+ * 组件本身的分支由 `components/OrderDetailUI.test.tsx` 管；这里只守「这一页接对了线」：
+ * 站点串用采购单自己的三站，「已取消」不许被画成走到某一站。
+ */
+describe('采购单详情：状态轨道', () => {
+  it('进行中：「进行中」是当前站，在途 / 已完成还没到', () => {
+    const html = renderDetail({ status: '进行中' });
+
+    expect(html).toContain('aria-label="单据流程"');
+    expect(html).toContain('role="listitem" class="stp cur" aria-current="step">进行中');
+    expect(html).toContain('>在途</div>');
+    expect(html).toContain('>已完成</div>');
+  });
+
+  it('在途：前一站标 done', () => {
+    const html = renderDetail({ status: '在途' });
+
+    expect(html).toContain('role="listitem" class="stp done">进行中');
+    expect(html).toContain('role="listitem" class="stp cur" aria-current="step">在途');
+  });
+
+  it('已取消：取消是支路终态，轨道整条不标当前站', () => {
+    const html = renderDetail({ status: '已取消' });
+
+    expect(html).toContain('aria-label="单据流程"');
+    expect(html).not.toContain('stp cur');
+    expect(html).not.toContain('aria-current');
+  });
+});

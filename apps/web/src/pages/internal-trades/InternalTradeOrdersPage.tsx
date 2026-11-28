@@ -26,6 +26,7 @@ import { BatchPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import {
   DetailHead,
+  DetailTrack,
   DetailMetaDot,
   DocMeta,
   DocPill,
@@ -73,6 +74,9 @@ import {
 } from './internal-trades-api';
 
 const PAGE_DESCRIPTION = '兄弟公司间调拨与往来，在途批次锁定，签收后转司（D22/D31）。';
+
+/** 状态轨道（稿子 `.track`）：在途批次锁定，签收后转司（D31）。 */
+const TRADE_STEPS = ['进行中', '在途', '已完成'] as const;
 
 const EMPTY_LINE: InternalTradeLineDraft = { productId: '', batchIds: [], qty: '1', unitPrice: '' };
 
@@ -507,6 +511,7 @@ export function DetailPanel({
         }
         onClose={onClose}
       />
+      <DetailTrack steps={TRADE_STEPS} current={order.status} />
 
       <DocMeta
         columns={4}

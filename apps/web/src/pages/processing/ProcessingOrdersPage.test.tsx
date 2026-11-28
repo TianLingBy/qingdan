@@ -656,3 +656,30 @@ describe('开单现场建档（D100）', () => {
     expect(html).not.toContain('待审核');
   });
 });
+
+/** 状态轨道：组件分支见 `components/OrderDetailUI.test.tsx`，这里只守接线。 */
+describe('加工单详情：状态轨道', () => {
+  it('进行中：「进行中」是当前站，在途 / 已完成还没到', () => {
+    const html = renderDetailPanel({ status: '进行中' });
+
+    expect(html).toContain('aria-label="单据流程"');
+    expect(html).toContain('role="listitem" class="stp cur" aria-current="step">进行中');
+    expect(html).toContain('>在途</div>');
+    expect(html).toContain('>已完成</div>');
+  });
+
+  it('在途：前一站标 done', () => {
+    const html = renderDetailPanel({ status: '在途' });
+
+    expect(html).toContain('role="listitem" class="stp done">进行中');
+    expect(html).toContain('role="listitem" class="stp cur" aria-current="step">在途');
+  });
+
+  it('已取消：取消是支路终态，轨道整条不标当前站', () => {
+    const html = renderDetailPanel({ status: '已取消' });
+
+    expect(html).toContain('aria-label="单据流程"');
+    expect(html).not.toContain('stp cur');
+    expect(html).not.toContain('aria-current');
+  });
+});

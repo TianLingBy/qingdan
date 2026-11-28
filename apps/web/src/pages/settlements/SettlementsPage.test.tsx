@@ -299,3 +299,26 @@ describe('结算单 C 页面', () => {
     expect(html).not.toContain('不可冲正、不可取消');
   });
 });
+
+/**
+ * 状态轨道：组件分支见 `components/OrderDetailUI.test.tsx`，这里只守接线。
+ *
+ * 结算单只有两站（`待确认 / 已结算`，D19），别照抄单据框架的三站流程。
+ */
+describe('结算单详情：状态轨道', () => {
+  it('待确认：两站，当前站是「待确认」', () => {
+    const html = renderDetail('待确认');
+
+    expect(html).toContain('aria-label="单据流程"');
+    expect(html).toContain('role="listitem" class="stp cur" aria-current="step">待确认');
+    expect(html).toContain('>已结算</div>');
+    expect(html.match(/role="listitem"/g)).toHaveLength(2);
+  });
+
+  it('已结算：前一站标 done，当前站是「已结算」', () => {
+    const html = renderDetail('已结算');
+
+    expect(html).toContain('role="listitem" class="stp done">待确认');
+    expect(html).toContain('role="listitem" class="stp cur" aria-current="step">已结算');
+  });
+});

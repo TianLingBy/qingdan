@@ -425,3 +425,23 @@ describe('内部交易单 N 页面', () => {
     expect(html).toContain('st transit');
   });
 });
+
+/** 状态轨道：组件分支见 `components/OrderDetailUI.test.tsx`，这里只守接线。 */
+describe('内部交易单详情：状态轨道', () => {
+  it('在途：前一站标 done，当前站是「在途」', () => {
+    const html = renderDetail({ ...DETAIL, status: '在途' });
+
+    expect(html).toContain('aria-label="单据流程"');
+    expect(html).toContain('role="listitem" class="stp done">进行中');
+    expect(html).toContain('role="listitem" class="stp cur" aria-current="step">在途');
+    expect(html).toContain('>已完成</div>');
+  });
+
+  it('已取消：取消是支路终态，轨道整条不标当前站', () => {
+    const html = renderDetail({ ...DETAIL, status: '已取消' });
+
+    expect(html).toContain('aria-label="单据流程"');
+    expect(html).not.toContain('stp cur');
+    expect(html).not.toContain('aria-current');
+  });
+});
