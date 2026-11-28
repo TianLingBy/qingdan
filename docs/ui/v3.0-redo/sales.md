@@ -85,3 +85,6 @@
    形式的豁免，**每次跑都会把这条打印成 `WAIVE … —— 原因`**，不静默放行；
    一旦源码里补齐了，会打印 `NOTE … 已经对齐，请从 anchors.json 删掉这条 waiver`。
    结尾汇总也会写明「其中 N 项按 waiver 放过」。
+
+截图补拍：做 C 页时发现 `.list-card` 的文字列继承了 v0.13 的 `text-align:center`（表头比数据右偏 59px），
+已在 `app-v30.css` §9.3 统一修掉，本页 `sales-after.png` 已按修后重拍，量法见 `settlement.md`。

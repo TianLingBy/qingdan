@@ -79,3 +79,6 @@
 - `node tools/ui-parity/check.mjs 内部交易单` → **PASS**（无 waiver）
 - 稿子 vs 实现 1440×1000 `getComputedStyle` 实测八项全等
 - `apps/web` 全量测试通过（本页 41 个）
+
+截图补拍：做 C 页时发现 `.list-card` 的文字列继承了 v0.13 的 `text-align:center`（表头比数据右偏 59px），
+已在 `app-v30.css` §9.3 统一修掉，本页 `internal-after.png` 已按修后重拍，量法见 `settlement.md`。

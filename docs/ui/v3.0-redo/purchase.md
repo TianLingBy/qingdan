@@ -49,3 +49,9 @@
 `.ph` `.acts` `.grow` `.tools` `.chips` `.field` `.list-card` 内表格密度 `th.so` `tr.click` `td.r`
 
 均用已桥接的 `--v30-*` 与 `tokens-v013` 的 `--mono` / `--fs-*`，未新造令牌；`.card` / `.btn` / `.chip` / `.pager` 本体仍复用 `app-v013.css`。另外三页（B / E / N / C）会直接复用这一节，不再各拼一套。
+
+> 补记（做 C 页时发现）：这一节当时漏了**文字对齐**。v0.13 的 `thead th{text-align:center}`
+> （`app-v013.css:183`）与 `tbody td{text-align:center}`（`:184`）被 `.list-card` 继承下来，
+> 于是表头文字比下面一行的单号右偏 59px，五行看下去像整张表都错位。已在 §9.3 补
+> `text-align:left` + `.r` 右对齐，A / B / E / N / C 五页的 `*-after.png` 都已按修后重拍，
+> 量法见 `settlement.md`「本轮新增的样式底座」。

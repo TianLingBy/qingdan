@@ -16,7 +16,6 @@
 import type {
   SettlementOrder,
   SettlementOrderDetail,
-  SettlementSourceDocType,
   SettlementOrderStatus,
 } from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -25,21 +24,20 @@ import { BatchPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { DetailHead, DetailMetaDot, DocMeta, DocPill } from '../../components/OrderDetailUI';
 import { allows, type ScopeAction } from '../../lib/access';
-import { MASKED_AMOUNT, formatMoney } from '../../lib/decimal';
+import { MASKED_AMOUNT, formatMoney, formatQty } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState, type ListState } from '../../lib/list-state';
 import { describeWriteError, recoverFromStaleVersion } from '../../lib/write-error';
 import { authApi, authKeys } from '../auth/auth-api';
 import { CommissionRatesPanel } from './CommissionRatesPanel';
 import {
-  SETTLEMENT_SOURCE_LABEL,
   SETTLEMENT_STATES,
   SETTLEMENT_STATE_HINT,
   SETTLEMENT_STATE_TONE,
   commissionNote,
   confirmBlockedText,
   fetchSourceDocNo,
-  fetchSourceDocNoMap,
+  fetchSourceDocInfoMap,
   formatCommissionRate,
   formatRate,
   lossNote,
@@ -47,10 +45,10 @@ import {
   settlementsApi,
   sourceDocShort,
   sourceDocText,
+  type SourceDocInfo,
 } from './settlements-api';
 
-const PAGE_DESCRIPTION =
-  '结算凭证：毛利 = 总售价 − 总成本（D5），净毛利再扣本单相关损失（D33）；提成在确认结算时按归属人比例快照（D36）。';
+const PAGE_DESCRIPTION = '一单一成本收口。E / N 完成后自动生成，无需手工新建（D29）。';
 
 function errorText(error: unknown): string {
   return describeWriteError(error);
@@ -67,20 +65,18 @@ function formatDateTime(value: string): string {
 }
 
 /**
- * 列表用的短时间：`11-19 08:57`。
+ * 列表用的日期：`2026-11-22`（到天）。
  *
- * C 单是财务凭证，「哪天生成的」必须能一眼看到（视觉稿也有一列「日期」）；
- * 但完整年月日占宽太多，年份挪到详情面板。
+ * 稿子的「日期」列只有年月日；原来这一列是 `11-19 08:57`。C 单是财务凭证，
+ * 「哪天生成的」看日期就够，精确到分钟的时间留给详情页头。
  */
-function formatShortDateTime(value: string): string {
+function formatDateOnly(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
     timeZone: 'Asia/Shanghai',
   })
     .format(date)
@@ -102,6 +98,9 @@ function StatusBadge({ status }: { readonly status: SettlementOrderStatus }) {
     />
   );
 }
+
+/** 对接单位取不到时的占位：不拿 id 前 8 位冒充单位名。 */
+const MISSING_PARTNER = '—';
 
 /** 金额文本：无看价权限统一显示 `—`（D78），不用 0 顶替。 */
 function moneyText(value: string | null, canView: boolean): string {
@@ -126,7 +125,7 @@ interface DetailPanelProps {
   readonly onUnsettle: () => void;
 }
 
-function DetailPanel({
+export function DetailPanel({
   order,
   sourceDocNo,
   canViewPrice,
@@ -275,10 +274,11 @@ function DetailPanel({
 
 export function SettlementsPage() {
   const queryClient = useQueryClient();
+  /** 列表「负责人」列 = 提成归属人（`commissionOwnerId`），id 要换成姓名。 */
+  const employeeLabel = useEmployeeLabel();
   const me = useQuery({ queryKey: authKeys.me, queryFn: () => authApi.me(), retry: false });
 
   const [status, setStatus] = useState<'' | SettlementOrderStatus>('');
-  const [sourceDocType, setSourceDocType] = useState<'' | SettlementSourceDocType>('');
   const [keyword, setKeyword] = useState('');
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [pageIndex, setPageIndex] = useState(0);
@@ -302,16 +302,15 @@ export function SettlementsPage() {
   useEffect(() => {
     setCursors([null]);
     setPageIndex(0);
-  }, [status, sourceDocType, keyword]);
+  }, [status, keyword]);
 
   const filters = useMemo(
     () => ({
       status: status || undefined,
-      sourceDocType: sourceDocType || undefined,
       keyword: keyword.trim() || undefined,
       cursor: cursors[pageIndex] ?? null,
     }),
-    [status, sourceDocType, keyword, cursors, pageIndex],
+    [status, keyword, cursors, pageIndex],
   );
 
   const list = useQuery({
@@ -491,49 +490,55 @@ export function SettlementsPage() {
    */
   const hasE = rows.some((order) => order.sourceDocType === 'E');
   const hasN = rows.some((order) => order.sourceDocType === 'N');
-  const eDocNos = useQuery({
+  const eDocs = useQuery({
     queryKey: settlementQueryKeys.sourceDocMap('E'),
-    queryFn: () => fetchSourceDocNoMap('E'),
+    queryFn: () => fetchSourceDocInfoMap('E'),
     enabled: hasE,
     retry: false,
     staleTime: 60_000,
   });
-  const nDocNos = useQuery({
+  const nDocs = useQuery({
     queryKey: settlementQueryKeys.sourceDocMap('N'),
-    queryFn: () => fetchSourceDocNoMap('N'),
+    queryFn: () => fetchSourceDocInfoMap('N'),
     enabled: hasN,
     retry: false,
     staleTime: 60_000,
   });
-  const docNoOf = (order: SettlementOrder): string | undefined => {
-    const map = order.sourceDocType === 'E' ? eDocNos.data : nDocNos.data;
+  const docInfoOf = (order: SettlementOrder): SourceDocInfo | undefined => {
+    const map = order.sourceDocType === 'E' ? eDocs.data : nDocs.data;
     return map?.get(order.sourceDocId);
   };
 
+  /**
+   * 状态统计片（稿子 `.chip > b`）。**不画条数**：C 单走游标分页，响应没有 `total`，
+   * 这一批的条数是本批口径（与 B / N 同一处理）。
+   */
+  const statusesInPage = SETTLEMENT_STATES.filter(
+    (item) => status === item || rows.some((row) => row.status === item),
+  );
+
   return (
     <section className="page-body">
-      <div className="p-head">
+      {/* 页头照稿子 `.ph`：一行大标题 + 一行原文说明。
+          稿子这一页**右上没有按钮**（C 单不手工开、也没有导出端点），唯一留下的是
+          「提成比例配置」——它是提成域（`commission.*`）唯一入口，删了就没地方配比例，
+          所以留在右侧，列为有意差异。 */}
+      <div className="ph">
         <div>
-          <div className="eyebrow">结算单 C · 毛利与提成</div>
           <h1>结算单 C</h1>
-          <p className="sub">{PAGE_DESCRIPTION}</p>
+          <p>{PAGE_DESCRIPTION}</p>
         </div>
-        <div className="actions">
+        <div className="acts">
           {canCommission('read') ? (
             <button
               type="button"
               onClick={() => setCommissionOpen((open) => !open)}
-              className="btn btn-ghost"
+              className="btn"
+              title="提成比例按公司 + 生效日配置，确认结算时快照（D36）"
             >
               {commissionOpen ? '收起提成比例配置' : '提成比例配置'}
             </button>
           ) : null}
-          {/*
-            视觉稿这里还有「+ 新建」和「导出」两个按钮，**都没放**：
-            C 单没有 create 端点（草稿由 E / N 完成时生成，D19 / D29），
-            也没有列表导出端点（`exports.ts` 里只有 sales / purchase / inventory 三条）。
-            画出来就是点不动的假按钮。
-          */}
         </div>
       </div>
 
@@ -545,41 +550,34 @@ export function SettlementsPage() {
         />
       ) : null}
 
-      {me.data && !canViewPrice ? (
-        <p className="alert alert-warn">
-          当前身份无「看价」权限，金额与提成都显示为 <b>{MASKED_AMOUNT}</b>（D78）。
-          此时也不放开「确认结算」——看不到毛利就确认结算，等于闭眼签字。
-        </p>
-      ) : null}
-
-      {me.data && !can('approve') ? (
-        <p className="detail-why">
-          「确认结算」需要 settlement.approve（审批动作）；当前身份只能查看。
-        </p>
-      ) : null}
-
-      {me.data && canViewPrice ? (
-        <p className="detail-why">
-          看过金额的详情读取会由服务端记一条 amount.detail 审计（D51① / D78）。
-        </p>
-      ) : null}
-
-      {/* 工具条（v0.13）：两态用分段按钮，来源类型用下拉 */}
-      <div className="toolbar">
-        <div className="seg" role="group" aria-label="按状态筛选">
+      {/*
+        工具栏照稿子 `orderTools()`：搜索框 → 状态统计片 →（撑开）。
+        C 单没有 `dual`（不分「看谁的」），右侧本来就是空的。
+        「来源单据类型」下拉删掉：稿子没有这一档，且来源类型在「关联单据」列的 E / N 前缀上就能看出来。
+      */}
+      <div className="tools">
+        <label className="field">
+          <input
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+            placeholder="搜索单号…"
+            aria-label="搜索单号"
+          />
+        </label>
+        <div className="chips" role="group" aria-label="按状态筛选">
           <button
             type="button"
-            className={status === '' ? 'on' : undefined}
+            className={status === '' ? 'chip on' : 'chip'}
             aria-pressed={status === ''}
             onClick={() => setStatus('')}
           >
-            全部状态
+            全部
           </button>
-          {SETTLEMENT_STATES.map((item) => (
+          {statusesInPage.map((item) => (
             <button
               key={item}
               type="button"
-              className={status === item ? 'on' : undefined}
+              className={status === item ? 'chip on' : 'chip'}
               aria-pressed={status === item}
               title={SETTLEMENT_STATE_HINT[item]}
               onClick={() => setStatus(item)}
@@ -588,67 +586,49 @@ export function SettlementsPage() {
             </button>
           ))}
         </div>
-        <select
-          value={sourceDocType}
-          onChange={(event) =>
-            setSourceDocType(event.target.value as '' | SettlementSourceDocType)
-          }
-          aria-label="按来源单据类型筛选"
-          className="sel"
-        >
-          <option value="">全部来源</option>
-          {(Object.keys(SETTLEMENT_SOURCE_LABEL) as SettlementSourceDocType[]).map((type) => (
-            <option key={type} value={type}>
-              {SETTLEMENT_SOURCE_LABEL[type]}
-            </option>
-          ))}
-        </select>
-        <input
-          value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
-          placeholder="搜索单号"
-          aria-label="搜索单号"
-          className="search"
-        />
-        <span className="toolbar-end">
-          C 单不手工开：E / N 单完成时自动生成草稿（D19）
-        </span>
+        <div className="grow" />
+        {me.data && !canViewPrice ? (
+          <span className="note">
+            当前身份无「看价」权限，金额显示为 {MASKED_AMOUNT}（D78）
+          </span>
+        ) : null}
       </div>
 
       {staleNotice ? <p className="alert alert-warn">{staleNotice}</p> : null}
       {actionError ? <p className="alert alert-bad">{actionError}</p> : null}
 
       {/*
-        列表（v0.13）：四态由 `data-state` 驱动，`tbody` 里三个状态行常驻。
-        视觉稿的「点表头排序」不做——`SettlementOrderListQuerySchema` 只有 cursor / limit，
-        没有 sort 参数，点下去只会静默无效（契约层面就不支持）。
+        列表（v3.0 `list-card`）：四态由 `data-state` 驱动，`tbody` 里三个状态行常驻。
+        表头照稿子（`orderTable()`）：单号 / 对接单位 / 关联单据 / 数量 / 总售价 / 毛利率 /
+        状态 / 负责人 / 日期，整行可点进详情、行内不放按钮。
+        「总成本 / 毛利 / 提成」三列按稿子移到详情——列表只回答「哪张凭证、跟谁、多少钱、
+        毛利几个点、结算没结算」，要看构成点进去。
+        **表头不可排序**：`SettlementOrderListQuerySchema` 只有 cursor / limit，没有 sort 参数。
       */}
       <div className="card list-card" data-state={listState}>
-        {/* `.tw.tight`：C 单 10 列，常规内边距会把「操作」列顶出卡片，底部多一条横向滚动条 */}
-        <div className="tw tight">
-          <table className="w-full min-w-[1060px] text-left">
+        <div className="tw">
+          <table>
             <thead>
               <tr>
                 <th>单号</th>
-                <th>来源单</th>
-                <th className="num">总售价</th>
-                <th className="num">总成本</th>
-                <th className="num">毛利</th>
-                <th className="num">毛利率</th>
-                <th className="num">提成</th>
+                <th>对接单位</th>
+                <th>关联单据</th>
+                <th className="r">数量</th>
+                <th className="r">总售价</th>
+                <th className="r">毛利率</th>
                 <th>状态</th>
+                <th>负责人</th>
                 <th>日期</th>
-                <th className="text-right">操作</th>
               </tr>
             </thead>
             <tbody data-state={listState}>
               <tr className="st-tr st-loading">
-                <td colSpan={10}>
+                <td colSpan={9}>
                   <ListLoading label="正在加载结算单…" />
                 </td>
               </tr>
               <tr className="st-tr st-error">
-                <td colSpan={10}>
+                <td colSpan={9}>
                   <ListError
                     title="结算单加载失败"
                     error={list.error}
@@ -657,83 +637,71 @@ export function SettlementsPage() {
                 </td>
               </tr>
               <tr className="st-tr st-empty">
-                <td colSpan={10}>
+                <td colSpan={9}>
                   <ListEmpty title="暂无结算单。结算单不手工开：先在销售单 E / 内部交易单 N 里把单据完成，系统会自动生成草稿（D19）。" />
                 </td>
               </tr>
-              {rows.map((order: SettlementOrder) => (
-                <tr key={order.id} className="r-row">
-                  <td className="whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => setDetailId(order.id)}
-                      className="doc-link"
-                    >
-                      {order.orderNo}
-                    </button>
-                  </td>
-                  <td className="whitespace-nowrap cell-muted">
-                    {/* 列表用紧凑写法（单号自带 E / N 前缀），省宽给「日期」和「操作」 */}
-                    {sourceDocShort(order.sourceDocType, order.sourceDocId, docNoOf(order))}
-                  </td>
-                  <td className="num">
-                    <Money value={order.totalSaleAmount} canView={canViewPrice} />
-                  </td>
-                  <td className="num">
-                    <Money value={order.totalCostAmount} canView={canViewPrice} />
-                  </td>
-                  <td className="num">
-                    <Money value={order.grossProfit} canView={canViewPrice} />
-                  </td>
-                  <td className="num">
-                    {canViewPrice ? formatRate(order.grossMarginRate) : MASKED_AMOUNT}
-                  </td>
-                  <td className="num">
-                    <Money value={order.commissionAmount} canView={canViewPrice} />
-                  </td>
-                  <td>
-                    <StatusBadge status={order.status} />
-                  </td>
-                  <td className="whitespace-nowrap cell-muted">
-                    {formatShortDateTime(order.createdAt)}
-                  </td>
-                  <td>
-                    <div className="row-acts">
-                      {/*
-                        单号本身就是「进详情」的入口，所以行内不再单独放「详情」按钮：
-                        C 单有 10 列，多一个按钮就把「操作」列挤出卡片（视觉稿也没这个按钮）。
-                      */}
-                      <button
-                        type="button"
-                        disabled={
-                          !can('approve') ||
-                          !canViewPrice ||
-                          order.status === '已结算' ||
-                          confirm.isPending
-                        }
-                        onClick={() => void askConfirm(order.id)}
-                        className="btn btn-row"
-                        title={
-                          order.status === '已结算'
-                            ? '已结算，一期一单只结算一次（D19）'
-                            : !canViewPrice
-                              ? '无看价权限：看不到毛利就不能确认结算'
-                              : undefined
-                        }
-                      >
-                        确认结算
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {rows.map((order: SettlementOrder) => {
+                const info = docInfoOf(order);
+                return (
+                  /*
+                    整行可点进详情（稿子 `tr.r-row.click`）：确认结算 / 撤销结算都在详情面板里
+                    ——看不到毛利就确认结算等于闭眼签字，所以那两个按钮必须在能看到构成的地方。
+                  */
+                  <tr
+                    key={order.id}
+                    className="r-row click"
+                    tabIndex={0}
+                    onClick={() => setDetailId(order.id)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setDetailId(order.id);
+                      }
+                    }}
+                  >
+                    <td className="mono">
+                      <b>{order.orderNo}</b>
+                    </td>
+                    {/*
+                      对接单位来自来源单（C 单自己不存客户 / 公司名）：E 单取客户名，
+                      N 单取接收公司名。拿不到（无来源单读权限 / 超过 200 张）就写「—」，
+                      不拿 id 前 8 位冒充单位名。
+                    */}
+                    <td>{info?.partner ?? MISSING_PARTNER}</td>
+                    {/*
+                      照稿子写成「关联 E-…」：这一列值本身是另一张单的单号，
+                      卡片上单号列的那张才是本单，带个「关联」才不会读混。
+                      来源单号取不到时退回 `E · <id 前 8 位>`（仍是同一句话，不冒充单号）。
+                    */}
+                    <td className="mono muted">
+                      {`关联 ${sourceDocShort(order.sourceDocType, order.sourceDocId, info?.orderNo)}`}
+                    </td>
+                    <td className="r num">{info ? formatQty(info.qty) : '—'}</td>
+                    <td className="r num">
+                      <Money value={order.totalSaleAmount} canView={canViewPrice} />
+                    </td>
+                    <td className="r num">
+                      {canViewPrice ? formatRate(order.grossMarginRate) : MASKED_AMOUNT}
+                    </td>
+                    <td>
+                      <StatusBadge status={order.status} />
+                    </td>
+                    {/*
+                      负责人 = 提成归属人（`commissionOwnerId`，D77 ②），结算时按它快照比例。
+                      C 单没有「经手人」这个字段，稿子这一列对 C 单就是提成归属人。
+                    */}
+                    <td>{order.commissionOwnerId ? employeeLabel(order.commissionOwnerId) : '—'}</td>
+                    <td className="mono muted">{formatDateOnly(order.createdAt)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
         {/*
-          游标分页。游标契约（`PageQuerySchema`）只有 cursor/limit、没有 `total`，
-          所以只能「上一批 / 下一批」，**不画页码**——画了就是假的总页数（D95 还没铺到本模块）。
-          `.tf` 页脚在非 filled 态自动收起翻页，只留条数汇总。
+          游标分页：只有「上一批 / 下一批」，不画页码（`SettlementOrderListQuerySchema`
+          没有 page/pageSize）。`.tf` 页脚在非 filled 态自动收起翻页，只留条数汇总。
         */}
         <div className="tf">
           <span>共 {rows.length} 条</span>
@@ -753,12 +721,6 @@ export function SettlementsPage() {
           )}
         </div>
       </div>
-
-      <p className="note">
-        结算单<b>没有「新建」按钮</b>：草稿由 E 销售单 / N 内部交易单「已完成」时自动生成（D19 / D29）。
-        一期一单只结算一次（D19），<b>结算后可撤销</b>（D88：整单退回「待确认」，须填原因并记审计），
-        但<b>不能冲正</b>——错账仍走 R 客户退货（D2③）。
-      </p>
 
       {detailId !== null ? (
         <>
