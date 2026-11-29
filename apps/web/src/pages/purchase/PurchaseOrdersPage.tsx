@@ -1560,6 +1560,18 @@ export function PurchaseOrdersPage() {
   const countOf = (value: '' | PurchaseOrderStatus) =>
     value === '' ? rows.length : rows.filter((row) => row.status === value).length;
 
+  /**
+   * 负责人列照稿子 `who()`（`design/v3.0/index.html` L1018）：
+   * 经手人是当前登录人时在后面缀「（我）」—— 一张表里三个人名，看不出哪张是自己的。
+   *
+   * 只用于**单元格渲染**：下拉选项与页面筛选的比较仍是纯姓名，
+   * 否则 `employeeLabel(id) === handlerFilter` 这条会因后缀对不上而永远不成立。
+   */
+  const handlerDisplay = (handlerId: string | null | undefined) => {
+    const name = employeeLabel(handlerId);
+    return handlerId && handlerId === meData?.employeeId ? `${name}（我）` : name;
+  };
+
   /** 经手人下拉的选项（本页出现过的负责人，按名字去重排序）。 */
   const handlerOptions = useMemo(
     () => [...new Set(rows.map((row) => employeeLabel(row.handlerId)))].sort(),
@@ -1768,6 +1780,12 @@ export function PurchaseOrdersPage() {
                 title="handlerId：经手人（本页内筛选，服务端暂无该参数）"
                 aria-label="经手人"
                 value={handlerFilter}
+                /*
+                  稿子（`orderTools()` L1618）：`${S.scope === 'mine' ? 'disabled' : ''}`。
+                  「只看我的」时下拉一起禁用 —— 自己名下已经只剩一个人，留着它点也没用，
+                  反而让人以为还能再筛出别人的单。
+                */
+                disabled={scopeFilter === 'mine'}
                 onChange={(event) => setHandlerFilter(event.target.value)}
               >
                 <option value="">全部经手人</option>
@@ -1896,10 +1914,51 @@ export function PurchaseOrdersPage() {
                 </tr>
               </thead>
               <tbody data-state={listState}>
+                {visibleRows.map((order, rowIndex) => (
+                /*
+                  整行可点进详情（稿子 `tr.r-row.click`）：行内不再放「详情 / 编辑 / 取消」，
+                  编辑与取消都在详情面板里，列表只负责「找到并打开」。
+                  键盘用户 Enter 同效，`tabIndex` 让行可以聚焦。
+                */
+                <tr
+                  key={order.id}
+                  className="r-row click"
+                  /*
+                    稿子给每行 `style="--i:${i}"`（`orderTable()` L1631），配合
+                    `tbody tr { animation-delay: calc(var(--i, 0) * 28ms) }` 做逐行淡入。
+                    缺了它十行同时出现，整片「啪」地闪一下；有了才是稿子的阶梯效果。
+                    不是装饰：像素关在入场动画期间截图，同时出现与依次出现是两帧不同的画面。
+                  */
+                  style={{ '--i': rowIndex } as React.CSSProperties}
+                  tabIndex={0}
+                  onClick={() => setDetailId(order.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      setDetailId(order.id);
+                    }
+                  }}
+                >
+                  <td className="mono">
+                    <b>{order.orderNo}</b>
+                  </td>
+                  <td>{order.supplierName}</td>
+                  <td>{lineSummary(order, products)}</td>
+                  <td className="r num">{qtySummary(order)}</td>
+                  <td className="r num">{formatMoney(order.goodsAmount)}</td>
+                  <td>
+                    <StatusBadge status={order.status} />
+                  </td>
+                  <td>{handlerDisplay(order.handlerId)}</td>
+                  <td className="mono muted">{formatDateOnly(order.createdAt)}</td>
+                </tr>
+              ))}
                 {/*
-                  三行状态行照稿子 `stateRows()` 的顺序：**空 → 加载 → 错误**。
-                  顺序不是随便定的：`.list-card[data-state]` 只负责显隐，三行都在 DOM 里，
-                  谁在前谁在后决定「同一个 data-state 下读到哪一行」。
+                  三行状态行照稿子 `stateRows()`：**数据行之后**，顺序是「空 → 加载 → 错误」。
+                  位置与顺序都不是随便定的 —— 稿子 `orderTable()` 是
+                  `pageRows.map(...) + stateRows(...)`，即先数据行再状态行；三行同在一个
+                  `tbody` 里、由 `.list-card[data-state]` 显隐。放在数据行之前时，
+                  `ui:dom` 会看到「第一行是 st-empty」而稿子是数据行，逐节点全部错位。
                 */}
                 <tr className="st-tr st-empty">
                   <td colSpan={8}>
@@ -1937,38 +1996,6 @@ export function PurchaseOrdersPage() {
                     />
                   </td>
                 </tr>
-                {visibleRows.map((order) => (
-                /*
-                  整行可点进详情（稿子 `tr.r-row.click`）：行内不再放「详情 / 编辑 / 取消」，
-                  编辑与取消都在详情面板里，列表只负责「找到并打开」。
-                  键盘用户 Enter 同效，`tabIndex` 让行可以聚焦。
-                */
-                <tr
-                  key={order.id}
-                  className="r-row click"
-                  tabIndex={0}
-                  onClick={() => setDetailId(order.id)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      setDetailId(order.id);
-                    }
-                  }}
-                >
-                  <td className="mono">
-                    <b>{order.orderNo}</b>
-                  </td>
-                  <td>{order.supplierName}</td>
-                  <td>{lineSummary(order, products)}</td>
-                  <td className="r num">{qtySummary(order)}</td>
-                  <td className="r num">{formatMoney(order.goodsAmount)}</td>
-                  <td>
-                    <StatusBadge status={order.status} />
-                  </td>
-                  <td>{employeeLabel(order.handlerId)}</td>
-                  <td className="mono muted">{formatDateOnly(order.createdAt)}</td>
-                </tr>
-              ))}
               </tbody>
             </table>
           </div>
@@ -2016,7 +2043,7 @@ export function PurchaseOrdersPage() {
               products={products}
               handlerLabel={
                 detailOrder.handlerId === meData?.employeeId
-                  ? (meData?.displayName ?? '本人')
+                  ? `${meData?.displayName ?? '本人'}（我）`
                   : employeeLabel(detailOrder.handlerId)
               }
               canCancel={can('delete')}

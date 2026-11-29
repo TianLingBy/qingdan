@@ -231,6 +231,35 @@ describe('采购单 A 页面', () => {
     // 空态的主行动照稿子 `emptyAction()`：`btn pri` + 「新建采购单」
     expect(html).toMatch(/class="btn pri"[\s\S]*?新建采购单/);
   });
+
+  it('负责人是自己时缀「（我）」，别人的单不缀（稿子 who()）', () => {
+    // 稿子 `who = h => h + (h === R().name ? '（我）' : '')`（design/v3.0/index.html L1018）。
+    // 一张表里三个人名，不标「我」就得靠记 id 才知道哪张是自己的。
+    // 种子没带员工目录，姓名回退成短 id（`shortIdLabel`），所以这里断言 id 形态。
+    const mine = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER] }));
+    expect(mine).toMatch(/e1（我）/);
+
+    const others = renderPage(
+      seedClient({ me: ME_WITH_PRICE, orders: [{ ...ORDER, handlerId: 'e9' }] }),
+    );
+    expect(others).not.toContain('（我）');
+  });
+
+  it('数据行带 `--i` 递增索引（稿子的逐行淡入延迟）', () => {
+    // `tbody tr { animation-delay: calc(var(--i, 0) * 28ms) }` 读的就是这个变量。
+    // 少了它十行同时出现，入场是「整片闪一下」而不是稿子的阶梯淡入。
+    const html = renderPage(
+      seedClient({
+        me: ME_WITH_PRICE,
+        orders: [
+          { ...ORDER, id: 'o1', orderNo: 'A-0001' },
+          { ...ORDER, id: 'o2', orderNo: 'A-0002' },
+        ],
+      }),
+    );
+    expect(html).toContain('--i:0');
+    expect(html).toContain('--i:1');
+  });
 });
 
 describe('采购单详情「完成」入口（D94 起权限是 purchase.approve）', () => {
