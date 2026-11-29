@@ -25,7 +25,8 @@
     "ui:component-only": "node tools/ui-parity/component-only.mjs",
     "ui:dom": "node tools/ui-parity/dom.mjs",
     "ui:pixel": "node tools/ui-parity/pixel.mjs",
-    "ui:login": "node tools/ui-parity/login.mjs"
+    "ui:login": "node tools/ui-parity/login.mjs",
+    "ui:summarize": "node tools/ui-parity/summarize.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

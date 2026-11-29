@@ -1,0 +1,994 @@
+{
+  "case": "inventory-flows-light",
+  "route": "/inventory-flows",
+  "diffs": [
+    {
+      "path": "/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "header"
+    },
+    {
+      "path": "/1/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "label"
+    },
+    {
+      "path": "/1/1/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "button"
+    },
+    {
+      "path": "/1/1/1",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "button",
+        "cls": [
+          "inv-chip"
+        ],
+        "children": [
+          {
+            "tag": "svg",
+            "cls": [],
+            "hidden": true,
+            "children": [
+              {
+                "tag": "path",
+                "cls": []
+              }
+            ]
+          },
+          {
+            "text": "正变动"
+          },
+          {
+            "tag": "b",
+            "cls": [],
+            "children": [
+              {
+                "text": "1"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/1/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "button",
+        "cls": [
+          "inv-chip"
+        ],
+        "children": [
+          {
+            "tag": "svg",
+            "cls": [],
+            "hidden": true,
+            "children": [
+              {
+                "tag": "path",
+                "cls": []
+              }
+            ]
+          },
+          {
+            "text": "负变动"
+          },
+          {
+            "tag": "b",
+            "cls": [],
+            "children": [
+              {
+                "text": "0"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/1/3",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "button",
+        "cls": [
+          "inv-chip"
+        ],
+        "children": [
+          {
+            "tag": "svg",
+            "cls": [],
+            "hidden": true,
+            "children": [
+              {
+                "tag": "path",
+                "cls": []
+              }
+            ]
+          },
+          {
+            "text": "零变动"
+          },
+          {
+            "tag": "b",
+            "cls": [],
+            "children": [
+              {
+                "text": "0"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "div",
+        "cls": [
+          "inv-grow"
+        ]
+      }
+    },
+    {
+      "path": "/1/3",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "span",
+        "cls": [
+          "flow-note"
+        ],
+        "children": [
+          {
+            "tag": "svg",
+            "cls": [],
+            "hidden": true,
+            "children": [
+              {
+                "tag": "path",
+                "cls": []
+              }
+            ]
+          },
+          {
+            "text": "只追加，不允许改历史流水"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "div",
+        "cls": [
+          "flow-filterbar"
+        ],
+        "children": [
+          {
+            "tag": "label",
+            "cls": [
+              "flow-filter"
+            ],
+            "children": [
+              {
+                "tag": "span",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "公司"
+                  }
+                ]
+              },
+              {
+                "tag": "select",
+                "cls": [
+                  "flow-select"
+                ],
+                "children": [
+                  {
+                    "tag": "option",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "全部可见公司"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "option",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "01900000…0002"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "label",
+            "cls": [
+              "flow-filter"
+            ],
+            "children": [
+              {
+                "tag": "span",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "来源类型"
+                  }
+                ]
+              },
+              {
+                "tag": "select",
+                "cls": [
+                  "flow-select"
+                ],
+                "children": [
+                  {
+                    "tag": "option",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "全部类型"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "option",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "A"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "option",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "B"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "option",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "E"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "option",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "N"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "option",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "I"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "option",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "R"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "option",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "S"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "label",
+            "cls": [
+              "flow-filter",
+              "flow-filter-wide"
+            ],
+            "children": [
+              {
+                "tag": "span",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "来源单据号"
+                  }
+                ]
+              },
+              {
+                "tag": "input",
+                "cls": [
+                  "flow-input"
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "form",
+            "cls": [
+              "flow-filter",
+              "flow-filter-wide"
+            ],
+            "children": [
+              {
+                "tag": "span",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "批次追溯"
+                  }
+                ]
+              },
+              {
+                "tag": "span",
+                "cls": [
+                  "flow-resolve"
+                ],
+                "children": [
+                  {
+                    "tag": "input",
+                    "cls": [
+                      "flow-input"
+                    ]
+                  },
+                  {
+                    "tag": "button",
+                    "cls": [
+                      "btn"
+                    ],
+                    "disabled": true,
+                    "children": [
+                      {
+                        "text": "追溯"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "button",
+            "cls": [
+              "btn",
+              "flow-reset"
+            ],
+            "children": [
+              {
+                "tag": "svg",
+                "cls": [],
+                "hidden": true,
+                "children": [
+                  {
+                    "tag": "path",
+                    "cls": []
+                  }
+                ]
+              },
+              {
+                "text": "重置"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/3",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "p",
+        "cls": [
+          "flow-current"
+        ],
+        "children": [
+          {
+            "text": "当前筛选："
+          },
+          {
+            "text": "全部可见公司 · 全部批次 · 全部来源类型 · 全部来源单号 · 方向 全部 · 无关键字"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/4",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "div",
+        "cls": [
+          "card",
+          "list-card"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "tw"
+            ],
+            "children": [
+              {
+                "tag": "table",
+                "cls": [
+                  "flow-table",
+                  "inv-table"
+                ],
+                "children": [
+                  {
+                    "tag": "thead",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "发生时间"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "批次 ID"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "方向"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [
+                              "inv-num"
+                            ],
+                            "children": [
+                              {
+                                "text": "变动量"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "来源类型"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "来源单据"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "经手人"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "tbody",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "flow-row",
+                          "r-row"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "flow-time",
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-12 16:22:13"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "tag": "b",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "text": "01a1d091…e03f"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "flow-kind",
+                                  "flow-kind-positive"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "svg",
+                                    "cls": [],
+                                    "hidden": true,
+                                    "children": [
+                                      {
+                                        "tag": "path",
+                                        "cls": []
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "text": "正变动"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "inv-num",
+                              "num"
+                            ],
+                            "children": [
+                              {
+                                "tag": "b",
+                                "cls": [
+                                  "flow-delta",
+                                  "flow-delta-positive"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "+10.000000"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "flow-source"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "A"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "flow-source-id",
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "01a1d079-5a45-7377-a75c-7930d92230c2"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "flow-handler"
+                            ],
+                            "children": [
+                              {
+                                "text": "张明"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "st-empty",
+                          "st-tr"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "div",
+                                "cls": [
+                                  "st-box"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "st-ico"
+                                    ],
+                                    "children": [
+                                      {
+                                        "tag": "svg",
+                                        "cls": [],
+                                        "hidden": true,
+                                        "children": [
+                                          {
+                                            "tag": "path",
+                                            "cls": []
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "st-title"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "没有符合条件的库存流水"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "p",
+                                    "cls": [
+                                      "st-desc"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "可清空筛选；单据入库、出库或冲正审批后会在这里留下不可修改的记录。"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "button",
+                                    "cls": [
+                                      "btn"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "清空筛选"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "st-loading",
+                          "st-tr"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "div",
+                                "cls": [
+                                  "st-box"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "sk",
+                                      "sk-line",
+                                      "w80"
+                                    ]
+                                  },
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "sk",
+                                      "sk-line",
+                                      "w60"
+                                    ]
+                                  },
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "sk",
+                                      "sk-line",
+                                      "w40"
+                                    ]
+                                  },
+                                  {
+                                    "tag": "p",
+                                    "cls": [
+                                      "st-desc"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "库存流水加载中…"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "st-error",
+                          "st-tr"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "div",
+                                "cls": [
+                                  "st-box",
+                                  "st-error"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "st-ico"
+                                    ],
+                                    "children": [
+                                      {
+                                        "tag": "svg",
+                                        "cls": [],
+                                        "hidden": true,
+                                        "children": [
+                                          {
+                                            "tag": "path",
+                                            "cls": []
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "st-title"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "库存流水加载失败"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "p",
+                                    "cls": [
+                                      "st-desc"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "库存流水加载失败：未知错误"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "button",
+                                    "cls": [
+                                      "btn"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "重试"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "footer",
+            "cls": [
+              "tf"
+            ],
+            "children": [
+              {
+                "tag": "span",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "全部可见公司 · 全部批次 · 全部来源类型 · 全部来源单号 · 方向 全部 · 无关键字"
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "pager"
+                ],
+                "children": [
+                  {
+                    "tag": "span",
+                    "cls": [
+                      "count"
+                    ],
+                    "children": [
+                      {
+                        "text": "当前返回"
+                      },
+                      {
+                        "text": "1"
+                      },
+                      {
+                        "text": "条"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "nav"
+                    ],
+                    "children": [
+                      {
+                        "tag": "button",
+                        "cls": [],
+                        "disabled": true,
+                        "children": [
+                          {
+                            "tag": "svg",
+                            "cls": [],
+                            "hidden": true,
+                            "children": [
+                              {
+                                "tag": "path",
+                                "cls": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "span",
+                        "cls": [
+                          "of"
+                        ],
+                        "children": [
+                          {
+                            "text": "第"
+                          },
+                          {
+                            "text": "1"
+                          },
+                          {
+                            "text": "批"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "button",
+                        "cls": [],
+                        "disabled": true,
+                        "children": [
+                          {
+                            "tag": "svg",
+                            "cls": [],
+                            "hidden": true,
+                            "children": [
+                              {
+                                "tag": "path",
+                                "cls": []
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "warns": [
+    {
+      "path": "/1",
+      "extra": [
+        "flow-tools",
+        "inv-tools"
+      ]
+    },
+    {
+      "path": "/1/1",
+      "extra": [
+        "inv-chips"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,680 @@
+{
+  "case": "reversals-light",
+  "route": "/reversals",
+  "diffs": [
+    {
+      "path": "/0/0/1/0",
+      "what": "文本不同",
+      "want": "R 客户退货 / S 供应商退货 / I 盘点盈亏同页三栏呈现，不拆独立页；只追加冲正，不直接改原单。",
+      "got": "R 客户退货 / S 供应商退货 / I 盘点盈亏同页分栏呈现，不拆独立页；只追加冲正，不直接改原单（D47）。"
+    },
+    {
+      "path": "/0/1",
+      "what": "实现里缺节点",
+      "want": {
+        "tag": "div",
+        "cls": [
+          "acts"
+        ]
+      }
+    },
+    {
+      "path": "/1",
+      "what": "role 不同",
+      "got": "tablist"
+    },
+    {
+      "path": "/1/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "button"
+    },
+    {
+      "path": "/1/1",
+      "what": "标签不同",
+      "want": "div",
+      "got": "button"
+    },
+    {
+      "path": "/1/2",
+      "what": "标签不同",
+      "want": "div",
+      "got": "button"
+    },
+    {
+      "path": "/1/3",
+      "what": "实现里缺节点",
+      "want": {
+        "tag": "div",
+        "cls": [
+          "st-block",
+          "st-error"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "st-center",
+              "st-error",
+              "st-wrap"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "st-ico"
+                ],
+                "children": [
+                  {
+                    "tag": "svg",
+                    "cls": [
+                      "ic"
+                    ],
+                    "children": [
+                      {
+                        "tag": "use",
+                        "cls": []
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "st-title"
+                ],
+                "children": [
+                  {
+                    "text": "数据加载失败"
+                  }
+                ]
+              },
+              {
+                "tag": "p",
+                "cls": [
+                  "st-desc"
+                ],
+                "children": [
+                  {
+                    "text": "网络波动或服务暂不可用，已保留你的筛选条件。"
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "st-actions"
+                ],
+                "children": [
+                  {
+                    "tag": "button",
+                    "cls": [
+                      "btn",
+                      "pri"
+                    ],
+                    "children": [
+                      {
+                        "tag": "svg",
+                        "cls": [
+                          "ic"
+                        ],
+                        "children": [
+                          {
+                            "tag": "use",
+                            "cls": []
+                          }
+                        ]
+                      },
+                      {
+                        "text": "重试"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "div",
+        "cls": [],
+        "role": "tabpanel",
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "panel-stack"
+            ],
+            "children": [
+              {
+                "tag": "p",
+                "cls": [
+                  "alert",
+                  "alert-info",
+                  "alert-sm"
+                ],
+                "children": [
+                  {
+                    "text": "R 单挂原销售单，两型："
+                  },
+                  {
+                    "tag": "b",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "退货退款"
+                      }
+                    ]
+                  },
+                  {
+                    "text": "（货退回库、要商品明细）/"
+                  },
+                  {
+                    "tag": "b",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "仅退款"
+                      }
+                    ]
+                  },
+                  {
+                    "text": "（只退钱，要选纠收款或减成交额）。退款只走 E 单收款记录的负数行（D40）， R 单本身不改 E 单。冲正单据只追加，不可改、不可删（D47）。"
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "toolbar"
+                ],
+                "children": [
+                  {
+                    "tag": "select",
+                    "cls": [
+                      "sel"
+                    ],
+                    "children": [
+                      {
+                        "tag": "option",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "全部状态"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "option",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "进行中"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "option",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "已完成"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "option",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "已取消"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "input",
+                    "cls": [
+                      "search"
+                    ]
+                  },
+                  {
+                    "tag": "button",
+                    "cls": [
+                      "act-end",
+                      "btn",
+                      "btn-primary"
+                    ],
+                    "children": [
+                      {
+                        "text": "登记客户退货"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "card",
+                  "list-card"
+                ],
+                "children": [
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "tw"
+                    ],
+                    "children": [
+                      {
+                        "tag": "table",
+                        "cls": [
+                          "min-w-[680px]",
+                          "text-left",
+                          "w-full"
+                        ],
+                        "children": [
+                          {
+                            "tag": "thead",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "tr",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "tag": "th",
+                                    "cls": [],
+                                    "children": [
+                                      {
+                                        "text": "单号"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "th",
+                                    "cls": [],
+                                    "children": [
+                                      {
+                                        "text": "原销售单"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "th",
+                                    "cls": [],
+                                    "children": [
+                                      {
+                                        "text": "类型"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "th",
+                                    "cls": [
+                                      "num"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "应退金额"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "th",
+                                    "cls": [],
+                                    "children": [
+                                      {
+                                        "text": "状态"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "th",
+                                    "cls": [
+                                      "text-right"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "操作"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "tbody",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "tr",
+                                "cls": [
+                                  "st-loading",
+                                  "st-tr"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "td",
+                                    "cls": [],
+                                    "children": [
+                                      {
+                                        "tag": "div",
+                                        "cls": [
+                                          "p-5",
+                                          "space-y-2"
+                                        ],
+                                        "role": "status",
+                                        "children": [
+                                          {
+                                            "tag": "div",
+                                            "cls": [
+                                              "animate-pulse",
+                                              "bg-slate-100",
+                                              "h-9",
+                                              "rounded"
+                                            ]
+                                          },
+                                          {
+                                            "tag": "div",
+                                            "cls": [
+                                              "animate-pulse",
+                                              "bg-slate-100",
+                                              "h-9",
+                                              "rounded"
+                                            ]
+                                          },
+                                          {
+                                            "tag": "div",
+                                            "cls": [
+                                              "animate-pulse",
+                                              "bg-slate-100",
+                                              "h-9",
+                                              "rounded"
+                                            ]
+                                          },
+                                          {
+                                            "tag": "p",
+                                            "cls": [
+                                              "text-slate-400",
+                                              "text-xs"
+                                            ],
+                                            "children": [
+                                              {
+                                                "text": "正在加载…"
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "tr",
+                                "cls": [
+                                  "st-error",
+                                  "st-tr"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "td",
+                                    "cls": [],
+                                    "children": [
+                                      {
+                                        "tag": "div",
+                                        "cls": [
+                                          "p-6",
+                                          "text-center"
+                                        ],
+                                        "role": "alert",
+                                        "children": [
+                                          {
+                                            "tag": "p",
+                                            "cls": [
+                                              "text-rose-600",
+                                              "text-sm"
+                                            ],
+                                            "children": [
+                                              {
+                                                "text": "客户退货单加载失败：未知错误"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "tag": "button",
+                                            "cls": [
+                                              "border",
+                                              "border-slate-300",
+                                              "hover:bg-slate-50",
+                                              "mt-3",
+                                              "px-3",
+                                              "py-1.5",
+                                              "rounded",
+                                              "text-sm"
+                                            ],
+                                            "children": [
+                                              {
+                                                "text": "重试"
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "tr",
+                                "cls": [
+                                  "st-empty",
+                                  "st-tr"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "td",
+                                    "cls": [],
+                                    "children": [
+                                      {
+                                        "tag": "div",
+                                        "cls": [
+                                          "border",
+                                          "border-dashed",
+                                          "border-slate-300",
+                                          "px-4",
+                                          "py-8",
+                                          "rounded-lg",
+                                          "text-center"
+                                        ],
+                                        "children": [
+                                          {
+                                            "tag": "p",
+                                            "cls": [
+                                              "text-slate-600",
+                                              "text-sm"
+                                            ],
+                                            "children": [
+                                              {
+                                                "text": "还没有客户退货单"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "tag": "p",
+                                            "cls": [
+                                              "leading-relaxed",
+                                              "mt-1",
+                                              "text-slate-400",
+                                              "text-xs"
+                                            ],
+                                            "children": [
+                                              {
+                                                "text": "退货发生在销售之后：先在销售单里找出原单，再来这里登记冲正。"
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "tf"
+                    ],
+                    "children": [
+                      {
+                        "tag": "span",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "共 0 条"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "div",
+                        "cls": [
+                          "pager"
+                        ],
+                        "role": "group",
+                        "children": [
+                          {
+                            "tag": "div",
+                            "cls": [
+                              "nav"
+                            ],
+                            "children": [
+                              {
+                                "tag": "button",
+                                "cls": [],
+                                "disabled": true,
+                                "children": [
+                                  {
+                                    "tag": "svg",
+                                    "cls": [],
+                                    "hidden": true,
+                                    "children": [
+                                      {
+                                        "tag": "path",
+                                        "cls": []
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "dots"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "第"
+                                  },
+                                  {
+                                    "text": "1"
+                                  },
+                                  {
+                                    "text": "批"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "button",
+                                "cls": [],
+                                "disabled": true,
+                                "children": [
+                                  {
+                                    "tag": "svg",
+                                    "cls": [],
+                                    "hidden": true,
+                                    "children": [
+                                      {
+                                        "tag": "path",
+                                        "cls": []
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/3",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "p",
+        "cls": [
+          "note"
+        ],
+        "children": [
+          {
+            "text": "冲正单据只追加，不可改、不可删（D47）；冲正后成本按 T1/T2/T3 更正（D37）。 三类单的「取消」能力并不对称："
+          },
+          {
+            "tag": "b",
+            "cls": [],
+            "children": [
+              {
+                "text": "只有 S 供应商退货能取消"
+              }
+            ]
+          },
+          {
+            "text": "（`supplier_return.cancel`， 权限点是"
+          },
+          {
+            "tag": "code",
+            "cls": [],
+            "children": [
+              {
+                "text": "supplier_return.delete"
+              }
+            ]
+          },
+          {
+            "text": "，取消时释放待执行库存占用）——R 客户退货只有完成， I 盘点只有审批，所以三栏长得不一样，不是漏画。"
+          }
+        ]
+      }
+    }
+  ],
+  "warns": [
+    {
+      "path": "/1",
+      "extra": [
+        "seg"
+      ]
+    }
+  ]
+}

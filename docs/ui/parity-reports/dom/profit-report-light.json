@@ -1,0 +1,219 @@
+{
+  "case": "profit-report-light",
+  "route": "/profit-report",
+  "diffs": [
+    {
+      "path": "/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "header"
+    },
+    {
+      "path": "/1",
+      "what": "标签不同",
+      "want": "div",
+      "got": "form"
+    },
+    {
+      "path": "/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "section",
+        "cls": [
+          "panel"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "st-block",
+              "st-filled"
+            ]
+          },
+          {
+            "tag": "div",
+            "cls": [
+              "st-block",
+              "st-empty"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "st-box"
+                ],
+                "children": [
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "st-ico"
+                    ],
+                    "children": [
+                      {
+                        "tag": "svg",
+                        "cls": [],
+                        "hidden": true,
+                        "children": [
+                          {
+                            "tag": "path",
+                            "cls": []
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "st-title"
+                    ],
+                    "children": [
+                      {
+                        "text": "选择起止日期后查询"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "p",
+                    "cls": [
+                      "st-desc"
+                    ],
+                    "children": [
+                      {
+                        "text": "不使用隐式默认期间；期间必填，缺了后端会 422。"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "cls": [
+              "st-block",
+              "st-loading"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "st-box"
+                ],
+                "children": [
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "sk",
+                      "sk-line",
+                      "w80"
+                    ]
+                  },
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "sk",
+                      "sk-line",
+                      "w60"
+                    ]
+                  },
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "sk",
+                      "sk-line",
+                      "w40"
+                    ]
+                  },
+                  {
+                    "tag": "p",
+                    "cls": [
+                      "mt-3",
+                      "st-desc"
+                    ],
+                    "children": [
+                      {
+                        "text": "利润报表加载中…"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "cls": [
+              "st-block",
+              "st-error"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "st-box",
+                  "st-error"
+                ],
+                "children": [
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "st-ico"
+                    ],
+                    "children": [
+                      {
+                        "tag": "svg",
+                        "cls": [],
+                        "hidden": true,
+                        "children": [
+                          {
+                            "tag": "path",
+                            "cls": []
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "st-title"
+                    ],
+                    "children": [
+                      {
+                        "text": "利润报表加载失败"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "p",
+                    "cls": [
+                      "st-desc"
+                    ],
+                    "children": [
+                      {
+                        "text": "利润报表加载失败：未知错误"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "button",
+                    "cls": [
+                      "btn"
+                    ],
+                    "children": [
+                      {
+                        "text": "重试"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "warns": []
+}

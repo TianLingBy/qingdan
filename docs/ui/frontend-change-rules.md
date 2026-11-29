@@ -219,13 +219,31 @@ PR 到手后，审核者（何永上做设计一致性时、负责人终验时�
 - 稿子「最近动态」是人话（`ERP 同步 · inventory_qty.read`、`王倩 · sales.approve`），实现裸显示 `platform.audit.read`。
 - 外壳（侧栏图标 / 公司切换 / 面包屑 / `Ctrl K` 搜索 / 明暗切换 / 底部用户卡）没做，却以为"页面做完了"。
 
-### 11.5 机器那三关怎么跑
+### 11.5 机器关卡怎么跑（八关）
 
-- `pnpm ui:parity`：文字锚点（标题 / 表头 / 筛选项）——只保证"该有的字都有"。
+前六关在 CI 里自动跑，第 7、8 关需要一份可访问的部署与登录态（CI 未配置时打印 SKIP 并 exit 0，**SKIP 不等于 PASS**）。
+
+- `pnpm ui:parity`：文字锚点（标题 / 表头 / 筛选项 / 分段控件）——只保证"该有的字都有"。
 - `pnpm ui:structure`：结构签名（该页在稿子里实际用到的类名）——保证"该有的块都在"，`baseline` 是已知缺口棘轮，只许降不许升。
 - `pnpm ui:colors`：颜色断言——亮/暗两模式下 `--bg`/`--surface`/`--ink`/`--accent` 等令牌**真正生效**的值必须等于稿子（防"值写对了但被别人特异性压掉"）。
-- `pnpm ui:tailwind`：Tailwind 死色——`apps/web/src/**` 里不许出现 `text-slate-900` / `bg-white` 这类调色板工具类。外壳（`AppLayout.tsx`、`SidebarNav.tsx`）与已验收页是 `enforce`（必须 0 处），其余文件记 `baseline` 棘轮。**暗色下文字看不见就是这条被漏掉的后果**：外壳挂 `text-slate-900`，页面没声明文字色 → 继承成近黑，令牌怎么切都没用。
-- 四关都过只代表"没明显缺"，第 2、3 关（两张图 + 六问）仍然必须做。事故记录见 `docs/postmortem-2026-11-29-ui-parity.md`，决策见 `docs/decisions.md` D107。
+- `pnpm ui:tailwind`：Tailwind 死色——`apps/web/src/**` 里不许出现 `text-slate-900` / `bg-white` 这类调色板工具类。外壳（`AppLayout.tsx`、`SidebarNav.tsx`）与已验收页是 `enforce`（必须 0 处），其余文件记 `baseline` 棘轮。**暗色下文字看不见就是这条被漏掉的后果**。
+- `pnpm ui:verbatim`：`app-v30.css` 必须仍是稿子 `<style>` 的逐字副本（手改一个数值就红）。
+- `pnpm ui:component-only`：页面/外壳里不许出现设计稿原语类名（`chip`/`card`/`btn`/…）与行内颜色，必须改用组件；存量记棘轮。
+- `pnpm ui:dom`：**DOM 结构序列**，容差 0——比标签、class 集合、角色、文字叶子，专抓"多一行、少一块、顺序错"。
+- `pnpm ui:pixel`：**像素**，基线只从设计稿生成（应用截图永不生成基线），阈值 0.1%；噪声 >0.03% 的页面给动效区加 `data-ui-mask`，不许抬阈值。
+
+本地跑第 7、8 关：
+
+```powershell
+python -m http.server 8781 --directory design/v3.0     # 稿子静态服务
+node tools/ui-parity/login.mjs --phone 10000000001 --code 000000
+pnpm ui:dom --only stocktakes
+pnpm ui:pixel --only stocktakes
+```
+
+每轮的全站实测汇总在 `docs/ui/parity-reports/<日期>.md`（逐场景明细 `docs/ui/parity-reports/dom/`，用 `node tools/ui-parity/summarize.mjs` 生成）。
+
+八关都过只代表"机器能证明的一样"，第 10 关（两张图 + 六问 + 何永上首审）仍然必须做。事故记录见 `docs/postmortem-2026-11-29-ui-parity.md`，方案见 `docs/ui/parity-plan.md`，决策见 `docs/decisions.md` D107。
 
 ---
 

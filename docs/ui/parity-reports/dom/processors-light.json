@@ -1,0 +1,1156 @@
+{
+  "case": "processors-light",
+  "route": "/processors",
+  "diffs": [
+    {
+      "path": "/0",
+      "what": "缺 class",
+      "want": [
+        "ph"
+      ],
+      "got": [
+        "p-head"
+      ]
+    },
+    {
+      "path": "/0/1",
+      "what": "标签不同",
+      "want": "div",
+      "got": "button"
+    },
+    {
+      "path": "/1/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "input"
+    },
+    {
+      "path": "/1/1",
+      "what": "实现里缺节点",
+      "want": {
+        "tag": "div",
+        "cls": [],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "card",
+              "list-card"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "tw"
+                ],
+                "children": [
+                  {
+                    "tag": "table",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "thead",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "tr",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "th",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "text": "编号"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "th",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "text": "名称"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "th",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "text": "对接人"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "th",
+                                "cls": [
+                                  "r"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "报价"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tbody",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "tr",
+                            "cls": [
+                              "r-row"
+                            ],
+                            "children": [
+                              {
+                                "tag": "td",
+                                "cls": [
+                                  "mono"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "PR-001"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "td",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "tag": "b",
+                                    "cls": [],
+                                    "children": [
+                                      {
+                                        "text": "昆山烘焙中心"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "td",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "tag": "span",
+                                    "cls": [
+                                      "primary",
+                                      "tag"
+                                    ],
+                                    "children": [
+                                      {
+                                        "tag": "svg",
+                                        "cls": [
+                                          "ic"
+                                        ],
+                                        "children": [
+                                          {
+                                            "tag": "use",
+                                            "cls": []
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "text": "钱卫东"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "td",
+                                "cls": [
+                                  "num",
+                                  "r"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "2 条"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "tr",
+                            "cls": [
+                              "r-row"
+                            ],
+                            "children": [
+                              {
+                                "tag": "td",
+                                "cls": [
+                                  "mono"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "PR-002"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "td",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "tag": "b",
+                                    "cls": [],
+                                    "children": [
+                                      {
+                                        "text": "苏州分装厂"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "td",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "tag": "span",
+                                    "cls": [
+                                      "primary",
+                                      "tag"
+                                    ],
+                                    "children": [
+                                      {
+                                        "tag": "svg",
+                                        "cls": [
+                                          "ic"
+                                        ],
+                                        "children": [
+                                          {
+                                            "tag": "use",
+                                            "cls": []
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "text": "陆敏"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "td",
+                                "cls": [
+                                  "num",
+                                  "r"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "1 条"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "tr",
+                            "cls": [
+                              "st-empty",
+                              "st-tr"
+                            ],
+                            "children": [
+                              {
+                                "tag": "td",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "st-center",
+                                      "st-wrap"
+                                    ],
+                                    "children": [
+                                      {
+                                        "tag": "div",
+                                        "cls": [
+                                          "st-ico"
+                                        ],
+                                        "children": [
+                                          {
+                                            "tag": "svg",
+                                            "cls": [
+                                              "ic"
+                                            ],
+                                            "children": [
+                                              {
+                                                "tag": "use",
+                                                "cls": []
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "tag": "div",
+                                        "cls": [
+                                          "st-title"
+                                        ],
+                                        "children": [
+                                          {
+                                            "text": "还没有加工厂"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "tag": "p",
+                                        "cls": [
+                                          "st-desc"
+                                        ],
+                                        "children": [
+                                          {
+                                            "text": "登记外协加工厂后，加工单与它的报价记录都会挂在这里。"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "tag": "div",
+                                        "cls": [
+                                          "st-actions"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "tr",
+                            "cls": [
+                              "st-loading",
+                              "st-tr"
+                            ],
+                            "children": [
+                              {
+                                "tag": "td",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "st-skel",
+                                      "st-wrap"
+                                    ],
+                                    "children": [
+                                      {
+                                        "tag": "div",
+                                        "cls": [
+                                          "sk"
+                                        ]
+                                      },
+                                      {
+                                        "tag": "div",
+                                        "cls": [
+                                          "sk"
+                                        ]
+                                      },
+                                      {
+                                        "tag": "div",
+                                        "cls": [
+                                          "sk"
+                                        ]
+                                      },
+                                      {
+                                        "tag": "div",
+                                        "cls": [
+                                          "sk"
+                                        ]
+                                      },
+                                      {
+                                        "tag": "div",
+                                        "cls": [
+                                          "sk"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "tr",
+                            "cls": [
+                              "st-error",
+                              "st-tr"
+                            ],
+                            "children": [
+                              {
+                                "tag": "td",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "st-center",
+                                      "st-error",
+                                      "st-wrap"
+                                    ],
+                                    "children": [
+                                      {
+                                        "tag": "div",
+                                        "cls": [
+                                          "st-ico"
+                                        ],
+                                        "children": [
+                                          {
+                                            "tag": "svg",
+                                            "cls": [
+                                              "ic"
+                                            ],
+                                            "children": [
+                                              {
+                                                "tag": "use",
+                                                "cls": []
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "tag": "div",
+                                        "cls": [
+                                          "st-title"
+                                        ],
+                                        "children": [
+                                          {
+                                            "text": "数据加载失败"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "tag": "p",
+                                        "cls": [
+                                          "st-desc"
+                                        ],
+                                        "children": [
+                                          {
+                                            "text": "网络波动或服务暂不可用，已保留你的筛选条件。"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "tag": "div",
+                                        "cls": [
+                                          "st-actions"
+                                        ],
+                                        "children": [
+                                          {
+                                            "tag": "button",
+                                            "cls": [
+                                              "btn",
+                                              "pri"
+                                            ],
+                                            "children": [
+                                              {
+                                                "tag": "svg",
+                                                "cls": [
+                                                  "ic"
+                                                ],
+                                                "children": [
+                                                  {
+                                                    "tag": "use",
+                                                    "cls": []
+                                                  }
+                                                ]
+                                              },
+                                              {
+                                                "text": "重试"
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "tf"
+                ],
+                "children": [
+                  {
+                    "tag": "span",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "共 2 条 · 点击行查看报价与对接人"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "pager"
+                    ],
+                    "children": [
+                      {
+                        "tag": "button",
+                        "cls": [],
+                        "disabled": true,
+                        "children": [
+                          {
+                            "tag": "svg",
+                            "cls": [
+                              "ic"
+                            ],
+                            "children": [
+                              {
+                                "tag": "use",
+                                "cls": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "button",
+                        "cls": [],
+                        "disabled": true,
+                        "children": [
+                          {
+                            "tag": "svg",
+                            "cls": [
+                              "ic"
+                            ],
+                            "children": [
+                              {
+                                "tag": "use",
+                                "cls": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "button",
+                        "cls": [
+                          "on"
+                        ],
+                        "children": [
+                          {
+                            "text": "1"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "button",
+                        "cls": [],
+                        "disabled": true,
+                        "children": [
+                          {
+                            "tag": "svg",
+                            "cls": [
+                              "ic"
+                            ],
+                            "children": [
+                              {
+                                "tag": "use",
+                                "cls": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "button",
+                        "cls": [],
+                        "disabled": true,
+                        "children": [
+                          {
+                            "tag": "svg",
+                            "cls": [
+                              "ic"
+                            ],
+                            "children": [
+                              {
+                                "tag": "use",
+                                "cls": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "select",
+                        "cls": [
+                          "per"
+                        ],
+                        "children": [
+                          {
+                            "tag": "option",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "10 条/页"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "option",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "20 条/页"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "option",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "50 条/页"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "div",
+        "cls": [
+          "card",
+          "list-card"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "tw"
+            ],
+            "children": [
+              {
+                "tag": "table",
+                "cls": [],
+                "children": [
+                  {
+                    "tag": "thead",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "编号"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "名称"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "对接人"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [
+                              "r"
+                            ],
+                            "children": [
+                              {
+                                "text": "加工单"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [
+                              "r"
+                            ],
+                            "children": [
+                              {
+                                "text": "报价"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "tbody",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "st-loading",
+                          "st-tr"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "div",
+                                "cls": [
+                                  "p-5",
+                                  "space-y-2"
+                                ],
+                                "role": "status",
+                                "children": [
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "animate-pulse",
+                                      "bg-slate-100",
+                                      "h-9",
+                                      "rounded"
+                                    ]
+                                  },
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "animate-pulse",
+                                      "bg-slate-100",
+                                      "h-9",
+                                      "rounded"
+                                    ]
+                                  },
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "animate-pulse",
+                                      "bg-slate-100",
+                                      "h-9",
+                                      "rounded"
+                                    ]
+                                  },
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "animate-pulse",
+                                      "bg-slate-100",
+                                      "h-9",
+                                      "rounded"
+                                    ]
+                                  },
+                                  {
+                                    "tag": "p",
+                                    "cls": [
+                                      "text-slate-400",
+                                      "text-xs"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "正在加载加工厂档案…"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "st-error",
+                          "st-tr"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "div",
+                                "cls": [
+                                  "p-6",
+                                  "text-center"
+                                ],
+                                "role": "alert",
+                                "children": [
+                                  {
+                                    "tag": "p",
+                                    "cls": [
+                                      "text-rose-600",
+                                      "text-sm"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "加工厂档案加载失败：未知错误"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "button",
+                                    "cls": [
+                                      "border",
+                                      "border-slate-300",
+                                      "hover:bg-slate-50",
+                                      "mt-3",
+                                      "px-3",
+                                      "py-1.5",
+                                      "rounded",
+                                      "text-sm"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "重试"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "st-empty",
+                          "st-tr"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "div",
+                                "cls": [
+                                  "border",
+                                  "border-dashed",
+                                  "border-slate-300",
+                                  "px-4",
+                                  "py-8",
+                                  "rounded-lg",
+                                  "text-center"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "p",
+                                    "cls": [
+                                      "text-slate-600",
+                                      "text-sm"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "还没有加工厂"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "p",
+                                    "cls": [
+                                      "leading-relaxed",
+                                      "mt-1",
+                                      "text-slate-400",
+                                      "text-xs"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "登记外协加工厂后，加工单与它的报价记录都会挂在这里。"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "click",
+                          "r-row"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "—"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "b",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "text": "顺发加工厂"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "primary",
+                                  "tag"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "svg",
+                                    "cls": [],
+                                    "hidden": true,
+                                    "children": [
+                                      {
+                                        "tag": "path",
+                                        "cls": []
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "text": "王顺"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "r"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "cell-none"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "—"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "r"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "cell-none"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "—"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "cls": [
+              "tf"
+            ],
+            "children": [
+              {
+                "tag": "span",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "本页"
+                  },
+                  {
+                    "text": "1"
+                  },
+                  {
+                    "text": "条"
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "pager"
+                ],
+                "role": "group",
+                "children": [
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "nav"
+                    ],
+                    "children": [
+                      {
+                        "tag": "button",
+                        "cls": [],
+                        "disabled": true,
+                        "children": [
+                          {
+                            "tag": "svg",
+                            "cls": [],
+                            "hidden": true,
+                            "children": [
+                              {
+                                "tag": "path",
+                                "cls": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "span",
+                        "cls": [
+                          "dots"
+                        ],
+                        "children": [
+                          {
+                            "text": "第"
+                          },
+                          {
+                            "text": "1"
+                          },
+                          {
+                            "text": "批"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "button",
+                        "cls": [],
+                        "disabled": true,
+                        "children": [
+                          {
+                            "tag": "svg",
+                            "cls": [],
+                            "hidden": true,
+                            "children": [
+                              {
+                                "tag": "path",
+                                "cls": []
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/3",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "p",
+        "cls": [
+          "detail-why"
+        ],
+        "children": [
+          {
+            "text": "点击行查看详情"
+          },
+          {
+            "text": "、报价与对接人"
+          },
+          {
+            "text": "。"
+          }
+        ]
+      }
+    }
+  ],
+  "warns": [
+    {
+      "path": "/0",
+      "extra": [
+        "p-head"
+      ]
+    },
+    {
+      "path": "/0/0/1",
+      "extra": [
+        "sub"
+      ]
+    },
+    {
+      "path": "/1",
+      "extra": [
+        "toolbar"
+      ]
+    }
+  ]
+}

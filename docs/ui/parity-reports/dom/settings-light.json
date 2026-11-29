@@ -1,0 +1,2090 @@
+{
+  "case": "settings-light",
+  "route": "/settings",
+  "diffs": [
+    {
+      "path": "/0",
+      "what": "缺 class",
+      "want": [
+        "ph"
+      ],
+      "got": [
+        "flex",
+        "flex-wrap",
+        "gap-3",
+        "items-baseline"
+      ]
+    },
+    {
+      "path": "/0/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "h1"
+    },
+    {
+      "path": "/0/1",
+      "what": "标签不同",
+      "want": "div",
+      "got": "span"
+    },
+    {
+      "path": "/1/0/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "section"
+    },
+    {
+      "path": "/1/0/1",
+      "what": "标签不同",
+      "want": "div",
+      "got": "section"
+    },
+    {
+      "path": "/1/0/2",
+      "what": "标签不同",
+      "want": "div",
+      "got": "section"
+    },
+    {
+      "path": "/1/0/3",
+      "what": "标签不同",
+      "want": "div",
+      "got": "section"
+    },
+    {
+      "path": "/1/0/4",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "section",
+        "cls": [
+          "panel"
+        ],
+        "children": [
+          {
+            "tag": "h2",
+            "cls": [
+              "panel-h"
+            ],
+            "children": [
+              {
+                "text": "租户信息"
+              }
+            ]
+          },
+          {
+            "tag": "dl",
+            "cls": [
+              "gap-y-1.5",
+              "grid",
+              "grid-cols-[88px_1fr]",
+              "mt-3",
+              "text-slate-500",
+              "text-xs"
+            ],
+            "children": [
+              {
+                "tag": "dt",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "租户"
+                  }
+                ]
+              },
+              {
+                "tag": "dd",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "演示企业"
+                  }
+                ]
+              },
+              {
+                "tag": "dt",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "状态"
+                  }
+                ]
+              },
+              {
+                "tag": "dd",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "启用"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/0/5",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "section",
+        "cls": [
+          "panel"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "flex",
+              "items-baseline",
+              "justify-between"
+            ],
+            "children": [
+              {
+                "tag": "h2",
+                "cls": [
+                  "panel-h"
+                ],
+                "children": [
+                  {
+                    "text": "我的登录设备"
+                  }
+                ]
+              },
+              {
+                "tag": "button",
+                "cls": [
+                  "btn-ghost",
+                  "text-xs"
+                ],
+                "children": [
+                  {
+                    "text": "刷新"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "p",
+            "cls": [
+              "mt-1",
+              "note"
+            ],
+            "children": [
+              {
+                "text": "只列本人的会话。设备名由浏览器标识推导，服务器不留原文，也不显示 IP。"
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "cls": [
+              "mt-3",
+              "st-block",
+              "st-loading"
+            ],
+            "role": "status",
+            "children": [
+              {
+                "tag": "p",
+                "cls": [
+                  "text-slate-500",
+                  "text-sm"
+                ],
+                "children": [
+                  {
+                    "text": "正在读取登录设备…"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "cls": [
+              "mt-3",
+              "st-block",
+              "st-error"
+            ],
+            "children": [
+              {
+                "tag": "p",
+                "cls": [
+                  "text-red-600",
+                  "text-sm"
+                ],
+                "children": [
+                  {
+                    "text": "登录设备读取失败，其他区块不受影响。"
+                  }
+                ]
+              },
+              {
+                "tag": "button",
+                "cls": [
+                  "btn-ghost",
+                  "mt-2",
+                  "text-xs"
+                ],
+                "children": [
+                  {
+                    "text": "重试"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "cls": [
+              "mt-3",
+              "st-block",
+              "st-filled"
+            ],
+            "children": [
+              {
+                "tag": "table",
+                "cls": [
+                  "table"
+                ],
+                "children": [
+                  {
+                    "tag": "thead",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "设备"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "签发时间"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "最近使用"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "到期"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": []
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "tbody",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "Chrome · Windows"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-slate-800",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-white"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "本机"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-29 23:21"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-29 23:36"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-12-06 23:36"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "Chrome · Windows"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-29 09:17"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-29 23:20"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-12-06 23:20"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ],
+                            "children": [
+                              {
+                                "tag": "button",
+                                "cls": [
+                                  "btn-ghost",
+                                  "text-red-600",
+                                  "text-xs"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "踢出"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "Chrome · Windows"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-26 20:10"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-26 20:10"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-12-03 20:10"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ],
+                            "children": [
+                              {
+                                "tag": "button",
+                                "cls": [
+                                  "btn-ghost",
+                                  "text-red-600",
+                                  "text-xs"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "踢出"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "浏览器 · 未知系统"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-26 19:49"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "—"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-12-03 19:49"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ],
+                            "children": [
+                              {
+                                "tag": "button",
+                                "cls": [
+                                  "btn-ghost",
+                                  "text-red-600",
+                                  "text-xs"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "踢出"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "浏览器 · 未知系统"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-amber-50",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-amber-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已过期"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-21 09:38"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-21 09:57"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-28 09:57"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "浏览器 · 未知系统"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-amber-50",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-amber-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已过期"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-21 04:27"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-21 04:27"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-28 04:27"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "浏览器 · 未知系统"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-amber-50",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-amber-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已过期"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-21 03:38"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "—"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-28 03:38"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "浏览器 · 未知系统"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-amber-50",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-amber-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已过期"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-18 21:04"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-18 21:04"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-25 21:04"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "浏览器 · 未知系统"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-amber-50",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-amber-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已过期"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-18 09:09"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-18 09:09"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-25 09:09"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "浏览器 · 未知系统"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-amber-50",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-amber-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已过期"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-18 09:09"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "—"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-25 09:09"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "浏览器 · 未知系统"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-amber-50",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-amber-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已过期"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-18 03:13"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-18 03:13"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-25 03:13"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "Chrome · Windows"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-amber-50",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-amber-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已过期"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-17 19:22"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-17 19:22"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-24 19:22"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "浏览器 · 未知系统"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-amber-50",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-amber-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已过期"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-13 00:22"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-13 00:22"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-20 00:22"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "Chrome · Windows"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-12 23:38"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-26 20:28"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-12-03 20:28"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ],
+                            "children": [
+                              {
+                                "tag": "button",
+                                "cls": [
+                                  "btn-ghost",
+                                  "text-red-600",
+                                  "text-xs"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "踢出"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "Chrome · Windows"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-amber-50",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-amber-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已过期"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-12 23:20"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-12 23:37"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-19 23:37"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "Chrome · Windows"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-amber-50",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-amber-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已过期"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-12 23:11"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-12 23:11"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-19 23:11"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "Chrome · Windows"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-amber-50",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-amber-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已过期"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-12 23:11"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "—"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-19 23:11"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "浏览器 · 未知系统"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-amber-50",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-amber-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已过期"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-12 23:09"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-12 23:09"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-19 23:09"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "mr-2"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "浏览器 · 未知系统"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-amber-50",
+                                  "px-1.5",
+                                  "py-0.5",
+                                  "rounded",
+                                  "text-[11px]",
+                                  "text-amber-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已过期"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-12 23:07"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-12 23:07"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-19 23:07"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "text-right"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/1",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "div",
+        "cls": [
+          "st-block",
+          "st-loading"
+        ],
+        "children": [
+          {
+            "tag": "section",
+            "cls": [
+              "panel"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "animate-pulse",
+                  "bg-slate-200",
+                  "h-3",
+                  "rounded",
+                  "w-24"
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "animate-pulse",
+                  "bg-slate-100",
+                  "h-16",
+                  "mt-3",
+                  "rounded",
+                  "w-full"
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "section",
+            "cls": [
+              "panel"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "animate-pulse",
+                  "bg-slate-200",
+                  "h-3",
+                  "rounded",
+                  "w-24"
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "animate-pulse",
+                  "bg-slate-100",
+                  "h-16",
+                  "mt-3",
+                  "rounded",
+                  "w-full"
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "section",
+            "cls": [
+              "panel"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "animate-pulse",
+                  "bg-slate-200",
+                  "h-3",
+                  "rounded",
+                  "w-24"
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "animate-pulse",
+                  "bg-slate-100",
+                  "h-16",
+                  "mt-3",
+                  "rounded",
+                  "w-full"
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "section",
+            "cls": [
+              "panel"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "animate-pulse",
+                  "bg-slate-200",
+                  "h-3",
+                  "rounded",
+                  "w-24"
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "animate-pulse",
+                  "bg-slate-100",
+                  "h-16",
+                  "mt-3",
+                  "rounded",
+                  "w-full"
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "section",
+            "cls": [
+              "panel"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "animate-pulse",
+                  "bg-slate-200",
+                  "h-3",
+                  "rounded",
+                  "w-24"
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "animate-pulse",
+                  "bg-slate-100",
+                  "h-16",
+                  "mt-3",
+                  "rounded",
+                  "w-full"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "div",
+        "cls": [
+          "st-block",
+          "st-error"
+        ],
+        "children": [
+          {
+            "tag": "section",
+            "cls": [
+              "panel"
+            ],
+            "children": [
+              {
+                "tag": "p",
+                "cls": [
+                  "font-medium",
+                  "text-sm"
+                ],
+                "children": [
+                  {
+                    "text": "设置中心加载失败"
+                  }
+                ]
+              },
+              {
+                "tag": "p",
+                "cls": [
+                  "mt-1.5",
+                  "text-slate-500",
+                  "text-xs"
+                ],
+                "children": [
+                  {
+                    "text": "未知错误"
+                  }
+                ]
+              },
+              {
+                "tag": "button",
+                "cls": [
+                  "btn",
+                  "btn-s",
+                  "mt-3"
+                ],
+                "children": [
+                  {
+                    "text": "重试"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "warns": [
+    {
+      "path": "/0",
+      "extra": [
+        "flex",
+        "flex-wrap",
+        "gap-3",
+        "items-baseline"
+      ]
+    },
+    {
+      "path": "/1",
+      "extra": [
+        "flex",
+        "flex-col",
+        "gap-5",
+        "mt-5"
+      ]
+    }
+  ]
+}

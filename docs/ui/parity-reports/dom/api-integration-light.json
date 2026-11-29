@@ -1,0 +1,207 @@
+{
+  "case": "api-integration-light",
+  "route": "/api-integration",
+  "diffs": [
+    {
+      "path": "/0",
+      "what": "缺 class",
+      "want": [
+        "ph"
+      ],
+      "got": [
+        "p-head"
+      ]
+    },
+    {
+      "path": "/0/0/0",
+      "what": "标签不同",
+      "want": "h1",
+      "got": "div"
+    },
+    {
+      "path": "/0/0/1",
+      "what": "标签不同",
+      "want": "p",
+      "got": "h1"
+    },
+    {
+      "path": "/0/0/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "p",
+        "cls": [
+          "sub"
+        ],
+        "children": [
+          {
+            "text": "为 AI 助手 / 脚本 / CLI 发放受限 Token；明文密钥只在创建时显示一次。"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/0/1",
+      "what": "缺 class",
+      "want": [
+        "acts"
+      ],
+      "got": [
+        "actions"
+      ]
+    },
+    {
+      "path": "/0/1/0",
+      "what": "缺 class",
+      "want": [
+        "pri"
+      ],
+      "got": [
+        "btn",
+        "btn-p"
+      ]
+    },
+    {
+      "path": "/0/1/0/0",
+      "what": "文本不同",
+      "got": "+ 创建 Token"
+    },
+    {
+      "path": "/0/1/0/1",
+      "what": "实现里缺节点",
+      "want": {
+        "text": "新建密钥"
+      }
+    },
+    {
+      "path": "/1/0",
+      "what": "缺 class",
+      "want": [
+        "tools"
+      ],
+      "got": [
+        "overflow-x-auto"
+      ]
+    },
+    {
+      "path": "/1/0/0",
+      "what": "标签不同",
+      "want": "label",
+      "got": "table"
+    },
+    {
+      "path": "/1/0/1",
+      "what": "实现里缺节点",
+      "want": {
+        "tag": "div",
+        "cls": [
+          "chips"
+        ],
+        "children": [
+          {
+            "tag": "button",
+            "cls": [
+              "chip",
+              "on"
+            ],
+            "children": [
+              {
+                "text": "全部"
+              },
+              {
+                "tag": "b",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "3"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "button",
+            "cls": [
+              "chip"
+            ],
+            "children": [
+              {
+                "text": "生效中"
+              },
+              {
+                "tag": "b",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "2"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "button",
+            "cls": [
+              "chip"
+            ],
+            "children": [
+              {
+                "text": "已吊销"
+              },
+              {
+                "tag": "b",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "0"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/0/2",
+      "what": "实现里缺节点",
+      "want": {
+        "tag": "div",
+        "cls": [
+          "grow"
+        ]
+      }
+    }
+  ],
+  "warns": [
+    {
+      "path": "/0",
+      "extra": [
+        "p-head"
+      ]
+    },
+    {
+      "path": "/0/1",
+      "extra": [
+        "actions"
+      ]
+    },
+    {
+      "path": "/0/1/0",
+      "extra": [
+        "btn-p"
+      ]
+    },
+    {
+      "path": "/1",
+      "extra": [
+        "card"
+      ]
+    },
+    {
+      "path": "/1/0",
+      "extra": [
+        "overflow-x-auto"
+      ]
+    }
+  ]
+}
