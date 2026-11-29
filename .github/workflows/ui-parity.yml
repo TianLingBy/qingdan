@@ -1,15 +1,15 @@
 name: ui-parity
 
-# 机器验收第 1 关（三道）：
-#   1) check.mjs     —— 文字锚点：本次 PR 改到的页面，标题 / 表头 / 筛选项必须与
-#      design/v3.0/index.html 一致。红 = 该页没按稿子做（少列 / 改列名 / 少了筛选项），
-#      改页面，别改脚本和 anchors。
-#   2) structure.mjs —— 结构签名：设计稿该页用到的结构类（两栏网格、链路、柱状图、待办行…）
-#      必须在实现里出现。INC-2026-11-29-01 里工作台就是「文字全对、版式全错」，只有第 1 道拦不住。
-#   3) colors.mjs    —— 颜色断言：亮/暗两模式下 --bg/--surface/--ink/--accent 等关键令牌
-#      真正生效的值必须等于设计稿。事故里颜色不是抄错，而是被 v0.13 的同名变量按特异性压掉，
-#      肉眼看得见、机器却没拦过。
-# 红 = 该页没按稿子做，改页面 / 改样式，别改脚本、anchors、structure、colors 的期望值。
+# 机器验收第 1 关（四道）：
+#   1) check.mjs            —— 文字锚点：本次 PR 改到的页面，标题 / 表头 / 筛选项必须与
+#      design/v3.0/index.html 一致。红 = 该页没按稿子做（少列 / 改列名 / 少了筛选项）。
+#   2) structure.mjs        —— 结构签名：设计稿该页用到的结构类（两栏网格、链路、柱状图、待办行…）
+#      必须在实现里出现。INC-2026-11-29-01 里工作台就是「文字全对、版式全错」。
+#   3) colors.mjs           —— 颜色断言：亮/暗两模式下 --bg/--surface/--ink/--accent 等关键令牌
+#      真正生效的值必须等于设计稿。事故里颜色不是抄错，而是被旧样式表按特异性压掉。
+#   4) tailwind-colors.mjs  —— Tailwind 死色：外壳与已验收页必须 0 处调色板类（text-slate-900 /
+#      bg-white …）。事故里暗色下整页黑字就是外壳的死色被继承，令牌切了也没用。
+# 红 = 该页没按稿子做，改页面 / 改样式，别改脚本与各 json 里的期望值。
 
 on:
   pull_request:
@@ -36,11 +36,17 @@ jobs:
         id: changed
         run: |
           git fetch --no-tags origin "${{ github.base_ref }}" || true
-          FILES=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- 'apps/web/src/pages' | tr '\n' ',' | sed 's/,$//')
-          echo "files=$FILES" >> "$GITHUB_OUTPUT"
-          echo "改动文件：$FILES"
+          PAGES=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- 'apps/web/src/pages' | tr '\n' ',' | sed 's/,$//')
+          SRC=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- 'apps/web/src' | tr '\n' ',' | sed 's/,$//')
+          echo "files=$PAGES" >> "$GITHUB_OUTPUT"
+          echo "src=$SRC" >> "$GITHUB_OUTPUT"
+          echo "改动页面：$PAGES"
+          echo "改动源码：$SRC"
       - name: 颜色断言（亮/暗两模式的关键令牌取值）
         run: node tools/ui-parity/colors.mjs
+      - name: Tailwind 死色（外壳与已验收页必须 0 处）
+        if: steps.changed.outputs.src != ''
+        run: node tools/ui-parity/tailwind-colors.mjs --files "${{ steps.changed.outputs.src }}"
       - name: 文字锚点比对（标题 / 表头 / 筛选项）
         if: steps.changed.outputs.files != ''
         run: node tools/ui-parity/check.mjs --files "${{ steps.changed.outputs.files }}"

@@ -1,0 +1,29 @@
+{
+  "note": "第 4 道机器关：Tailwind 调色板死色（text-slate-900 / bg-white …）。enforce 文件必须 0 处；其余文件按 baseline 棘轮，只许降不许升。设计稿 design/v3.0/index.html 里没有任何调色板类，颜色全走 var(--*)。",
+  "enforce": [
+    "apps/web/src/layouts/AppLayout.tsx",
+    "apps/web/src/components/nav/SidebarNav.tsx",
+    "apps/web/src/pages/workbench/WorkbenchPage.tsx"
+  ],
+  "baseline": {
+    "apps/web/src/components/ListStates.tsx": 11,
+    "apps/web/src/layouts/company-switcher.tsx": 3,
+    "apps/web/src/pages/api-integration/ApiIntegrationPage.tsx": 40,
+    "apps/web/src/pages/companies/CompaniesPage.tsx": 4,
+    "apps/web/src/pages/employees/PermissionOverridePanel.tsx": 48,
+    "apps/web/src/pages/flow/FlowPage.tsx": 112,
+    "apps/web/src/pages/internal-trades/internal-trades-api.ts": 2,
+    "apps/web/src/pages/inventory/inventory-ui.tsx": 8,
+    "apps/web/src/pages/masterdata/ContactDrawer.tsx": 33,
+    "apps/web/src/pages/masterdata/DedupeConsolePage.tsx": 24,
+    "apps/web/src/pages/permissions/PermissionsPage.tsx": 52,
+    "apps/web/src/pages/PlaceholderPage.tsx": 11,
+    "apps/web/src/pages/processing/ProcessingOrdersPage.tsx": 1,
+    "apps/web/src/pages/report/ProfitReportPage.tsx": 5,
+    "apps/web/src/pages/sales/SalesOrdersPage.tsx": 2,
+    "apps/web/src/pages/settings/SessionsBlock.tsx": 14,
+    "apps/web/src/pages/settings/SettingsPage.tsx": 19,
+    "apps/web/src/pages/settlements/CommissionRatesPanel.tsx": 52,
+    "apps/web/src/router/router.tsx": 5
+  }
+}

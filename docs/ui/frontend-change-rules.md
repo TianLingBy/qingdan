@@ -219,8 +219,10 @@ PR 到手后，审核者（何永上做设计一致性时、负责人终验时�
 - 稿子「最近动态」是人话（`ERP 同步 · inventory_qty.read`、`王倩 · sales.approve`），实现裸显示 `platform.audit.read`。
 - 外壳（侧栏图标 / 公司切换 / 面包屑 / `Ctrl K` 搜索 / 明暗切换 / 底部用户卡）没做，却以为"页面做完了"。
 
-### 11.5 机器那两关怎么跑
+### 11.5 机器那三关怎么跑
 
 - `pnpm ui:parity`：文字锚点（标题 / 表头 / 筛选项）——只保证"该有的字都有"。
 - `pnpm ui:structure`：结构签名（该页在稿子里实际用到的类名）——保证"该有的块都在"，`baseline` 是已知缺口棘轮，只许降不许升。
-- 两关都过只代表"没明显缺"，第 2、3 关（两张图 + 六问）仍然必须做。事故记录见 `docs/postmortem-2026-11-29-ui-parity.md`，决策见 `docs/decisions.md` D107。
+- `pnpm ui:colors`：颜色断言——亮/暗两模式下 `--bg`/`--surface`/`--ink`/`--accent` 等令牌**真正生效**的值必须等于稿子（防"值写对了但被别人特异性压掉"）。
+- `pnpm ui:tailwind`：Tailwind 死色——`apps/web/src/**` 里不许出现 `text-slate-900` / `bg-white` 这类调色板工具类。外壳（`AppLayout.tsx`、`SidebarNav.tsx`）与已验收页是 `enforce`（必须 0 处），其余文件记 `baseline` 棘轮。**暗色下文字看不见就是这条被漏掉的后果**：外壳挂 `text-slate-900`，页面没声明文字色 → 继承成近黑，令牌怎么切都没用。
+- 四关都过只代表"没明显缺"，第 2、3 关（两张图 + 六问）仍然必须做。事故记录见 `docs/postmortem-2026-11-29-ui-parity.md`，决策见 `docs/decisions.md` D107。
