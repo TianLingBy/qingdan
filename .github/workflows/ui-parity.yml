@@ -64,6 +64,18 @@ jobs:
       - name: 结构签名比对（版式骨架 / 两栏 / 图 / 卡片名称位）
         if: steps.changed.outputs.files != ''
         run: node tools/ui-parity/structure.mjs --files "${{ steps.changed.outputs.files }}"
+      - name: 结构序列 + 像素比对（需要一份可访问的部署与登录态）
+        # 这两关跑真实页面，CI 里没有部署与登录态，所以默认跳过并明确打印 SKIP；
+        # 本地/有部署的环境用：UI_PARITY_APP_BASE=… + node tools/ui-parity/login.mjs 之后跑 pnpm ui:dom / ui:pixel。
+        env:
+          UI_PARITY_APP_BASE: ${{ secrets.UI_PARITY_APP_BASE }}
+        run: |
+          if [ -z "$UI_PARITY_APP_BASE" ]; then
+            echo 'SKIP ui:dom / ui:pixel —— 未配置部署地址与登录态（见 docs/ui/parity-plan.md §2/§3）'
+            exit 0
+          fi
+          node tools/ui-parity/dom.mjs
+          node tools/ui-parity/pixel.mjs
       - name: 未改动页面，跳过
         if: steps.changed.outputs.files == ''
         run: echo '本次 PR 没有改动 apps/web/src/pages，跳过锚点与结构比对'

@@ -109,6 +109,8 @@ tools/ui-parity/
 
 **阈值起点**：`threshold: 0.1`、`maxDiffPixelRatio: 0.001`。**关键区域（按钮、状态片、表头、KPI）单独裁图，阈值更严**——整页 0.001 在 1440×1000 上仍允许约 1440 像素差，足够让一个小按钮消失。
 
+**实测噪声（2026-11-29，本机 Chrome 1440×1000 DPR=1，连拍 3 次）**：`stocktakes-light` 0.058%、`purchase-orders-light` 0%、`workbench-light` 0%、`stocktakes-dark` 0%。抖动来自页面里的微小动效，0.1% 阈值只留 2 倍余量——所以凡是噪声 >0.03% 的页面，必须给动效区域加 `data-ui-mask`，而不是抬高阈值。
+
 **遮罩**：只允许 `[data-ui-mask="名字"]` 且两端数量、尺寸一致；DOM 仍照常比较（遮罩只为遮动态内容，不为遮错误）。
 
 **CI**：`node tools/ui-parity/pixel.mjs`，失败上传三图；`reports/` 作为 artifact。
