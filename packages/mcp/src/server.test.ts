@@ -83,4 +83,50 @@ describe('stdio server（InMemory 传输）', () => {
 
     await client.close();
   });
+
+  it('写工具一定带 X-Reason（服务端对 AI 写操作强制要求，缺了 422）', async () => {
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    const server = createServer({
+      baseUrl: 'http://127.0.0.1:3000',
+      fetch: async (url, init) => {
+        seen.push({ url, headers: (init?.headers ?? {}) as Record<string, string> });
+        return jsonResponse(201, { id: '01900000-0000-7000-8000-000000000001' });
+      },
+    });
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+
+    const created = await client.callTool({
+      name: 'qingdan_product_create',
+      arguments: {
+        __reason: '客户要求：把没有的物料先建出来',
+        companyId: '01900000-0000-7000-8000-000000000002',
+        name: '测试物料',
+        unit: 'kg',
+        price: '1.000000',
+      },
+    });
+    expect(created.isError).toBeFalsy();
+    const withReason = seen[0]?.headers['X-Reason'];
+    expect(withReason).toBeDefined();
+    expect(decodeURIComponent(withReason!)).toBe('客户要求：把没有的物料先建出来');
+    // 原因不能漏进 body（服务端 body 不认识这个字段）
+    expect(JSON.stringify(seen[0]?.headers)).not.toContain('__reason');
+
+    const withoutReason = await client.callTool({
+      name: 'qingdan_product_create',
+      arguments: {
+        companyId: '01900000-0000-7000-8000-000000000002',
+        name: '测试物料2',
+        unit: 'kg',
+        price: '1.000000',
+      },
+    });
+    expect(withoutReason.isError).toBeFalsy();
+    expect(decodeURIComponent(seen[1]?.headers['X-Reason'] ?? '')).toBe('MCP 调用 product.create');
+
+    await client.close();
+  });
 });

@@ -53,10 +53,17 @@ export function createServer(deps: McpServerDeps = {}): Server {
     }
 
     const args = (request.params.arguments ?? {}) as Record<string, unknown>;
+    const requestedReason = typeof args.__reason === 'string' ? args.__reason.trim() : '';
+    delete args.__reason;
     const { params, query, body } = splitToolArguments(route, args);
+    // 服务端对「AI + 写操作」强制 X-Reason（缺了 422）；调用方没给就记一条能看懂的默认原因。
+    const reason =
+      route.method === 'GET'
+        ? undefined
+        : requestedReason || `MCP 调用 ${route.operationId}`;
     try {
       const result = await callApi(
-        { method: route.method, path: route.path, params, query, body },
+        { method: route.method, path: route.path, params, query, body, reason },
         config,
         deps.fetch,
       );
