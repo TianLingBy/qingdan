@@ -1660,13 +1660,13 @@ PG.products = simple('商品资料', '主数据 · 商品建档与定价。无�
   [{ l: '编号', c: 'mono', f: d => d[0] }, { l: '名称', f: d => `<b>${d[1]}</b>` }, { l: '规格', f: d => d[2] }, { l: '参考价', r: 1, f: d => money(d[3]) }], () => PRODUCTS,
   { attr: masterAttr('products'), foot: '点击行查看详情与关联批次' });
 PG.customers = simple('客户档案', '主数据 · 客户资料与对接人，支持查重合并（D98/D103）。', '搜索编号、名称、对接人…',
-  [{ l: '编号', c: 'mono', f: d => d[0] }, { l: '名称', f: d => `<b>${d[1]}</b>` }, { l: '对接人', f: d => `<span class="tag primary">${ic('star')}${d[2]}</span>` }, { l: '价目', f: d => d[3] }, { l: '历史销售', r: 1, f: d => histCnt('sales-orders', d[1]) }], () => CUSTOMERS,
+  [{ l: '编号', c: 'mono', f: d => d[0] }, { l: '名称', f: d => `<b>${d[1]}</b>` }, { l: '对接人', f: d => `<span class="tag primary">${ic('star')}${d[2]}</span>` }], () => CUSTOMERS,
   { attr: masterAttr('customers'), foot: '点击行查看对接人与消费流水' });
 PG.suppliers = simple('供应商档案', '主数据 · 供应商资料。销售岗不可见（D4.1）。', '搜索编号、名称、对接人…',
-  [{ l: '编号', c: 'mono', f: d => d[0] }, { l: '名称', f: d => `<b>${d[1]}</b>` }, { l: '对接人', f: d => `<span class="tag primary">${ic('star')}${d[2]}</span>` }, { l: '历史采购', r: 1, f: d => histCnt('purchase-orders', d[1]) }], () => SUPPLIERS,
+  [{ l: '编号', c: 'mono', f: d => d[0] }, { l: '名称', f: d => `<b>${d[1]}</b>` }, { l: '对接人', f: d => `<span class="tag primary">${ic('star')}${d[2]}</span>` }], () => SUPPLIERS,
   { attr: masterAttr('suppliers'), foot: '点击行查看对接人' });
 PG.processors = simple('加工厂档案', '主数据 · 外部加工厂与报价记录。记录报价走 processor.create（不是 update）。', '搜索编号、名称、对接人…',
-  [{ l: '编号', c: 'mono', f: d => d[0] }, { l: '名称', f: d => `<b>${d[1]}</b>` }, { l: '对接人', f: d => `<span class="tag primary">${ic('star')}${d[2]}</span>` }, { l: '加工单', r: 1, f: d => histCnt('processing-orders', d[1]) }, { l: '报价', r: 1, f: d => (QUOTES[d[0]] || []).length + ' 条' }], () => PROCESSORS,
+  [{ l: '编号', c: 'mono', f: d => d[0] }, { l: '名称', f: d => `<b>${d[1]}</b>` }, { l: '对接人', f: d => `<span class="tag primary">${ic('star')}${d[2]}</span>` }, { l: '报价', r: 1, f: d => (QUOTES[d[0]] || []).length + ' 条' }], () => PROCESSORS,
   { attr: masterAttr('processors'), foot: '点击行查看报价与对接人' });
 const LEG = [['var(--ink-3)', '已引用', 'refQ'], ['var(--transit)', '在途', 'transitQ'], ['var(--warn)', '占用', 'holdQ'], ['var(--ok)', '可用', 'avail']];
 /* 低库存预警口径：GET /inventory/alerts（可用量 < 近 30 天日均出库 × 7 × (1+提前量)，D104）；本稿用演示阈值 minQ 等价表达 */
@@ -1744,7 +1744,7 @@ PG.stocktakes = {
         : `<button class="btn sm" disabled title="需要 stocktake.approve 权限">${ic('check')}批准</button>`;
     const kind = d => d.up !== '0' ? '<span class="st ok">盘盈</span>' : '<span class="st bad">盘亏</span>';
     const diff = d => d.up !== '0' ? `<b style="color:var(--ok)">${d.up}</b>` : `<b style="color:var(--bad)">${d.down}</b>`;
-    return tableCard([{ l: '盘点单', c: 'mono', f: d => `<b>${d.id}</b>` }, { l: '类型', f: kind }, { l: '仓库', f: d => d.wh },
+    return tableCard([{ l: '盘点单', c: 'mono', f: d => `<b>${d.id}</b>` }, { l: '类型', f: kind }, { l: '公司', f: d => d.wh },
       { l: '商品', f: d => esc(d.product || '—') }, { l: '差异', r: 1, f: diff },
       { l: '状态', f: d => `<span class="st ${d.status}">${STK_L2[d.status]}</span>` },
       { l: '说明', f: d => `<span class="muted" style="white-space:normal">${esc(d.note || '—')}</span>` },
@@ -1898,7 +1898,7 @@ function renderMaster() {
   const dd = (t, v) => `<div><dt>${t}</dt><dd>${v}</dd></div>`;
   let info = '';
   if (pg === 'products') info = dd('商品编号', `<span class="mono">${r[0]}</span>`) + dd('商品名称', `<b>${esc(r[1])}</b>`) + dd('规格', esc(r[2])) + dd('参考价', `<span class="num">${money(r[3])}</span>`);
-  else if (pg === 'customers') info = dd('客户编号', `<span class="mono">${r[0]}</span>`) + dd('客户名称', `<b>${esc(r[1])}</b>`) + dd('价目', r[3]) + dd('历史销售', histCnt('sales-orders', r[1]));
+  else if (pg === 'customers') info = dd('客户编号', `<span class="mono">${r[0]}</span>`) + dd('客户名称', `<b>${esc(r[1])}</b>`) + dd('对接人', `<span class="tag primary">${ic('star')}${r[2]}</span>`);
   else if (pg === 'suppliers') info = dd('供应商编号', `<span class="mono">${r[0]}</span>`) + dd('供应商名称', `<b>${esc(r[1])}</b>`) + dd('主对接人', r[2]) + dd('历史采购', histCnt('purchase-orders', r[1]));
   else info = dd('加工厂编号', `<span class="mono">${r[0]}</span>`) + dd('加工厂名称', `<b>${esc(r[1])}</b>`) + dd('主对接人', r[2]) + dd('加工单', histCnt('processing-orders', r[1]));
   info += dd('所属公司', S.company) + dd('状态', '<span class="st ok">启用</span>');
