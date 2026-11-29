@@ -3,18 +3,17 @@ import { describe, expect, it } from 'vitest';
 import { ICON_NAMES, Icon, iconPath } from './Icon';
 
 /**
- * v3.0 图标组件（#443 第 0 步）。
+ * v3.0 图标组件（#443 第 0 步，2026-11-29 补齐到设计稿全集）。
  *
- * 数量断言写 **23**：`design/v3.0/四态与组件对照-给repo.md` §五 里
- * 同时给出 name + path 的只有 23 枚（issue 正文与 `设计说明.md` 都写「24 枚」，
- * 但表格实际 23 行；第 24 枚候选 `search` 在 #445 待拍板）。
- * 梁海俊已在 #443 评论注明「先不要按 24 写测试」，这里按 23 落地；
- * #445 取 24 后把这条改成 24 并补 path 即可。
+ * 数量断言写 **58**：`design/v3.0/index.html:731-762` 的 `IC` 对象一共 58 枚。
+ * 第一版只搬了 `四态与组件对照-给repo.md` §五 里带 path 的 23 枚（分页/库龄/流水类型/密钥…），
+ * 结果 35 枚「页面图标 + 顶栏 + 按钮 + 空态」全缺 —— 谁做外壳都只能自造或用 emoji，
+ * 这是「外壳做出来不像」的一层原因。现在按稿子逐字补齐，名字与 `#i-<name>` 一一对应。
  */
 describe('Icon 图标组件', () => {
-  it('清单里有 23 枚且没有重名', () => {
-    expect(ICON_NAMES).toHaveLength(23);
-    expect(new Set(ICON_NAMES).size).toBe(23);
+  it('清单里有 58 枚且没有重名', () => {
+    expect(ICON_NAMES).toHaveLength(58);
+    expect(new Set(ICON_NAMES).size).toBe(58);
   });
 
   it('每一枚都有非空 path，且都从绝对坐标起笔', () => {
