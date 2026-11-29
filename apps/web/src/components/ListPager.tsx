@@ -73,28 +73,26 @@ export function BatchPager({
   disabled = false,
 }: BatchPagerProps) {
   return (
-    <div className="pager" role="group" aria-label={label}>
-      <div className="nav">
-        <button
-          type="button"
-          aria-label="上一批"
-          title="上一批"
-          disabled={disabled || !hasPrev}
-          onClick={onPrev}
-        >
-          <Icon name="pg-prev" />
-        </button>
-        <span className="dots">第 {batch} 批</span>
-        <button
-          type="button"
-          aria-label="下一批"
-          title="下一批"
-          disabled={disabled || !hasNext}
-          onClick={onNext}
-        >
-          <Icon name="pg-next" />
-        </button>
-      </div>
+    <div className="pager" aria-label={label}>
+      <button
+        type="button"
+        aria-label="上一批"
+        title="上一批"
+        disabled={disabled || !hasPrev}
+        onClick={onPrev}
+      >
+        <Icon name="pg-prev" />
+      </button>
+      <span className="dots">第 {batch} 批</span>
+      <button
+        type="button"
+        aria-label="下一批"
+        title="下一批"
+        disabled={disabled || !hasNext}
+        onClick={onNext}
+      >
+        <Icon name="pg-next" />
+      </button>
     </div>
   );
 }
@@ -128,80 +126,78 @@ export function ListPager({
   const atLast = page >= totalPages;
 
   return (
-    <div className="pager" role="group" aria-label={label}>
-      <div className="nav">
-        <button
-          type="button"
-          aria-label="第一页"
-          title="第一页"
-          disabled={disabled || atFirst}
-          onClick={() => onPage(1)}
-        >
-          <Icon name="pg-first" />
-        </button>
-        <button
-          type="button"
-          aria-label="上一页"
-          title="上一页"
-          disabled={disabled || atFirst}
-          onClick={() => onPage(Math.max(1, page - 1))}
-        >
-          <Icon name="pg-prev" />
-        </button>
-        {items.map((item, index) =>
-          item === 'dots' ? (
-            // 省略号不是按钮：点了没反应会让用户以为坏了。
-            <span key={`dots-${index}`} className="dots" aria-hidden="true">
-              …
-            </span>
-          ) : (
-            <button
-              key={item}
-              type="button"
-              className={item === page ? 'on' : undefined}
-              aria-current={item === page ? 'page' : undefined}
-              aria-label={`第 ${item} 页`}
-              disabled={disabled}
-              onClick={() => onPage(item)}
-            >
-              {item}
-            </button>
-          ),
-        )}
-        <button
-          type="button"
-          aria-label="下一页"
-          title="下一页"
-          disabled={disabled || atLast}
-          onClick={() => onPage(Math.min(totalPages, page + 1))}
-        >
-          <Icon name="pg-next" />
-        </button>
-        <button
-          type="button"
-          aria-label="最后一页"
-          title="最后一页"
-          disabled={disabled || atLast}
-          onClick={() => onPage(totalPages)}
-        >
-          <Icon name="pg-last" />
-        </button>
-        {onPageSize ? (
-          <select
-            className="per"
-            aria-label="每页条数"
-            value={pageSize}
+    <div className="pager" aria-label={label}>
+      <button
+        type="button"
+        aria-label="第一页"
+        title="第一页"
+        disabled={disabled || atFirst}
+        onClick={() => onPage(1)}
+      >
+        <Icon name="pg-first" />
+      </button>
+      <button
+        type="button"
+        aria-label="上一页"
+        title="上一页"
+        disabled={disabled || atFirst}
+        onClick={() => onPage(Math.max(1, page - 1))}
+      >
+        <Icon name="pg-prev" />
+      </button>
+      {items.map((item, index) =>
+        item === 'dots' ? (
+          // 省略号不是按钮：点了没反应会让用户以为坏了。
+          <span key={`dots-${index}`} className="dots" aria-hidden="true">
+            …
+          </span>
+        ) : (
+          <button
+            key={item}
+            type="button"
+            className={item === page ? 'on' : undefined}
+            aria-current={item === page ? 'page' : undefined}
+            aria-label={`第 ${item} 页`}
             disabled={disabled}
-            onChange={(event) => onPageSize(Number(event.target.value))}
+            onClick={() => onPage(item)}
           >
-            {pageSizeOptions.map((size) => (
-              <option key={size} value={size}>
-                {size} 条/页
-              </option>
-            ))}
-          </select>
-        ) : null}
-      </div>
+            {item}
+          </button>
+        ),
+      )}
+      <button
+        type="button"
+        aria-label="下一页"
+        title="下一页"
+        disabled={disabled || atLast}
+        onClick={() => onPage(Math.min(totalPages, page + 1))}
+      >
+        <Icon name="pg-next" />
+      </button>
+      <button
+        type="button"
+        aria-label="最后一页"
+        title="最后一页"
+        disabled={disabled || atLast}
+        onClick={() => onPage(totalPages)}
+      >
+        <Icon name="pg-last" />
+      </button>
+      {onPageSize ? (
+        <select
+          className="per"
+          aria-label="每页条数"
+          value={pageSize}
+          disabled={disabled}
+          onChange={(event) => onPageSize(Number(event.target.value))}
+        >
+          {pageSizeOptions.map((size) => (
+            <option key={size} value={size}>
+              {size} 条/页
+            </option>
+          ))}
+        </select>
+      ) : null}
     </div>
   );
 }

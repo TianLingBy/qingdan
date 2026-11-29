@@ -180,8 +180,10 @@ describe('采购单 A 页面', () => {
     // 经手人在列表里以「负责人」列出现（以前塞在详情里，少了这一列）。
     expect(html).toContain('<th>负责人</th>');
     expect(html).toContain('>日期</th>');
-    // 页头主按钮按稿子是「+ 新建采购单」（`design/v3.0/index.html` L1637）
-    expect(html).toContain('+ 新建采购单');
+    // 页头两个按钮按稿子 `head()`（`design/v3.0/index.html` L1637）：导出在前、新建在后，
+    // 新建是 `btn pri`，图标走 `<Icon />`（稿子是 `<svg class="ic"><use href="#i-plus">`）
+    expect(html).toContain('导出 CSV');
+    expect(html).toMatch(/class="btn pri"[\s\S]*?新建采购单/);
   });
 
   it('无看价权限时金额全遮罩，且不把 null 当 0（D79）', () => {
@@ -225,7 +227,8 @@ describe('采购单 A 页面', () => {
   it('空列表给出明确空态与下一步', () => {
     const html = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [] }));
     expect(html).toContain('暂无采购单');
-    expect(html).toContain('+ 新建采购单');
+    // 空态的主行动照稿子 `emptyAction()`：`btn pri` + 「新建采购单」
+    expect(html).toMatch(/class="btn pri"[\s\S]*?新建采购单/);
   });
 });
 

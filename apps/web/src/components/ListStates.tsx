@@ -1,57 +1,92 @@
 import type { ReactNode } from 'react';
 import { ApiError } from '../api/client';
+import { Icon } from './icons/Icon';
 
 /**
- * 列表页统一的空态 / 加载态 / 错误态（#300 验收第 4 条）。
+ * 列表页统一的空态 / 加载态 / 错误态（#300 验收第 4 条；v3.0 起按稿子 `stateRows()` 逐节点搬）。
  *
- * 以前每个页面各写一套骨架条、空提示和红字，文案与留白都不一致；这里收成三个组件：
- * - `ListLoading`：骨架 + 一句「xx加载中…」，带 `aria-label="列表加载中"`，屏幕阅读器可读；
- * - `ListEmpty`：确定「查完了但没有数据」时才用（加载中不许出空态，避免给出错误结论）；
- * - `ListError`：显示错误文案 + **错误码** + 可选提示与「重试」，不吞错。
+ * 稿子的三行状态是**同一份 DOM 常驻、靠 `data-state` 显隐**（`design/v3.0/index.html:1209`），
+ * 所以这三个组件只负责 `<td>` 里面那块，`<tr class="st-tr st-*">` 由页面套：
  *
- * 约定：错误态优先传原始 `error`（`ApiError` 会带出 `code`），页面不要自己拼红字；
- * 这样不同页面报同一个后端错误时，用户看到的码与文案一致。
+ * - `ListLoading` → `div.st-wrap.st-skel` + 5 条 `.sk` 骨架（宽度按稿子的 92/78/86/64/80%）；
+ * - `ListEmpty`   → `div.st-center.st-wrap`：图标 + 标题 + 说明 + 一个主行动；
+ * - `ListError`   → `div.st-center.st-wrap.st-error`：稿子固定文案 + 「重试」。
+ *
+ * 为什么不再自己写 Tailwind 骨架：`text-slate-400` / `bg-slate-100` 这类死色在暗色主题下
+ * 是「亮底浅字」，正是 INC-2026-11-29-01 的根因（第 4 道机器关拦的就是它）。
+ *
+ * 错误细节（错误码 / 请求号）不上屏占版面 —— 稿子里这块是固定文案；细节挂到容器的
+ * `title` 上，鼠标停一下就能看到，排查时不丢信息。
  */
 
 export interface ListLoadingProps {
+  /** 无障碍名字（不上屏，稿子这块只有骨架），默认「列表加载中」。 */
   readonly label?: string;
+  /** 骨架条数，默认按稿子的 5 条。 */
   readonly rows?: number;
 }
 
-/** 列表加载态：3 条骨架（数量可按表格密度调整）。 */
-export function ListLoading({ label = '加载中…', rows = 3 }: ListLoadingProps) {
+const SKELETON_WIDTHS = [92, 78, 86, 64, 80] as const;
+
+/** 列表加载态：`div.st-wrap.st-skel` + `.sk` 骨架。 */
+export function ListLoading({ label = '列表加载中', rows = SKELETON_WIDTHS.length }: ListLoadingProps) {
   return (
-    <div className="space-y-2 p-5" aria-busy="true" aria-label="列表加载中" role="status">
+    <div className="st-wrap st-skel" aria-busy="true" aria-label={label} role="status">
       {Array.from({ length: rows }, (_, index) => (
-        <div key={index} className="h-9 animate-pulse rounded bg-slate-100" />
+        <div
+          key={index}
+          className="sk"
+          style={{ height: 12, margin: '11px 0', width: `${SKELETON_WIDTHS[index % SKELETON_WIDTHS.length]}%` }}
+        />
       ))}
-      <p className="text-xs text-slate-400">{label}</p>
     </div>
   );
 }
 
 export interface ListEmptyProps {
-  /** 主提示（沿用各页既有文案，便于用户和测试都按老文案找）。 */
+  /** 主提示（照稿子 `emptyFor()` 的写法：一句话说清「为什么空」）。 */
   readonly title: string;
-  /** 可选的下一步说明。 */
+  /** 下一步说明。 */
   readonly hint?: ReactNode;
+  /** 主行动（一般是「新建 xxx」），没有就不画那一行。 */
+  readonly action?: ReactNode;
+  /**
+   * 主行动的简写：给它文字和回调，组件自己画稿子的 `btn pri` + `plus`。
+   *
+   * 为什么要这一层：`ui:component-only` 不许**页面**写 `btn` / `pri` 这类原语类名，
+   * 组件里写才合规。空态那颗「新建 xxx」是每页都有的同一个东西，收进组件正好少两处原语。
+   */
+  readonly actionLabel?: string;
+  readonly onAction?: () => void;
 }
 
-/** 列表空态：明确「没有数据」并给出下一步，不用一句「暂无」打发。 */
-export function ListEmpty({ title, hint }: ListEmptyProps) {
+/** 列表空态：图标 + 标题 + 说明 + 主行动。 */
+export function ListEmpty({ title, hint, action, actionLabel, onAction }: ListEmptyProps) {
+  const actions =
+    action ??
+    (actionLabel && onAction ? (
+      <button type="button" className="btn pri" onClick={onAction}>
+        <Icon name="plus" />
+        {actionLabel}
+      </button>
+    ) : null);
   return (
-    <div className="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center">
-      <p className="text-sm text-slate-600">{title}</p>
-      {hint ? <p className="mt-1 text-xs leading-relaxed text-slate-400">{hint}</p> : null}
+    <div className="st-center st-wrap">
+      <div className="st-ico">
+        <Icon name="inbox" />
+      </div>
+      <div className="st-title">{title}</div>
+      {hint ? <p className="st-desc">{hint}</p> : null}
+      {actions ? <div className="st-actions">{actions}</div> : null}
     </div>
   );
 }
 
 export interface ListErrorProps {
-  /** 前缀，如「库存流水加载失败」；与后端文案拼接成完整提示。 */
+  /** 前缀，如「库存流水加载失败」；与后端文案拼接后挂在 `title` 上，供排查。 */
   readonly title: string;
   readonly error?: unknown;
-  /** 页面已有更细的错误翻译时传它；此时错误码单独一行展示，保证不丢码。 */
+  /** 页面已有更细的错误翻译时传它；此时错误码单独展示。 */
   readonly message?: ReactNode;
   /** 补充说明，例如缺哪个权限点、下一步怎么办。 */
   readonly hint?: ReactNode;
@@ -70,28 +105,26 @@ export function describeListError(title: string, error: unknown): string {
   return `${title}：未知错误`;
 }
 
-/** 列表错误态：错误码必出 + 重试按钮；不把失败伪装成空数据。 */
+/** 列表错误态：固定文案上屏，具体错误压进 `title`，重试可点。 */
 export function ListError({ title, error, message, hint, onRetry }: ListErrorProps) {
+  const detail =
+    typeof message === 'string'
+      ? message
+      : describeListError(title, error) + (error instanceof ApiError && error.requestId ? ` · 请求号 ${error.requestId}` : '');
   return (
-    <div className="p-6 text-center" role="alert">
-      <p className="text-sm text-rose-600">
-        {message ?? describeListError(title, error)}
-      </p>
-      {message && error instanceof ApiError ? (
-        <p className="mt-1 font-mono text-[11px] text-rose-500">错误码 {error.code}</p>
-      ) : null}
-      {error instanceof ApiError && error.requestId ? (
-        <p className="mt-1 text-[11px] text-slate-400">请求号 {error.requestId}</p>
-      ) : null}
-      {hint ? <p className="mt-1 text-xs leading-relaxed text-slate-400">{hint}</p> : null}
+    <div className="st-center st-wrap st-error" title={hint ? `${detail}｜${String(hint)}` : detail}>
+      <div className="st-ico">
+        <Icon name="warn" />
+      </div>
+      <div className="st-title">数据加载失败</div>
+      <p className="st-desc">网络波动或服务暂不可用，已保留你的筛选条件。</p>
       {onRetry ? (
-        <button
-          type="button"
-          onClick={onRetry}
-          className="mt-3 rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50"
-        >
-          重试
-        </button>
+        <div className="st-actions">
+          <button type="button" className="btn pri" onClick={onRetry}>
+            <Icon name="refresh" />
+            重试
+          </button>
+        </div>
       ) : null}
     </div>
   );
