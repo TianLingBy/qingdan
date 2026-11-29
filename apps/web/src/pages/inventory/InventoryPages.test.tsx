@@ -7,9 +7,11 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../api/query';
+import { ActiveCompanyProvider } from '../../layouts/company-switcher';
 import { isImplementedPage } from '../../router/implemented';
 import { authKeys } from '../auth/auth-api';
 import { reversalsQueryKeys } from '../reversals/reversals-api';
+import { stocktakeDiffDisplay } from '../reversals/StocktakesPanel';
 import {
   flowDirection,
   flowMatchesKeyword,
@@ -115,7 +117,9 @@ function render(
   const client = createQueryClient();
   seed(client);
   return renderToStaticMarkup(
-    <QueryClientProvider client={client}>{page}</QueryClientProvider>,
+    <QueryClientProvider client={client}>
+      <ActiveCompanyProvider>{page}</ActiveCompanyProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -414,6 +418,10 @@ describe('盘点页（#143）', () => {
         items: [BATCH],
         nextCursor: null,
       });
+      client.setQueryData(reversalsQueryKeys.products, {
+        items: [{ id: PRODUCT_ID, name: '烘焙坚果礼盒' }],
+        nextCursor: null,
+      });
       client.setQueryData(
         reversalsQueryKeys.stocktakes({
           companyId: COMPANY_ID,
@@ -428,10 +436,19 @@ describe('盘点页（#143）', () => {
     expect(html).toContain('盘点');
     expect(html).toContain(STOCKTAKE.stocktakeNo);
     expect(html).toContain('待审批');
-    expect(html).toContain('强版本校验');
+    expect(html).toContain('盘盈单');
+    expect(html).toContain('盘亏单');
     expect(html).toContain('当前筛选');
-    // 列表行内动作按钮在 v0.13 版式里统一叫「详情」（#337）
-    expect(html).toContain('详情');
-    expect(html).toContain('唯一能直接改批次数量');
+    expect(html).toContain('不直接改批次数量');
+    expect(html).toContain('<th>盘点单</th>');
+    expect(html).toContain('<th>类型</th>');
+    expect(html).toContain('<th>公司</th>');
+    expect(html).toContain('<th>商品</th>');
+    expect(html).toContain('<th>说明</th>');
+    expect(html).toContain('烘焙坚果礼盒');
+    expect(html).toContain('现场复核');
+    expect(html).toContain('驳回');
+    expect(html).toContain('批准');
+    expect(stocktakeDiffDisplay('-2.000000')).toBe('−2');
   });
 });

@@ -110,7 +110,8 @@ describe('看价权限（D79）', () => {
 describe('盘点权限拆得比别的页细（D71）', () => {
   it('只有 read 时，开单按钮禁用并说明缺盘盈 / 盘亏权限', () => {
     const html = view(STOCKTAKE_READ_ONLY);
-    expect(html).toContain('需要 stocktake.create 或 stocktake.delete 权限');
+    expect(html).toContain('需要 stocktake.create 权限');
+    expect(html).toContain('需要 stocktake.delete 权限');
   });
 
   it('盘盈盘亏权限齐了就不再提示缺权限', () => {

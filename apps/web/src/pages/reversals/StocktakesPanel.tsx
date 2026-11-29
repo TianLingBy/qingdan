@@ -19,6 +19,8 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../../api/client';
+import { Icon } from '../../components/icons/Icon';
+import { useCompanyLabel } from '../../lib/company-directory';
 import { formatQty } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import {
@@ -48,6 +50,8 @@ import { DetailHead, DetailMetaDot, DocMeta, DocPill } from '../../components/Or
 import { resolveListState } from '../../lib/list-state';
 
 export interface StocktakesPanelProps {
+  /** `/stocktakes` 独立页：页头与建单按钮由本组件按稿子渲染。 */
+  readonly standalone?: boolean;
   /** 盘盈：`stocktake.create`。 */
   readonly canIncrease: boolean;
   /** 盘亏：`stocktake.delete`（D71「仅删减」）。 */
@@ -58,7 +62,15 @@ export interface StocktakesPanelProps {
   readonly onCompanyChange: (id: string) => void;
 }
 
+/** 盘点差异按稿子使用 `+` / U+2212，空值不伪造为 0。 */
+export function stocktakeDiffDisplay(value: string): string {
+  const text = formatQty(value);
+  if (text === '0') return '0';
+  return text.startsWith('-') ? text.replace(/^-/, '−') : `+${text}`;
+}
+
 export function StocktakesPanel({
+  standalone = false,
   canIncrease,
   canDecrease,
   canApprove,
@@ -67,13 +79,14 @@ export function StocktakesPanel({
   onCompanyChange,
 }: StocktakesPanelProps) {
   const employeeLabel = useEmployeeLabel();
+  const companyLabel = useCompanyLabel();
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<'' | StocktakeStatus>('');
   const [keyword, setKeyword] = useState('');
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [pageIndex, setPageIndex] = useState(0);
 
-  const [formOpen, setFormOpen] = useState(false);
+  const [formIntent, setFormIntent] = useState<'increase' | 'decrease' | null>(null);
   const [batchId, setBatchId] = useState('');
   const [bookQty, setBookQty] = useState('');
   const [actualQty, setActualQty] = useState('');
@@ -89,16 +102,14 @@ export function StocktakesPanel({
   useEffect(() => {
     setCursors([null]);
     setPageIndex(0);
-  }, [companyId, status, keyword]);
+  }, [companyId]);
 
   const filters = useMemo(
     () => ({
       companyId: companyId || undefined,
-      status: status || undefined,
-      keyword: keyword.trim() || undefined,
       cursor: cursors[pageIndex] ?? null,
     }),
-    [companyId, status, keyword, cursors, pageIndex],
+    [companyId, cursors, pageIndex],
   );
 
   const list = useQuery({
@@ -115,14 +126,23 @@ export function StocktakesPanel({
   const batches = useQuery({
     queryKey: reversalsQueryKeys.batches(companyId),
     queryFn: () => reversalsApi.listBatches(companyId || undefined),
-    enabled: formOpen || list.isSuccess,
+    enabled: formIntent !== null || list.isSuccess,
+  });
+  const products = useQuery({
+    queryKey: reversalsQueryKeys.products,
+    queryFn: () => reversalsApi.listProducts(),
+    retry: false,
   });
   const batchOptions = batches.data?.items ?? [];
-  const batchNoById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const batch of batchOptions) map.set(batch.id, batch.batchNo);
+  const batchById = useMemo(() => {
+    const map = new Map<string, (typeof batchOptions)[number]>();
+    for (const batch of batchOptions) map.set(batch.id, batch);
     return map;
   }, [batchOptions]);
+  const productNameById = useMemo(
+    () => new Map((products.data?.items ?? []).map((item) => [item.id, item.name])),
+    [products.data],
+  );
 
   const direction = stocktakeDirection(bookQty, actualQty);
   const needsIncreaseRight = direction === 'increase';
@@ -144,7 +164,7 @@ export function StocktakesPanel({
         },
       ),
     onSuccess: () => {
-      setFormOpen(false);
+      setFormIntent(null);
       setBatchId('');
       setBookQty('');
       setActualQty('');
@@ -163,7 +183,7 @@ export function StocktakesPanel({
   });
 
   const approve = useMutation({
-    mutationFn: (row: StocktakeDetail) =>
+    mutationFn: (row: Pick<StocktakeDetail, 'id' | 'version'>) =>
       reversalsApi.approveStocktake(row.id, row.version),
     onSuccess: () => {
       void queryClient.invalidateQueries({
@@ -226,6 +246,14 @@ export function StocktakesPanel({
     });
     setClientErrors(errors);
     if (errors.length > 0) return;
+    if (formIntent !== null && direction !== formIntent) {
+      setClientErrors([
+        formIntent === 'increase'
+          ? '盘盈单要求实盘量大于账面量。'
+          : '盘亏单要求实盘量小于账面量。',
+      ]);
+      return;
+    }
     if (rightMissing) {
       setClientErrors([
         direction === 'increase'
@@ -249,84 +277,176 @@ export function StocktakesPanel({
 
   const items = list.data?.items ?? [];
   const nextCursor = list.data?.nextCursor ?? null;
+  const needle = keyword.trim().toLocaleLowerCase();
+  const visibleItems = items.filter((item) => {
+    if (status && item.status !== status) return false;
+    if (!needle) return true;
+    const batch = batchById.get(item.batchId);
+    const productName = batch
+      ? (productNameById.get(batch.productId) ?? '')
+      : '';
+    return [
+      item.stocktakeNo,
+      companyLabel(item.companyId),
+      productName,
+      item.remark ?? '',
+      item.rejectReason ?? '',
+    ]
+      .join(' ')
+      .toLocaleLowerCase()
+      .includes(needle);
+  });
   const listState = resolveListState({
     isPending: list.isPending,
     hasError: list.isError,
-    isEmpty: items.length === 0,
+    isEmpty: visibleItems.length === 0,
   });
 
   return (
-    <div className="panel-stack">
-      <BasisNote>
-        盘点是仓库里<b>唯一能直接改批次数量</b>
-        的单据：审批通过后调整入库量并追加一条冲正流水， 历史行不改不删（D47 /
-        D67）。状态是审批流三态（待审批 / 已批准 / 已驳回）， 不是单据的「进行中
-        / 已完成 / 已取消」。盘盈走 create、盘亏走 delete（D71）。
-      </BasisNote>
+    <div className={standalone ? undefined : 'panel-stack'}>
+      {standalone ? (
+        <div className="ph">
+          <div>
+            <h1>盘点</h1>
+            <p>
+              盘盈 / 盘亏分别建单（`/stocktakes/increases` · `/stocktakes/decreases`），审批通过后追加 I
+              单流水，不直接改批次数量（D47 / D67）；驳回必须写原因。
+            </p>
+          </div>
+          <div className="acts">
+            <button
+              type="button"
+              className="btn pri"
+              disabled={!canIncrease || !companyId}
+              title={
+                canIncrease
+                  ? '发起盘盈单 · 需要 stocktake.create 权限'
+                  : '需要 stocktake.create 权限'
+              }
+              onClick={() => {
+                setFormIntent('increase');
+                setActionError(null);
+              }}
+            >
+              <Icon name="plus" size={15} />
+              盘盈单
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={!canDecrease || !companyId}
+              title={
+                canDecrease
+                  ? '发起盘亏单 · 需要 stocktake.delete 权限'
+                  : '需要 stocktake.delete 权限'
+              }
+              onClick={() => {
+                setFormIntent('decrease');
+                setActionError(null);
+              }}
+            >
+              <Icon name="trash" size={15} />
+              盘亏单
+            </button>
+          </div>
+        </div>
+      ) : (
+        <BasisNote>
+          盘点是仓库里<b>唯一能直接改批次数量</b>
+          的单据：审批通过后追加 I 单流水，历史行不改不删（D47 / D67）。
+        </BasisNote>
+      )}
 
-      <div className="toolbar">
-        {companyIds.length > 1 ? (
+      <div className="tools">
+        <label className="field">
+          <Icon name="search" size={15} />
+          <input
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+            placeholder="搜索盘点单、仓库、商品…"
+            aria-label="搜索盘点单、公司或商品"
+          />
+        </label>
+        <div className="chips" aria-label="盘点状态筛选">
+          {([
+            ['', '全部'],
+            ['待审批', '待审批'],
+            ['已批准', '已批准'],
+            ['已驳回', '已驳回'],
+          ] as const).map(([value, label]) => (
+            <button
+              key={label}
+              type="button"
+              className={`chip${status === value ? ' on' : ''}`}
+              aria-pressed={status === value}
+              onClick={() => setStatus(value)}
+            >
+              {label}
+              <b>{value ? items.filter((item) => item.status === value).length : items.length}</b>
+            </button>
+          ))}
+        </div>
+        {!standalone && companyIds.length > 1 ? (
           <select
+            className="sel"
             value={companyId}
             onChange={(event) => onCompanyChange(event.target.value)}
             aria-label="按公司筛选"
-            className="sel"
           >
             {companyIds.map((id) => (
               <option key={id} value={id}>
-                {id}
+                {companyLabel(id)}
               </option>
             ))}
           </select>
         ) : null}
-        <select
-          value={status}
-          onChange={(event) => setStatus(event.target.value as '' | StocktakeStatus)}
-          aria-label="按状态筛选"
-          className="sel"
-        >
-          <option value="">全部状态</option>
-          <option value="待审批">待审批</option>
-          <option value="已批准">已批准</option>
-          <option value="已驳回">已驳回</option>
-        </select>
-        <input
-          value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
-          placeholder="搜索单号 I-0001-…"
-          aria-label="搜索单号"
-          className="search"
-        />
-        <button
-          type="button"
-          onClick={() => {
-            setFormOpen((open) => !open);
-            setActionError(null);
-          }}
-          disabled={(!canIncrease && !canDecrease) || companyId.length === 0}
-          title={
-            canIncrease || canDecrease
-              ? undefined
-              : '需要 stocktake.create 或 stocktake.delete 权限'
-          }
-          className="btn btn-primary act-end"
-        >
-          {formOpen ? '收起开单' : '发起盘点单'}
-        </button>
+        <div className="grow" />
+        {!standalone ? (
+          <span className="rowacts">
+            <button
+              type="button"
+              className="btn sm pri"
+              disabled={!canIncrease || !companyId}
+              title={
+                canIncrease
+                  ? '发起盘盈单 · 需要 stocktake.create 权限'
+                  : '需要 stocktake.create 权限'
+              }
+              onClick={() => setFormIntent('increase')}
+            >
+              <Icon name="plus" size={14} />
+              盘盈单
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={!canDecrease || !companyId}
+              title={
+                canDecrease
+                  ? '发起盘亏单 · 需要 stocktake.delete 权限'
+                  : '需要 stocktake.delete 权限'
+              }
+              onClick={() => setFormIntent('decrease')}
+            >
+              <Icon name="trash" size={14} />
+              盘亏单
+            </button>
+          </span>
+        ) : null}
       </div>
 
       <p className="detail-why">
-        当前筛选：公司 {companyId ? idLabel(companyId) : '全部可见公司'} ·{' '}
-        {status || '全部状态'} · 单号 {keyword.trim() || '全部'}
+        当前筛选：公司 {companyId ? companyLabel(companyId) : '全部可见公司'} ·{' '}
+        {status || '全部状态'} · 关键词 {keyword.trim() || '全部'}
       </p>
 
-      {formOpen ? (
-        <section className="form-card">
-          <div className="form-head">
-            <h2>发起盘点单</h2>
-            <span className="detail-why">
-              一张盘点单对应一个批次；差异量由服务端算，前端只填账面量与实盘量
-            </span>
+      {formIntent ? (
+        <section className="card form-card">
+          <div className="card-h">
+            <h3>发起{formIntent === 'increase' ? '盘盈' : '盘亏'}单</h3>
+            <button type="button" className="btn sm" onClick={() => setFormIntent(null)}>
+              收起
+            </button>
           </div>
 
           <div className="fm c3">
@@ -426,7 +546,7 @@ export function StocktakesPanel({
             <button
               type="button"
               onClick={() => {
-                setFormOpen(false);
+                setFormIntent(null);
                 setClientErrors([]);
                 setActionError(null);
               }}
@@ -440,25 +560,29 @@ export function StocktakesPanel({
 
       <ReversalListCard
         state={listState}
-        colCount={7}
-        minWidthClass="min-w-[720px]"
+        colCount={8}
         head={
           <tr>
-            <th>单号</th>
-            <th>批次</th>
-            <th className="num">账面量</th>
-            <th className="num">实盘量</th>
-            <th className="num">差异</th>
+            <th>盘点单</th>
+            <th>类型</th>
+            <th>公司</th>
+            <th>商品</th>
+            <th className="r">差异</th>
             <th>状态</th>
-            <th className="text-right">操作</th>
+            <th>说明</th>
+            <th className="r">操作</th>
           </tr>
         }
-        emptyText="还没有盘点单"
-        emptyHint="盘点只用于盘盈盘亏冲正；实盘量与账面量一致时不需要开单。"
+        emptyText={status || keyword.trim() ? '没有符合条件的记录' : '还没有盘点单'}
+        emptyHint={
+          status || keyword.trim()
+            ? '换个关键词或状态筛选试试。'
+            : '盘点只用于盘盈盘亏冲正；实盘量与账面量一致时不需要开单。'
+        }
         errorTitle="盘点单加载失败"
         error={list.error}
         onRetry={() => void list.refetch()}
-        summary={`共 ${items.length} 条 · 审批后批次数量才会变`}
+        summary={`共 ${visibleItems.length} 条 · 批准后才追加 I 单流水；驳回必须写原因`}
         pager={
           <BatchPager
             batch={pageIndex + 1}
@@ -478,46 +602,97 @@ export function StocktakesPanel({
           />
         }
       >
-        {items.map((item: Stocktake) => (
-          <tr key={item.id} className="r-row">
-            <td>
-              <button
-                type="button"
-                onClick={() => setDetailId(item.id)}
-                className="doc-link"
-              >
-                {item.stocktakeNo}
-              </button>
-            </td>
-            <td className="mono cell-muted">
-              {batchNoById.get(item.batchId) ?? idLabel(item.batchId)}
-            </td>
-            <td className="num">{formatQty(item.bookQty)}</td>
-            <td className="num">{formatQty(item.actualQty)}</td>
-            <td className="num">
-              {item.diffQty.startsWith('-') ? '' : '+'}
-              {formatQty(item.diffQty)}
-              <span className="cell-sub">{stocktakeDirectionText(item.diffQty)}</span>
-            </td>
-            <td>
-              <DocPill
-                label={item.status}
-                tone={STOCKTAKE_STATUS_TONE[item.status] ?? 'warn'}
-              />
-            </td>
-            <td>
-              <div className="row-acts">
+        {visibleItems.map((item: Stocktake) => {
+          const batch = batchById.get(item.batchId);
+          const increase = !item.diffQty.startsWith('-') && item.diffQty !== '0';
+          const note = item.status === '已驳回' ? item.rejectReason : item.remark;
+          const pending = item.status === '待审批';
+          const productName = batch
+            ? (productNameById.get(batch.productId) ?? idLabel(batch.productId))
+            : '—';
+          return (
+            <tr key={item.id} className="r-row">
+              <td className="mono">
                 <button
                   type="button"
                   onClick={() => setDetailId(item.id)}
-                  className="btn btn-row"
+                  className="doc-link"
                 >
-                  详情
+                  <b>{item.stocktakeNo}</b>
                 </button>
-              </div>
-            </td>
-          </tr>
-        ))}
+              </td>
+              <td>
+                <span className={`st ${increase ? 'ok' : 'bad'}`}>
+                  {increase ? '盘盈' : '盘亏'}
+                </span>
+              </td>
+              <td>{companyLabel(item.companyId)}</td>
+              <td className="cell-muted" title={batch?.productId ?? item.batchId}>
+                {productName}
+              </td>
+              <td className="r num">
+                <b className={increase ? 'pos' : 'neg'}>
+                  {stocktakeDiffDisplay(item.diffQty)}
+                </b>
+              </td>
+              <td>
+                <span className={`st ${STOCKTAKE_STATUS_TONE[item.status] ?? 'warn'}`}>
+                  {item.status}
+                </span>
+              </td>
+              <td className="cell-muted" title={note ?? undefined}>
+                {note || '—'}
+              </td>
+              <td className="r">
+                {!pending ? (
+                  <span className="muted">—</span>
+                ) : canApprove ? (
+                  <span className="rowacts">
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={approve.isPending || reject.isPending}
+                      title="驳回（必须写原因）· 需要 stocktake.approve 权限"
+                      onClick={() => {
+                        setDetailId(item.id);
+                        setRejectOpen(true);
+                        setRejectReason('');
+                        setRejectError(null);
+                      }}
+                    >
+                      <Icon name="undo" size={14} />
+                      驳回
+                    </button>
+                    <button
+                      type="button"
+                      className="btn sm pri"
+                      disabled={approve.isPending || reject.isPending}
+                      title="批准 · 需要 stocktake.approve 权限"
+                      onClick={() => {
+                        setDetailId(item.id);
+                        setActionResult(null);
+                        setActionError(null);
+                        approve.mutate({ id: item.id, version: item.version });
+                      }}
+                    >
+                      <Icon name="check" size={14} />
+                      批准
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    disabled
+                    title="需要 stocktake.approve 权限"
+                  >
+                    批准
+                  </button>
+                )}
+              </td>
+            </tr>
+          );
+        })}
       </ReversalListCard>
 
       {detailId !== null ? (
@@ -546,7 +721,7 @@ export function StocktakesPanel({
                     <DetailMetaDot />
                     <span>
                       批次{' '}
-                      {batchNoById.get(detail.data.batchId) ??
+                      {batchById.get(detail.data.batchId)?.batchNo ??
                         idLabel(detail.data.batchId)}
                     </span>
                   </>
@@ -609,7 +784,7 @@ export function StocktakesPanel({
                     label: '批次',
                     mono: true,
                     value:
-                      batchNoById.get(detail.data.batchId) ??
+                      batchById.get(detail.data.batchId)?.batchNo ??
                       idLabel(detail.data.batchId),
                   },
                   {

@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
-import { Icon } from '../../components/icons/Icon';
 import { allows } from '../../lib/access';
+import { useActiveCompany } from '../../layouts/company-switcher';
 import { authApi, authKeys } from '../auth/auth-api';
 import { StocktakesPanel } from '../reversals/StocktakesPanel';
 
@@ -14,38 +13,26 @@ import { StocktakesPanel } from '../reversals/StocktakesPanel';
  * - 审批后刷新批次与流水。
  */
 export function StocktakesPage() {
-  const [selectedCompanyId, setSelectedCompanyId] = useState('');
+  const { companyId } = useActiveCompany();
   const me = useQuery({
     queryKey: authKeys.me,
     queryFn: authApi.me,
   });
   const companyIds = me.data?.companyIds ?? [];
-  const companyId = selectedCompanyId || companyIds[0] || '';
+  const effectiveCompanyId = companyIds.includes(companyId)
+    ? companyId
+    : (companyIds[0] ?? '');
 
   return (
-    <section className="space-y-4">
-      <header className="p-head">
-        <div>
-          <div className="eyebrow">库存 · 盘点</div>
-          <h1>盘点</h1>
-          <p className="sub">
-            盘盈与盘亏分开授权；提交后进入审批。批准会更新库存与流水，驳回只终止审批流。
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="chip inline-flex items-center gap-1">
-            <Icon name="shield" size={14} /> 强版本校验
-          </span>
-          <span className="st ok">D71 权限拆分</span>
-        </div>
-      </header>
+    <section className="page-body">
       <StocktakesPanel
+        standalone
         canIncrease={allows(me.data?.scope, 'stocktake', 'create')}
         canDecrease={allows(me.data?.scope, 'stocktake', 'delete')}
         canApprove={allows(me.data?.scope, 'stocktake', 'approve')}
         companyIds={companyIds}
-        companyId={companyId}
-        onCompanyChange={setSelectedCompanyId}
+        companyId={effectiveCompanyId}
+        onCompanyChange={() => undefined}
       />
     </section>
   );
