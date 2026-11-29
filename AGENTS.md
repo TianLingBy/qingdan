@@ -13,12 +13,12 @@
 
 用户原话：「大部分权限都是按这个权限表来做的，你不要说固定死哪个职位，只是说我们在设计这个职位的时候呢，默认是有这些权限的。」
 
-- **权限 = 功能域 × 动作**，唯一真源是 `packages/contracts/src/domains.ts`：24 个 domain × 8 个动作（`read` 查 / `create` 建 / `update` 编 / `approve` 审 / `ship` 出 / `delete` 删 / `view_price` 看价 / `export` 导）。scope 形如 `internal_trade.ship`。
+- **权限 = 功能域 × 动作**，唯一真源是 `packages/contracts/src/domains.ts`：25 个 domain × 11 个动作（`read` 查 / `read_all` 看全部 / `create` 建 / `update` 编 / `approve` 审 / `ship` 出 / `delete` 删 / `merge` 合并主数据 / `view_price` 看价 / `view_handler` 看经手人 / `export` 导）。scope 形如 `internal_trade.ship`。
 - **代码里永远不写角色判断**：不出现 `if (role === 'finance')`、`isManager`、`isAdmin` 这类常量。一律 `requireScope(principal, '<action>')` / `allowsScope(...)`。职位（老板/财务/仓管/开发者）只是**权限设置页里的默认预设**，本质是一组被授予的 scope，随时可按人增删。
 - **一个动作只对应一件事**。别为了让功能跑起来借用相邻动作（2026-11-15 的真实教训：把「发货」挂到 `update` 上，等于"能改单的人就能发货"，老板再也拆不开这两个权限）。发货/出库一律用 `ship`。
 - **新增 domain 或 action 必须同时改**：`packages/contracts/src/domains.ts` 与 `docs/decisions.md`。模块不得自造 key。
 - **回答用户时不要说"只有财务能撤"这种话**，要说"谁被授予了 `internal_trade.ship`，谁就能撤"。
-- 前端权限配置页已支持全部 8 个动作（`apps/web/src/lib/access.test.ts`），新权限点不用另做界面。
+- 前端权限配置页已支持全部 11 个动作（`apps/web/src/lib/access.test.ts`），新权限点不用另做界面。
 
 ## 权威基线：后端说了算，现有前端不算参考（2026-11-16 用户拍板）
 

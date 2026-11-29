@@ -6,14 +6,14 @@
 > 三条约定：
 > 1. **权限**列就是后端 `requireScope` 的动作，前端按钮的「能不能点」照它判：`allows(scope, 域, 动作)`；
 >    `read_all` 只影响列表「看谁的」，不改变单个动作能不能做。
-> 2. **If-Match** 为「是」的写端点必须带乐观锁 `If-Match: <etag>`（取自上一次 GET 的响应头），不带会被 412 拒。
+> 2. **If-Match** 为「是」的写端点必须带乐观锁 `If-Match: "<version>"`（取自上一次 GET 的详情），不带会被 **428** `PRECONDITION_REQUIRED` 拒，版本旧会被 **409** `VERSION_CONFLICT` 拒。
 > 3. 无 `view_price` 权限时后端把金额字段置 `null`，前端显示「—」，不要当 0。
 
 ## 总览
 
 - 端点合计 **152** 个，分布在 **24** 个域。
-- 前端源码里已出现 **128** 个；
-  **22** 个后端已就绪但前端没接（见文末清单）。
+- 前端源码里已出现 **133** 个；
+  **17** 个后端已就绪但前端没接（见文末清单）。
 
 ## API 对接（`api_integration`，5 个端点）
 
@@ -93,7 +93,7 @@
 | POST | `/customers/{id}/contacts` | `customer.create` | — | **未接** | 新增客户对接人（isPrimary 为真时自动把原主对接人降级） |
 | PATCH | `/customer-contacts/{contactId}` | `customer.update` | 是 | **未接** | 修改客户对接人（强 ETag If-Match；可改 status 重新启用） |
 | DELETE | `/customer-contacts/{contactId}` | `customer.delete` | 是 | **未接** | 删除客户对接人（软停用：status 置「停用」，历史单仍可读） |
-| GET | `/customers/{id}/summary` | `customer.read` | — | **未接** | 客户档案汇总（单数/累计金额/最近单据/对接人；带 groupBy=contact 时附按对接人分组；金额需 view_price） |
+| GET | `/customers/{id}/summary` | `customer.read` | — | ✓ | 客户档案汇总（单数/累计金额/最近单据/对接人；带 groupBy=contact 时附按对接人分组；金额需 view_price） |
 | GET | `/masterdata/dedupe` | `customer.read` | — | ✓ | 疑似重复档案审核队列（待判 / 判为不同 / 已合并） |
 | POST | `/masterdata/dedupe/{id}/keep-separate` | `customer.merge` | — | ✓ | 把疑似重复的一对判为不同（此后不再提示） |
 | POST | `/masterdata/dedupe/{id}/reopen` | `customer.merge` | — | ✓ | 撤销「判为不同」，把对子放回待判 |
@@ -113,7 +113,7 @@
 | POST | `/suppliers/{id}/contacts` | `supplier.create` | — | **未接** | 新增供应商对接人（isPrimary 为真时自动把原主对接人降级） |
 | PATCH | `/supplier-contacts/{contactId}` | `supplier.update` | 是 | **未接** | 修改供应商对接人（强 ETag If-Match；可改 status 重新启用） |
 | DELETE | `/supplier-contacts/{contactId}` | `supplier.delete` | 是 | **未接** | 删除供应商对接人（软停用：status 置「停用」，历史单仍可读） |
-| GET | `/suppliers/{id}/summary` | `supplier.read` | — | **未接** | 供应商档案汇总（单数/累计金额/最近单据/对接人；带 groupBy=contact 时附按对接人分组；金额需 view_price） |
+| GET | `/suppliers/{id}/summary` | `supplier.read` | — | ✓ | 供应商档案汇总（单数/累计金额/最近单据/对接人；带 groupBy=contact 时附按对接人分组；金额需 view_price） |
 
 ## 加工厂（`processor`，13 个端点）
 
@@ -131,7 +131,7 @@
 | POST | `/processors/{id}/contacts` | `processor.create` | — | **未接** | 新增加工厂对接人（isPrimary 为真时自动把原主对接人降级） |
 | PATCH | `/processor-contacts/{contactId}` | `processor.update` | 是 | **未接** | 修改加工厂对接人（强 ETag If-Match；可改 status 重新启用） |
 | DELETE | `/processor-contacts/{contactId}` | `processor.delete` | 是 | **未接** | 删除加工厂对接人（软停用：status 置「停用」，历史单仍可读） |
-| GET | `/processors/{id}/summary` | `processor.read` | — | **未接** | 加工厂档案汇总（单数/累计金额/最近单据/对接人；带 groupBy=contact 时附按对接人分组；金额需 view_price） |
+| GET | `/processors/{id}/summary` | `processor.read` | — | ✓ | 加工厂档案汇总（单数/累计金额/最近单据/对接人；带 groupBy=contact 时附按对接人分组；金额需 view_price） |
 
 ## 库存批次（`inventory_qty`，8 个端点）
 
@@ -144,7 +144,7 @@
 | GET | `/inventory/batches/{batchId}/cost-adjustments` | `inventory_qty.read` | — | ✓ | 批次成本更正历史（含档位/状态/差额/审批人；无看价权限时金额置空） |
 | POST | `/inventory/cost-adjustments/{id}/approve` | `inventory_qty.approve` | 是 | ✓ | 审批通过 T2 成本更正（审批时复查下游引用；已结算则拒绝；AI 禁止审批且必须给原因） |
 | POST | `/inventory/cost-adjustments/{id}/reject` | `inventory_qty.approve` | 是 | ✓ | 驳回 T2 成本更正（必须写明原因；AI 禁止审批且必须给原因） |
-| GET | `/inventory/batches/export` | `inventory_qty.export` | — | **未接** | 库存批次列表导出 CSV（全量、按筛选条件；敏感读，记审计） |
+| GET | `/inventory/batches/export` | `inventory_qty.export` | — | ✓ | 库存批次列表导出 CSV（全量、按筛选条件；敏感读，记审计） |
 
 ## 库存流水（`inventory_flow`，1 个端点）
 
@@ -161,7 +161,7 @@
 | POST | `/stocktakes/decreases` | `stocktake.delete` | — | ✓ | 发起盘亏单（实盘量 < 账面量；只追加冲正流水、不物理删除 D47；权限 stocktake.delete = 仅删减，D71） |
 | GET | `/stocktakes/{id}` | `stocktake.read` | — | ✓ | 盘点单详情（内嵌审批判定 approvable；普通读不记审计，D47） |
 | POST | `/stocktakes/{id}/approve` | `stocktake.approve` | 是 | ✓ | 审批盘点单（通过后追加库存流水、不物理删除 D47；不直接改批次数量 D67；AI 禁止审批 D52） |
-| POST | `/stocktakes/{id}/reject` | `stocktake.approve` | 是 | **未接** | 驳回盘点单（必须写明原因；驳回不动库存、不写流水；AI 禁止审批且必须给原因） |
+| POST | `/stocktakes/{id}/reject` | `stocktake.approve` | 是 | ✓ | 驳回盘点单（必须写明原因；驳回不动库存、不写流水；AI 禁止审批且必须给原因） |
 
 ## 销售单 E（`sales`，11 个端点）
 
@@ -295,20 +295,15 @@
 | POST | `/customers/{id}/contacts` | `customer.create` | 档案页 → 对接人抽屉 |
 | PATCH | `/customer-contacts/{contactId}` | `customer.update` | 档案页 → 对接人抽屉 |
 | DELETE | `/customer-contacts/{contactId}` | `customer.delete` | 档案页 → 对接人抽屉 |
-| GET | `/customers/{id}/summary` | `customer.read` | 档案页 → 汇总卡（单数／累计金额／最近单据／流水） |
 | GET | `/suppliers/{id}/contacts` | `supplier.read` | 档案页 → 对接人抽屉 |
 | POST | `/suppliers/{id}/contacts` | `supplier.create` | 档案页 → 对接人抽屉 |
 | PATCH | `/supplier-contacts/{contactId}` | `supplier.update` | 档案页 → 对接人抽屉 |
 | DELETE | `/supplier-contacts/{contactId}` | `supplier.delete` | 档案页 → 对接人抽屉 |
-| GET | `/suppliers/{id}/summary` | `supplier.read` | 档案页 → 汇总卡（单数／累计金额／最近单据／流水） |
 | GET | `/processors/{id}/contacts` | `processor.read` | 档案页 → 对接人抽屉 |
 | POST | `/processors/{id}/contacts` | `processor.create` | 档案页 → 对接人抽屉 |
 | PATCH | `/processor-contacts/{contactId}` | `processor.update` | 档案页 → 对接人抽屉 |
 | DELETE | `/processor-contacts/{contactId}` | `processor.delete` | 档案页 → 对接人抽屉 |
-| GET | `/processors/{id}/summary` | `processor.read` | 档案页 → 汇总卡（单数／累计金额／最近单据／流水） |
-| POST | `/stocktakes/{id}/reject` | `stocktake.approve` | 冲正页 → 盘点单驳回 |
 | GET | `/purchase-orders/export` | `purchase.export` | 采购单列表 → 导出 CSV |
-| GET | `/inventory/batches/export` | `inventory_qty.export` | 库存列表 → 导出 CSV |
 | GET | `/billing/subscription` | `billing.read` | 设置中心 → 订阅套餐 |
 | PATCH | `/billing/subscription` | `billing.update` | 设置中心 → 订阅套餐 |
 | POST | `/employees/me/phone/request` | `employee.update` | 设置中心 → 我的账号 → 换手机号 |

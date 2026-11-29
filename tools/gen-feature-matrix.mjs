@@ -10,7 +10,7 @@
  * 原理
  *   1. 权限列直接用规范里的 `x-scope`，它就是后端 `requireScope` 的动作，不另做映射——
  *      两处各写一份必然漂移（本项目已因「前端按角色猜权限」栽过）。
- *   2. `x-requires-if-match` 为真 = 写端点要乐观锁，前端不带 `If-Match` 会被 412 拒。
+ *   2. `x-requires-if-match` 为真 = 写端点要乐观锁，前端不带 `If-Match` 会被 428 `PRECONDITION_REQUIRED` 拒。
  *   3. 「前端已接」的判据是在 `apps/web/src/**` 里搜路径模板（`{id}` 允许被 `${...}` 或任意段替换）。
  *      这是**粗判**：命中代表前端源码里出现过这个 URL，不代表页面一定挂了组件 —— 所以
  *      联想类端点（路径以 suggest 结尾）单独列一节，它们的封装在 `apps/web/src/components/masterdata-suggest-api.ts`，
@@ -117,7 +117,7 @@ md.push('>');
 md.push('> 三条约定：');
 md.push('> 1. **权限**列就是后端 `requireScope` 的动作，前端按钮的「能不能点」照它判：`allows(scope, 域, 动作)`；');
 md.push('>    `read_all` 只影响列表「看谁的」，不改变单个动作能不能做。');
-md.push('> 2. **If-Match** 为「是」的写端点必须带乐观锁 `If-Match: <etag>`（取自上一次 GET 的响应头），不带会被 412 拒。');
+md.push('> 2. **If-Match** 为「是」的写端点必须带乐观锁 `If-Match: "<version>"`（取自上一次 GET 的详情），不带会被 **428** `PRECONDITION_REQUIRED` 拒，版本旧会被 **409** `VERSION_CONFLICT` 拒。');
 md.push('> 3. 无 `view_price` 权限时后端把金额字段置 `null`，前端显示「—」，不要当 0。');
 md.push('');
 md.push('## 总览');

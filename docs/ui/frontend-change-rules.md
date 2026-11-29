@@ -7,7 +7,7 @@
 > 设计侧三份必读（都在 `design/v3.0/`）：
 > - `index.html` —— 稿子本体（单文件、零构建，22 页 + 登录 + 入企 + 打印客户联 + 亮暗双模）
 > - `四态与组件对照-给repo.md` —— 四态 DOM 写法、分页、图标、已知差异
-> - `后端对齐清单.md` —— 24 域 × **11** 动作、cap 真名、后端没有的按钮
+> - `后端对齐清单.md` —— 25 域 × **11** 动作、cap 真名、后端没有的按钮
 
 ## 一、你改什么、不改什么
 
@@ -73,7 +73,7 @@
    - 状态不允许：`disabled` + 写明原因
    - 不该看的整块：不渲染
 4. **绝不按职位判权**（不写 `role === 'finance'`、`isManager`、`isAdmin`）。只有 scope。
-5. **cap 名字一律以 `packages/contracts/src/domains.ts` 为准**（24 域 × **11** 动作：`read` `read_all` `create` `update` `approve` `ship` `delete` `merge` `view_price` `view_handler` `export`）。设计稿里沿用的早期写法（`purchase_order.ship`、`apikey.create`、`reversal.create`、`inventory.adjust`…）**一律改成契约真名**（`purchase.ship`、`api_integration.create`、`customer_return.create`、`inventory_qty.update`…）。逐条对照表见 `design/v3.0/后端对齐清单.md` §二。
+5. **cap 名字一律以 `packages/contracts/src/domains.ts` 为准**（25 域 × **11** 动作：`read` `read_all` `create` `update` `approve` `ship` `delete` `merge` `view_price` `view_handler` `export`）。设计稿里沿用的早期写法（`purchase_order.ship`、`apikey.create`、`reversal.create`、`inventory.adjust`…）**一律改成契约真名**（`purchase.ship`、`api_integration.create`、`customer_return.create`、`inventory_qty.update`…）。逐条对照表见 `design/v3.0/后端对齐清单.md` §二。
 6. **没看价权限时后端根本不返回 `totalAmount` 键**，界面显示占位「—」，不许用 `0` 顶替。
 7. **工作台版式：完全照 v3.0 稿子做，不保留入口卡片区**（2026-11-24 负责人拍板，替代 2026-11-20 的「入口卡片矩阵」写法）：
    - 版式照 `design/v3.0/index.html` 的 `PG.workbench` 五块：顶部 KPI 区（4 张卡）→ 待办事项 → 主业务链路（A→B→E→C 直达）→ 近 6 个月毛利趋势 → 最近动态（审计日志前 5 条）。
