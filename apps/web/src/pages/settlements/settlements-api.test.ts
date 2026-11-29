@@ -8,7 +8,7 @@ import {
   commissionNote,
   confirmBlockedText,
   fetchSourceDocNo,
-  fetchSourceDocNoMap,
+  fetchSourceDocInfoMap,
   formatCommissionRate,
   formatRate,
   lossNote,
@@ -113,22 +113,56 @@ describe('来源单单号解析（C 单契约没有 sourceDocNo）', () => {
     await expect(fetchSourceDocNo('E', 'e-1')).resolves.toBeNull();
   });
 
-  it('列表用批量映射：按类型各拉一页来源单，建成 id → 单号', async () => {
+  it('列表用批量映射：按类型各拉一页来源单，建成 id → 单号 / 对接单位 / 数量', async () => {
     vi.mocked(salesApi.list).mockResolvedValueOnce({
-      items: [{ id: 'e-1', orderNo: 'E-0001-20261109-0002' }],
+      items: [
+        {
+          id: 'e-1',
+          orderNo: 'E-0001-20261109-0002',
+          customerName: '王记五金',
+          lines: [{ qty: '10' }, { qty: '5' }],
+        },
+      ],
       nextCursor: null,
     } as never);
 
-    const map = await fetchSourceDocNoMap('E');
+    const map = await fetchSourceDocInfoMap('E');
 
     expect(salesApi.list).toHaveBeenCalledWith({ limit: 200 });
-    expect(map.get('e-1')).toBe('E-0001-20261109-0002');
+    expect(map.get('e-1')).toEqual({
+      orderNo: 'E-0001-20261109-0002',
+      partner: '王记五金',
+      qty: '15',
+    });
     expect(map.size).toBe(1);
+  });
+
+  it('N 单的对接单位取**接收公司**：C 单归属发出公司，对方就是收货方（D19）', async () => {
+    vi.mocked(internalTradesApi.list).mockResolvedValueOnce({
+      items: [
+        {
+          id: 'n-1',
+          orderNo: 'N-0001-20261109-0001',
+          fromCompanyName: '演示公司',
+          toCompanyName: '二公司',
+          lines: [{ qty: '40' }],
+        },
+      ],
+      nextCursor: null,
+    } as never);
+
+    const map = await fetchSourceDocInfoMap('N');
+
+    expect(map.get('n-1')).toEqual({
+      orderNo: 'N-0001-20261109-0001',
+      partner: '二公司',
+      qty: '40',
+    });
   });
 
   it('批量映射拿不到（403 / 网络）时回空表，列表退回 id 前缀而不是整页报错', async () => {
     vi.mocked(internalTradesApi.list).mockRejectedValueOnce(new Error('403 Forbidden'));
-    const map = await fetchSourceDocNoMap('N');
+    const map = await fetchSourceDocInfoMap('N');
     expect(map.size).toBe(0);
     expect(map.get('n-1')).toBeUndefined();
   });

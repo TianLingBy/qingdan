@@ -176,11 +176,12 @@ describe('加工单 B 页面', () => {
     expect(html).toContain('暂无加工单');
   });
 
-  it('进行中的单据显示「完成 / 验收」入口，不再写早已过期的 501 说明', () => {
+  it('行整行可点进详情（「完成 / 验收」入口改在详情面板里，不再写早已过期的 501 说明）', () => {
     const html = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER] }));
 
-    expect(html).toContain('完成 / 验收');
-    expect(html).toContain('processing.approve');
+    // 稿子没有行内按钮：入口是「点整行 → 详情面板」，面板里的「完成 / 验收」由下面
+    // `加工单完成 / 验收` 那个 describe 覆盖（那里断言 完成 / 验收、损耗量、可售量）。
+    expect(html).toContain('class="r-row click"');
     expect(html).not.toContain('调用会回 501');
     expect(html).not.toContain('尚未登记');
   });
@@ -551,7 +552,7 @@ describe('v3.0 列表版式（#431）', () => {
     expect(html).toContain('class="tw"');
     expect(html).toContain('class="tf"');
     expect(html).toContain('data-state="filled"');
-    expect(html).toContain('class="r-row"');
+    expect(html).toContain('class="r-row click"');
     for (const stateClass of ['st-tr st-loading', 'st-tr st-error', 'st-tr st-empty']) {
       expect(html).toContain(stateClass);
     }
@@ -653,5 +654,32 @@ describe('开单现场建档（D100）', () => {
     expect(html).not.toContain('新建加工厂电话');
     expect(html).not.toContain('已建档');
     expect(html).not.toContain('待审核');
+  });
+});
+
+/** 状态轨道：组件分支见 `components/OrderDetailUI.test.tsx`，这里只守接线。 */
+describe('加工单详情：状态轨道', () => {
+  it('进行中：「进行中」是当前站，在途 / 已完成还没到', () => {
+    const html = renderDetailPanel({ status: '进行中' });
+
+    expect(html).toContain('aria-label="单据流程"');
+    expect(html).toContain('role="listitem" class="stp cur" aria-current="step">进行中');
+    expect(html).toContain('>在途</div>');
+    expect(html).toContain('>已完成</div>');
+  });
+
+  it('在途：前一站标 done', () => {
+    const html = renderDetailPanel({ status: '在途' });
+
+    expect(html).toContain('role="listitem" class="stp done">进行中');
+    expect(html).toContain('role="listitem" class="stp cur" aria-current="step">在途');
+  });
+
+  it('已取消：取消是支路终态，轨道整条不标当前站', () => {
+    const html = renderDetailPanel({ status: '已取消' });
+
+    expect(html).toContain('aria-label="单据流程"');
+    expect(html).not.toContain('stp cur');
+    expect(html).not.toContain('aria-current');
   });
 });

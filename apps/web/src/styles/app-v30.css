@@ -858,8 +858,54 @@ body.is-sky .wrap {
 /* 两条说明挨在一起时留一点缝（原来是 `mt-1` / `mt-2` 手写的） */
 .detail-why + .detail-why{margin-top:4px}
 
-/* ---- §8.2 单据信息网格（稿子 `.dl`，L304–307） ---- */
-/* 底色 = 描边色，格子自己有底色 → 1px 网格线不用给每格加 border，少一半规则。
+/* ---- §8.1b 状态轨道（稿子 `.track` / `.stp`，L297–303） ----
+   详情里「现在到哪一步」原来是靠页头的状态徽标猜的，稿子把整条流程摊成轨道。
+   2px 连接线用 `::before`、圆点用 `::after`，所以站点本身只要一行字 + 上内边距。
+   颜色走 v30 令牌（`--v30-*`），不直接吃稿子的 `--ink*`：那套是稿子自己的变量名，
+   本仓对应的是 v30 桥接层，混用会在暗色主题接进来时一半亮一半暗。 */
+.track{display:flex;align-items:flex-start}
+.stp{
+  position:relative;
+  flex:1;
+  padding-top:20px;
+  font-size:12.5px;
+  color:var(--v30-ink-3);
+}
+.stp::before{
+  content:"";
+  position:absolute;
+  top:5px;
+  left:0;
+  right:0;
+  height:2px;
+  background:var(--v30-line-2);
+}
+.stp::after{
+  content:"";
+  position:absolute;
+  top:0;
+  left:0;
+  width:12px;
+  height:12px;
+  border-radius:50%;
+  background:var(--v30-surface);
+  border:2px solid var(--v30-line-2);
+  transition:.3s;
+}
+/* 最后一站不再往后连线，否则线会拖出卡片右边界 */
+.stp:last-child{flex:none}
+.stp:last-child::before{display:none}
+.stp.done{color:var(--v30-ink-2)}
+.stp.done::before,
+.stp.done::after{background:var(--v30-ink);border-color:var(--v30-ink)}
+.stp.cur{color:var(--v30-ink);font-weight:650}
+.stp.cur::after{
+  background:var(--v30-accent);
+  border-color:var(--v30-accent);
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--v30-accent) 18%,transparent);
+}
+
+/* ---- §8.2 单据信息网格（稿子 `.dl`，L304–307） ---- *//* 底色 = 描边色，格子自己有底色 → 1px 网格线不用给每格加 border，少一半规则。
    列数走 `data-cols` 而不是 `style={{gridTemplateColumns}}`：style 属性是内联样式，
    审查时看不出来，也不吃媒体查询。 */
 .dl{
@@ -1167,7 +1213,9 @@ body.is-sky .wrap {
 .cell-strong{color:var(--v30-ink)}
 /* 空值占位（「—」）与单元格里的后缀小字（「等 3 种」） */
 .cell-none{color:var(--v30-ink-3)}
-.cell-sub{margin-left:4px;font-size:var(--fs-12,12px);color:var(--v30-ink-3)}
+/* `display:inline` 要显式写：`app-v013.css` L536 给的是 `display:block`（那时它当副标题用），
+   不覆盖会让「等 2 种」在单元格里另起一行，同一张表里有的行 50px 有的 68px。 */
+.cell-sub{display:inline;margin-left:4px;font-size:var(--fs-12,12px);color:var(--v30-ink-3)}
 /* 名称列限宽截断：商品名长起来能把整行撑宽，悬停给 title 看全名 */
 .cell-clip{
   display:inline-block;
@@ -1566,3 +1614,1022 @@ td.pos{color:var(--ok)}
 /* ---- 动效 ---- */
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
 @keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+
+/* ============================================================
+   三、列表页骨架（#431 重做第一批，稿子 L139–250）
+   ------------------------------------------------------------
+   为什么单开这一节：#443 当时为了不动另外 21 页，没有搬稿子的列表页外壳
+   （`.ph` / `.acts` / `.tools` / `.chips` / `.grow` / `th.so` / `tr.click`），
+   页面只能拿 `p-head` + `toolbar` + Tailwind 拼，验收五轮退回的共同原因就是
+   「骨架像、细节全跑偏」。重做口径要求逐块照抄稿子 DOM，所以把这组类补进来，
+   页面按稿子的标签结构写，不再各自拼一套。
+
+   落库原则不变：只用已经桥接好的 `--v30-*` 与 tokens-v013 的 `--mono` / `--fs-*`，
+   不新造令牌；`.card` / `.btn` / `.chip` / `.pager` 本体仍然复用 app-v013。
+   ============================================================ */
+
+/* ---- §9.1 页头（稿子 .ph / .acts）---- */
+.ph{
+  display:flex;
+  align-items:flex-end;
+  justify-content:space-between;
+  gap:20px;
+  flex-wrap:wrap;
+  margin-bottom:26px;
+}
+.ph h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.01em;line-height:1.25}
+.ph p{margin:6px 0 0;color:var(--v30-ink-2);font-size:13.5px;max-width:56em}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.grow{flex:1}
+
+/* ---- §9.2 工具栏（搜索 → 状态统计片 → 右侧范围控件）---- */
+.tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+/* 带图标的搜索框：稿子 `.field`。repo 原来的 `.search` 是不带图标的一条输入框，
+   `.search` 在 v0.13 里还被顶栏、登录页复用，所以不覆盖它，另立 `.field`。 */
+.field{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  height:36px;
+  padding:0 12px;
+  border:1px solid var(--v30-line);
+  border-radius:10px;
+  background:var(--v30-surface);
+  color:var(--v30-ink-3);
+  transition:border-color .2s,box-shadow .2s;
+}
+.field:focus-within{border-color:var(--v30-ink);box-shadow:0 0 0 3px var(--hover)}
+.field input{border:0;outline:0;background:none;width:200px;font-size:13px;color:var(--v30-ink)}
+.field svg{width:15px;height:15px;flex:none}
+/* 状态统计片：`.chip` 本体在 app-v013 / 本文件 §8 已有，这里只补容器与计数 */
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip b{font:500 11px var(--mono);margin-left:5px;opacity:.65}
+/* 工具条右侧的说明（「仅显示本人单据」/「无看价权限」）。
+   v0.13 的 `.note` 是段落（16px、margin-top:12px），这里只对 `.tools` 内收口，
+   不动全局 `.note`（登录页 / 集成页 / 内贸页都在用）。 */
+.tools .note{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:12px;color:var(--v30-ink-3)}
+.tools .note svg{width:14px;height:14px}
+
+/* ---- §9.3 列表卡内的表格密度（稿子 L234–249）----
+   v0.13 的 `.card table` 是 16px / 行内 padding 12–16px 的「详情卡」口径，
+   比稿子的列表密一档。这里只对 `.list-card` 内部收口，详情卡不受影响。
+   选择器写成 `.list-card thead th` / `.list-card tbody td`，与 `.card thead th`
+   同为 0,1,2，靠本文件后加载生效。 */
+.list-card table{font-size:13.5px}
+.list-card thead th{
+  height:42px;
+  padding:0 16px;
+  font-size:12px;
+  font-weight:600;
+  color:var(--v30-ink-3);
+  background:var(--v30-surface-2);
+  border-bottom:1px solid var(--v30-line);
+  box-shadow:none;
+  user-select:none;
+}
+.list-card tbody td{
+  height:50px;
+  padding:0 16px;
+  font-size:13.5px;
+  border-bottom:1px solid var(--v30-line);
+  white-space:nowrap;
+}
+/* 对齐按稿子（`orderTable()`：文字列 `text-align:left`、数字列 `.r` 右对齐）。
+   v0.13 的 `thead th{text-align:center}`（`app-v013.css:183`）与
+   `tbody td{text-align:center}`（`:184`）是 v0.13 详情表的居中口径，列表卡直接继承会
+   变成「表头居中、单号也居中」—— 两列宽度不同，表头文字和下面的值就差开半个列宽，
+   看起来像错位。数字列的右对齐在文件更后面（`td.r,th.r`，0,1,1）扛不过这里（0,1,2），
+   所以成对写一遍，别只写左边一条。 */
+.list-card thead th,
+.list-card tbody td{text-align:left}
+.list-card thead th.r,
+.list-card tbody td.r{text-align:right}
+.list-card thead th:first-child,
+.list-card tbody td:first-child{padding-left:20px}
+.list-card thead th:last-child,
+.list-card tbody td:last-child{padding-right:20px}
+.list-card tbody tr:last-child td{border-bottom:0}
+
+/* 可排序表头：稿子用伪元素画 ↕ / ↑ / ↓，不再塞一个自绘按钮 */
+th.so{cursor:pointer}
+th.so:hover{color:var(--v30-ink)}
+th.so::after{content:"↕";margin-left:5px;opacity:.35}
+th.so.asc::after{content:"↑";opacity:1;color:var(--v30-accent)}
+th.so.desc::after{content:"↓";opacity:1;color:var(--v30-accent)}
+
+/* 整行可点（稿子 tr.click）：进详情靠点行，行内不再塞「详情 / 编辑 / 取消」三个小按钮 */
+tr.click{cursor:pointer;transition:background .15s}
+tr.click:hover{background:var(--v30-surface-2)}
+tr.click:hover td:first-child{box-shadow:inset 3px 0 0 var(--v30-accent)}
+tr.click:focus-visible{outline:2px solid var(--v30-accent);outline-offset:-2px}
+
+/* 数字列右对齐（稿子 td.r / th.r） */
+td.r,th.r{text-align:right}
+
+/* 稿子的 `.mono` 比正文小一档（`design/v3.0/index.html` L47：`.mono{font-size:.93em}`），
+   本仓的 `.mono`（`app-v013.css` L74）只管字族不管字号，单号 / 日期列会跟正文一样大。
+   只收口列表卡内的等宽格，详情里的 `.mono`（`dd.mono` 等）不动。 */
+.list-card thead th.mono,
+.list-card tbody td.mono{font-size:.93em}
+
+/* 工具条里的状态统计片按稿子尺寸（32px / 12.5px / 圆角 16px）。
+   `.chip` 本体是 26px 的表单口径（批次选择那种密排），这里只放大 `.chips` 内的，
+   不动别的页面里已经在用的 26px 版本。 */
+.chips .chip{height:32px;padding:0 12px;border-radius:16px;font-size:12.5px}
+
+/* ============================================================
+   §10 库存数量页（#433 重做）
+   ------------------------------------------------------------
+   表头与行密度逐项对齐 `design/v3.0/index.html` 的 `.tools` / `.chips` / `table` 口径。
+   共享 `.card` / `.tw` / `.tf` / `.pager` 继续复用，这里只补库存页自己的结构类。
+   ============================================================ */
+   §10 库存数量页（#433 重做）
+   ------------------------------------------------------------
+   表头与行密度逐项对齐 `design/v3.0/index.html` 的 `.tools`
+   / `.chips` / `table` 口径。共享 `.card` / `.tw` / `.tf` / `.pager`
+   继续复用，这里只补库存页自己的结构类。
+   ============================================================ */
+.inventory-page {
+  display: flex;
+  flex-direction: column;
+}
+
+.inv-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-bottom: 26px;
+}
+
+.inv-head h1 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  color: var(--v30-ink);
+}
+
+.inv-head p {
+  max-width: 56em;
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--v30-ink-2);
+}
+
+.inv-actions,
+.inv-chips,
+.inv-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.inv-actions {
+  gap: 8px;
+}
+
+.inv-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.inv-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--v30-line);
+  border-radius: 10px;
+  background: var(--v30-surface);
+  color: var(--v30-ink-3);
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+.inv-field:focus-within {
+  border-color: var(--v30-ink);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v30-ink) 8%, transparent);
+}
+
+.inv-field input {
+  width: 220px;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--v30-ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.inv-chips {
+  gap: 6px;
+}
+
+.inv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--v30-line);
+  border-radius: 16px;
+  background: var(--v30-surface);
+  color: var(--v30-ink-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.18s,
+    border-color 0.18s,
+    color 0.18s;
+}
+
+.inv-chip:hover {
+  border-color: var(--v30-line-2);
+  color: var(--v30-ink);
+}
+
+.inv-chip.on {
+  border-color: var(--v30-ink);
+  background: var(--v30-ink);
+  color: var(--v30-bg);
+  font-weight: 600;
+}
+
+.inv-chip b {
+  margin-left: 2px;
+  opacity: 0.65;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.inv-grow {
+  flex: 1;
+}
+
+.inv-legend {
+  gap: 16px;
+  color: var(--v30-ink-3);
+  font-size: 12px;
+}
+
+.inv-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inv-legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.inv-legend-ref,
+.inv-composition-ref {
+  background: var(--v30-ink-3);
+  fill: var(--v30-ink-3);
+}
+
+.inv-legend-transit,
+.inv-composition-transit {
+  background: var(--transit);
+  fill: var(--transit);
+}
+
+.inv-legend-hold,
+.inv-composition-hold {
+  background: var(--warn);
+  fill: var(--warn);
+}
+
+.inv-legend-available,
+.inv-composition-available {
+  background: var(--ok);
+  fill: var(--ok);
+}
+
+.inv-notice {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--v30-line);
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.inv-notice-error {
+  border-color: var(--v30-bad-30);
+  background: var(--v30-bad-10);
+  color: var(--v30-bad);
+}
+
+.inv-table {
+  width: 100%;
+  min-width: 1000px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  border-spacing: 0;
+  text-align: left;
+  font-size: 13.5px;
+}
+
+/* 12 列在 1440 桌面下必须完整落在卡片内，不依赖横向滚动。 */
+.inv-table th:nth-child(1),
+.inv-table td:nth-child(1) {
+  width: 9%;
+}
+
+.inv-table th:nth-child(2),
+.inv-table td:nth-child(2) {
+  width: 12%;
+}
+
+.inv-table th:nth-child(3),
+.inv-table td:nth-child(3) {
+  width: 13%;
+}
+
+.inv-table th:nth-child(4),
+.inv-table td:nth-child(4) {
+  width: 6%;
+}
+
+.inv-table th:nth-child(5),
+.inv-table td:nth-child(5) {
+  width: 15%;
+}
+
+.inv-table th:nth-child(6),
+.inv-table td:nth-child(6) {
+  width: 6%;
+}
+
+.inv-table th:nth-child(7),
+.inv-table td:nth-child(7),
+.inv-table th:nth-child(8),
+.inv-table td:nth-child(8) {
+  width: 5%;
+}
+
+.inv-table th:nth-child(9),
+.inv-table td:nth-child(9) {
+  width: 6%;
+}
+
+.inv-table th:nth-child(10),
+.inv-table td:nth-child(10) {
+  width: 7%;
+}
+
+.inv-table th:nth-child(11),
+.inv-table td:nth-child(11) {
+  width: 10%;
+}
+
+.inv-table th:nth-child(12),
+.inv-table td:nth-child(12) {
+  width: 6%;
+}
+
+.inv-table th {
+  height: 42px;
+  padding: 0 7px;
+  border-bottom: 1px solid var(--v30-line);
+  background: var(--surf-2);
+  color: var(--v30-ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.inv-table th:first-child {
+  padding-left: 12px;
+}
+
+.inv-table th:last-child {
+  padding-right: 12px;
+}
+
+.inv-table td {
+  height: 50px;
+  padding: 0 7px;
+  border-bottom: 1px solid var(--v30-line);
+  color: var(--v30-ink);
+  text-align: left;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.inv-table td:first-child {
+  padding-left: 12px;
+}
+
+.inv-table td:last-child {
+  padding-right: 12px;
+}
+
+.inv-table .inv-num {
+  text-align: right;
+}
+
+.inv-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.inv-sort:hover {
+  color: var(--v30-ink);
+}
+
+.inv-num .inv-sort {
+  width: 100%;
+  justify-content: flex-end;
+}
+
+.inv-sort i {
+  color: var(--v30-ink-3);
+  font-size: 11px;
+  font-style: normal;
+  opacity: 0.55;
+}
+
+.inv-row {
+  cursor: pointer;
+  outline-offset: -2px;
+  transition: background 0.15s;
+}
+
+.inv-row:hover,
+.inv-row:focus-visible {
+  background: var(--surf-2);
+}
+
+.inv-warehouse {
+  display: block;
+  font-family: var(--mono);
+  color: var(--v30-ink);
+}
+
+.inv-keeper {
+  display: block;
+  color: var(--v30-ink-3);
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.inv-composition {
+  min-width: 140px;
+}
+
+.inv-composition-track {
+  display: block;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--hover);
+}
+
+.inv-age {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.inv-age svg {
+  color: var(--v30-ink-3);
+}
+
+.inv-age.slow {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.inv-age.slow svg {
+  color: var(--warn);
+}
+
+.inv-available {
+  color: var(--ok);
+}
+
+.st.inv-st-low {
+  --st-bg: var(--v30-bad-10);
+  --st-ink: var(--v30-bad);
+  --st-line: var(--v30-bad-30);
+}
+
+.inv-detail-row > td {
+  padding: 0 !important;
+  background: var(--v30-surface);
+}
+
+.inv-detail {
+  border-top: 1px solid var(--v30-line-2);
+  background: var(--v30-surface);
+}
+
+.inv-detail .detail {
+  padding: 20px;
+  background: var(--v30-surface);
+}
+
+.inv-detail .dl > div {
+  background: var(--v30-surface);
+}
+
+.inv-subtitle {
+  margin: 0 0 8px;
+  color: var(--v30-ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.inv-occupancies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  color: var(--v30-ink-2);
+  font-size: 12px;
+  list-style: none;
+}
+
+.inv-occupancies li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 1px solid var(--v30-line);
+  border-radius: 8px;
+  background: var(--v30-surface);
+}
+
+/* ============================================================
+   §10b 库存流水页（#433 第二页）
+   ------------------------------------------------------------
+   页面骨架继续复用库存数量页的 `.inv-*`；这里只补工单 D2=A 允许的
+   方向、来源与筛选结构。类型不推断锁定/调整，金额列也不存在。
+   ============================================================ */
+.flow-search input {
+  width: 260px;
+}
+
+.flow-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--v30-ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.flow-filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--v30-line);
+  border-radius: 12px;
+  background: var(--v30-surface);
+}
+
+.flow-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 128px;
+  color: var(--v30-ink-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.flow-filter-wide {
+  flex: 1 1 190px;
+}
+
+.flow-select,
+.flow-input {
+  height: 34px;
+  border: 1px solid var(--v30-line);
+  border-radius: 9px;
+  outline: 0;
+  background: var(--v30-bg);
+  color: var(--v30-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.flow-select {
+  min-width: 128px;
+  padding: 0 30px 0 10px;
+}
+
+.flow-input {
+  width: 100%;
+  padding: 0 10px;
+}
+
+.flow-select:focus,
+.flow-input:focus {
+  border-color: var(--v30-ink);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v30-ink) 8%, transparent);
+}
+
+.flow-resolve {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.flow-resolve .btn {
+  flex: 0 0 auto;
+  height: 34px;
+}
+
+.flow-reset {
+  height: 34px;
+  margin-left: auto;
+}
+
+.flow-batch-chip {
+  margin: 0 0 10px;
+}
+
+.flow-current {
+  overflow: hidden;
+  margin: 0 0 10px;
+  color: var(--v30-ink-3);
+  font-size: 12px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-table {
+  min-width: 900px;
+}
+
+.flow-table th:nth-child(1),
+.flow-table td:nth-child(1) {
+  width: 15%;
+}
+
+.flow-table th:nth-child(2),
+.flow-table td:nth-child(2) {
+  width: 15%;
+}
+
+.flow-table th:nth-child(3),
+.flow-table td:nth-child(3) {
+  width: 12%;
+}
+
+.flow-table th:nth-child(4),
+.flow-table td:nth-child(4) {
+  width: 10%;
+}
+
+.flow-table th:nth-child(5),
+.flow-table td:nth-child(5) {
+  width: 10%;
+}
+
+.flow-table th:nth-child(6),
+.flow-table td:nth-child(6) {
+  width: 21%;
+}
+
+.flow-table th:nth-child(7),
+.flow-table td:nth-child(7) {
+  width: 17%;
+}
+
+.flow-row:hover {
+  background: var(--surf-2);
+}
+
+.flow-time {
+  color: var(--v30-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 76px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.flow-kind-positive {
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--ok);
+}
+
+.flow-kind-negative {
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  color: var(--bad);
+}
+
+.flow-kind-zero {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+}
+
+.flow-delta {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-delta-positive {
+  color: var(--ok);
+}
+
+.flow-delta-negative {
+  color: var(--bad);
+}
+
+.flow-delta-zero {
+  color: var(--v30-ink-3);
+}
+
+.flow-source {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--v30-line);
+  border-radius: 7px;
+  background: var(--surf-2);
+  color: var(--v30-ink-2);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.flow-source-id {
+  overflow: hidden;
+  max-width: 0;
+  color: var(--v30-ink-2);
+  text-overflow: ellipsis;
+}
+
+.flow-handler {
+  overflow: hidden;
+  color: var(--v30-ink-2);
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 900px) {
+  .flow-note {
+    width: 100%;
+  }
+
+  .flow-reset {
+    margin-left: 0;
+  }
+}
+
+.cost-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--v30-line);
+}
+
+.cost-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cost-title {
+  margin: 0;
+  color: var(--v30-ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.cost-desc {
+  max-width: 72em;
+  margin: 3px 0 0;
+  color: var(--v30-ink-3);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.notice {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--v30-line);
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.notice-warn {
+  border-color: var(--v30-warn-30);
+  background: var(--v30-warn-10);
+  color: var(--v30-warn);
+}
+
+.notice-ok {
+  border-color: color-mix(in srgb, var(--v30-ok) 30%, transparent);
+  background: color-mix(in srgb, var(--v30-ok) 10%, transparent);
+  color: var(--v30-ok);
+}
+
+.notice-bad {
+  border-color: var(--v30-bad-30);
+  background: var(--v30-bad-10);
+  color: var(--v30-bad);
+}
+
+.cost-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--v30-line);
+  border-radius: 10px;
+  background: var(--surf-2);
+}
+
+.cost-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cost-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--v30-ink-2);
+  font-size: 12px;
+}
+
+.cost-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--v30-line-2);
+  border-radius: 8px;
+  outline: 0;
+  background: var(--v30-surface);
+  color: var(--v30-ink);
+  font: inherit;
+}
+
+.cost-input:focus {
+  border-color: var(--v30-ink);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v30-ink) 8%, transparent);
+}
+
+.cost-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cost-errors {
+  margin: 0;
+  padding-left: 24px;
+}
+
+.cost-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--v30-line);
+  border-radius: 10px;
+  background: var(--v30-surface);
+}
+
+.cost-table {
+  width: 100%;
+  min-width: 900px;
+  border-collapse: collapse;
+  color: var(--v30-ink);
+  font-size: 12px;
+  text-align: left;
+}
+
+.cost-table th {
+  height: 34px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--v30-line);
+  background: var(--surf-2);
+  color: var(--v30-ink-3);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.cost-table td {
+  height: 40px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--v30-line);
+  color: var(--v30-ink-2);
+  text-align: left;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.cost-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.cost-table .cost-muted {
+  color: var(--v30-ink-3);
+}
+
+.cost-table .cost-reason {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cost-table .cost-refs {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--v30-ink-3);
+  text-overflow: ellipsis;
+}
+
+.cost-table .cost-cell-actions {
+  text-align: right;
+}
+
+.cost-table .cost-actions {
+  justify-content: flex-end;
+}
+
+.cost-reject {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--v30-bad-30);
+  border-radius: 10px;
+  background: var(--v30-bad-10);
+}
+
+.cost-reject-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.cost-reject-field {
+  flex: 1;
+}
+
+.cost-reject-submit {
+  border-color: var(--v30-bad);
+  background: var(--v30-bad);
+  color: #fff;
+}
+
+.text-bad {
+  color: var(--v30-bad);
+}

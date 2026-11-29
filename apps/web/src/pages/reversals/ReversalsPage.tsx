@@ -86,13 +86,16 @@ export function ReversalsView({
 
   return (
     <section className="page-body">
-      <div className="p-head">
+      {/*
+        页头照稿子 `.ph`（标题 26px + 一行说明）。稿子原文是「…同页三栏呈现，不拆独立页」，
+        本页是**同页分栏（tab）呈现**，不是三栏并排——所以这里只把「三栏」改成「分栏」，
+        其余照抄；三栏 vs 分栏的取舍写在 `docs/ui/v3.0-redo/parity-audit.md`，等负责人裁定。
+      */}
+      <div className="ph">
         <div>
-          <div className="eyebrow">冲正单据 R / S / I</div>
           <h1>冲正单据</h1>
-          <p className="sub">
-            错账不改原单，走追加的冲正单据：客户退货 R、供应商退货 S、盘点盈亏 I。
-            三类单分属 sales / purchase / inventory 三个模块，状态机也各不相同。
+          <p>
+            R 客户退货 / S 供应商退货 / I 盘点盈亏同页分栏呈现，不拆独立页；只追加冲正，不直接改原单（D47）。
           </p>
         </div>
         {/*

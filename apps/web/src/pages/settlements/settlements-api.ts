@@ -22,7 +22,7 @@ import type {
   SettlementOrderStatus,
 } from '@qingdan/contracts';
 import { ApiClient, apiClient } from '../../api/client';
-import { formatQty, multiplyDecimal } from '../../lib/decimal';
+import { formatQty, multiplyDecimal, sumDecimal } from '../../lib/decimal';
 import { internalTradesApi } from '../internal-trades/internal-trades-api';
 import type { PageResult } from '../masterdata/masterdata-api';
 import { salesApi } from '../sales/sales-api';
@@ -115,21 +115,60 @@ export async function fetchSourceDocNo(
 }
 
 /**
- * 来源单单号**批量**映射：列表用。
+ * 来源单在列表里要回显的三样东西（契约缺口补齐）。
  *
- * 逐行发详情请求不划算（一页 50 行就是 50 条），改成按类型拉一页来源单建成 `id → 单号`，
- * 一次最多 200 张（`MAX_PAGE_LIMIT`）覆盖整页。边界同 `fetchSourceDocNo`：403 或失败就回空表，
- * 列表退回 id 前 8 位；比 200 张更老的来源单也解不出来，同样退回。
+ * C 单只回 `sourceDocType` + `sourceDocId`，没有单号、没有对接单位、没有数量 ——
+ * 视觉稿这三列都要。所以按类型拉一页来源单，把这三样一起带上。
  */
-export async function fetchSourceDocNoMap(
+export interface SourceDocInfo {
+  readonly orderNo: string;
+  /**
+   * 对接单位。E 单 = 客户名；N 单 = **接收公司名**。
+   *
+   * N 单为什么取接收方：C 单随来源单归属发出公司（D19），所以站在 C 单这一侧看，
+   * 对方就是收货的那家公司。
+   */
+  readonly partner: string;
+  /** 来源单的明细数量合计（decimal 字符串，口径与其他单据页的「数量」列一致）。 */
+  readonly qty: string;
+}
+
+/**
+ * 来源单信息**批量**映射：列表用。
+ *
+ * 逐行发详情请求不划算（一页 50 行就是 50 条），改成按类型拉一页来源单建成
+ * `id → { 单号, 对接单位, 数量 }`，一次最多 200 张（`MAX_PAGE_LIMIT`）覆盖整页。
+ * 边界同 `fetchSourceDocNo`：403 或失败就回空表，列表退回 id 前 8 位；
+ * 比 200 张更老的来源单也解不出来，同样退回。
+ */
+export async function fetchSourceDocInfoMap(
   type: SettlementSourceDocType,
-): Promise<ReadonlyMap<string, string>> {
+): Promise<ReadonlyMap<string, SourceDocInfo>> {
   try {
-    const page =
-      type === 'E'
-        ? await salesApi.list({ limit: 200 })
-        : await internalTradesApi.list({ limit: 200 });
-    return new Map(page.items.map((item) => [item.id, item.orderNo]));
+    if (type === 'E') {
+      const page = await salesApi.list({ limit: 200 });
+      return new Map(
+        page.items.map((item) => [
+          item.id,
+          {
+            orderNo: item.orderNo,
+            partner: item.customerName,
+            qty: sumDecimal(item.lines.map((line) => line.qty)),
+          },
+        ]),
+      );
+    }
+    const page = await internalTradesApi.list({ limit: 200 });
+    return new Map(
+      page.items.map((item) => [
+        item.id,
+        {
+          orderNo: item.orderNo,
+          partner: item.toCompanyName,
+          qty: sumDecimal(item.lines.map((line) => line.qty)),
+        },
+      ]),
+    );
   } catch {
     return new Map();
   }
@@ -188,7 +227,7 @@ export function sourceDocText(
 
 /**
  * 列表用的紧凑文案：C 单号 / E、N 单号都以类型字母开头（`E-…` / `N-…`），
- * 所以列表里不再重复「销售单 E ·」这五个字——省下来的 ~90px 正好让 10 列进 1150px 卡片。
+ * 所以列表里不再重复「销售单 E ·」这五个字。前缀「关联」由调用方加（稿子写「关联 E-…」），
  * 详情面板仍用 `sourceDocText` 的完整写法。
  */
 export function sourceDocShort(

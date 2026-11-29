@@ -96,6 +96,48 @@ export function DetailMetaDot() {
   return <span className="detail-dot" aria-hidden="true">·</span>;
 }
 
+/* ------------------------------ 状态轨道 ------------------------------ */
+
+export interface DetailTrackProps {
+  /** 主流程的站点（进行中 / 在途 / 已完成 这类），顺序即流程顺序。 */
+  readonly steps: readonly string[];
+  /**
+   * 当前状态：命中 `steps` 就用它算「走到第几站」；传 `null` 表示**不在主流程上**
+   * （已取消 / 已驳回这类支路终态）—— 轨道整条灰掉，不假装走到了某一步。
+   */
+  readonly current: string | null;
+}
+
+/**
+ * 状态轨道（稿子 `.track` / `.stp`，`design/v3.0/index.html:297–303`）。
+ *
+ * 为什么值得单独做一个组件：详情里「现在到哪一步、下一步是什么」是最常被问的一句，
+ * 原来只能从页头那个状态徽标猜流程。轨道把整条流程摊开，只做展示、不做跳转。
+ *
+ * 「已取消」不给 `cur`：取消是支路终态，不是主流程的第 4 站，画成「已走到已取消」
+ * 会让人以为它是正常终点（与 D9 状态机一致：cancel 不接在 transit 后面）。
+ */
+export function DetailTrack({ steps, current }: DetailTrackProps) {
+  const index = current === null ? -1 : steps.indexOf(current);
+  return (
+    <div className="track" role="list" aria-label="单据流程">
+      {steps.map((step, i) => {
+        const state = index < 0 ? '' : i < index ? 'done' : i === index ? 'cur' : '';
+        return (
+          <div
+            key={step}
+            role="listitem"
+            className={state ? `stp ${state}` : 'stp'}
+            aria-current={i === index ? 'step' : undefined}
+          >
+            {step}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /* ------------------------------ 单据信息网格 ------------------------------ */
 
 export interface DocMetaItem {
