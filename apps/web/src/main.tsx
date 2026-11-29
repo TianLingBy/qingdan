@@ -1,17 +1,20 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { initTheme } from './lib/theme';
 import './index.css';
 
 /*
- * 主题默认值（v3.0 底座配套）。
+ * 主题在挂载前定一次（避免首帧闪一下暗/亮）。
  *
- * `apps/web/src/styles/tokens-v013.css` 的默认口径是暗色（`:root`），浅色只写在
- * `html[data-mode="light"]` 下；而当前产品外壳是浅色布局。不写这一行，v3.0 页面会
- * 出现「白底 + 浅色字」。整个仓库此前没有任何地方写 `data-mode`，所以在这里定一次，
- * 各页不要再各自设置（重复设置会在将来接主题开关时互相覆盖）。
+ * 口径见 `apps/web/src/lib/theme.ts`：偏好存 localStorage，支持「跟随系统」，
+ * 写的是 `html[data-mode]`；`apps/web/src/styles/tokens-v30.css` 两种模式都重新声明了
+ * 一整套变量（含桥接），所以不会被 v0.13 的同名变量按特异性抢走。
+ *
+ * 不要在这里再写死 `dataset.mode = 'light'`：那会让「跟随系统」永久失效，
+ * 也正是 INC-2026-11-29-01 里「暗色模式不存在」的直接原因。
  */
-document.documentElement.dataset.mode = 'light';
+initTheme();
 
 const container = document.getElementById('root');
 if (!container) {

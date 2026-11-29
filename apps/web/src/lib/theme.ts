@@ -1,0 +1,168 @@
+/**
+ * 主题（亮 / 暗 / 跟随系统）。
+ *
+ * 为什么要有这个文件：INC-2026-11-29-01 之前，主题是 `main.tsx` 里写死的一行
+ * `document.documentElement.dataset.mode = 'light'`——界面里没有开关，暗色永远关不上，
+ * 而设计稿（`design/v3.0/index.html`）右上角本来就有太阳/月亮切换。
+ *
+ * 约定（与 `apps/web/src/styles/tokens-v30.css` 配套）：
+ * - 开关属性统一是 `html[data-mode="light"|"dark"]`，不写稿子早期的 `data-theme`；
+ * - 用户偏好存 `localStorage`，三种取值 `system` / `light` / `dark`；
+ * - `system` 时按 `prefers-color-scheme` 实时跟随，系统切换后无需刷新；
+ * - 页面与组件**一律不直接写 `dataset.mode`**，只调 `applyTheme`，否则会盖掉「跟随系统」。
+ *
+ * 依赖（document / localStorage / matchMedia）全部走参数注入 —— 单测在 node 环境跑，
+ * 不需要 jsdom（本仓库也没装，别为这个加依赖）。
+ */
+
+export type ThemeMode = 'system' | 'light' | 'dark';
+export type ResolvedTheme = 'light' | 'dark';
+
+export const THEME_STORAGE_KEY = 'qingdan.theme-mode';
+export const DEFAULT_THEME_MODE: ThemeMode = 'system';
+
+const MODES: readonly ThemeMode[] = ['system', 'light', 'dark'];
+
+/** 只需要这两个字段，方便测试传一个普通对象。 */
+export interface ThemeRoot {
+  dataset: { mode?: string };
+  style: { colorScheme?: string };
+}
+
+export interface ThemeStorage {
+  getItem(key: string): string | null;
+  setItem?(key: string, value: string): void;
+}
+
+export interface ThemeEnv {
+  root: ThemeRoot;
+  storage: ThemeStorage;
+  prefersDark: () => boolean;
+}
+
+/** 把偏好解析成实际生效的主题；系统偏好由调用方注入，便于测试。 */
+export function resolveTheme(mode: ThemeMode, prefersDark: boolean): ResolvedTheme {
+  if (mode === 'system') {
+    return prefersDark ? 'dark' : 'light';
+  }
+  return mode;
+}
+
+export function isThemeMode(value: unknown): value is ThemeMode {
+  return typeof value === 'string' && (MODES as readonly string[]).includes(value);
+}
+
+/** 内存兜底：隐私模式下 localStorage 抛错时用它，保证本次会话仍能工作。 */
+function memoryStorage(): ThemeStorage {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+  };
+}
+
+function defaultStorage(): ThemeStorage {
+  try {
+    if (typeof localStorage !== 'undefined') return localStorage;
+  } catch {
+    /* 访问 localStorage 本身就抛（部分隐私模式） */
+  }
+  return memoryStorage();
+}
+
+function defaultRoot(): ThemeRoot {
+  if (typeof document === 'undefined') return { dataset: {}, style: {} };
+  return document.documentElement as unknown as ThemeRoot;
+}
+
+/** 浏览器侧的系统偏好；非浏览器环境一律当作亮色。 */
+export function systemPrefersDark(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+function defaultEnv(): ThemeEnv {
+  return { root: defaultRoot(), storage: defaultStorage(), prefersDark: systemPrefersDark };
+}
+
+/** 读取已保存的偏好；读取失败（隐私模式 / 手工改坏）时退回默认值。 */
+export function readStoredMode(storage: ThemeStorage = defaultStorage()): ThemeMode {
+  try {
+    const raw = storage.getItem(THEME_STORAGE_KEY);
+    return isThemeMode(raw) ? raw : DEFAULT_THEME_MODE;
+  } catch {
+    return DEFAULT_THEME_MODE;
+  }
+}
+
+export interface ApplyThemeOptions {
+  /** 是否把偏好写回存储（跟随系统变更的被动刷新不写）。 */
+  persist?: boolean;
+  /** 覆盖系统偏好（默认读 window.matchMedia）。 */
+  prefersDark?: boolean;
+  env?: Partial<ThemeEnv>;
+}
+
+/**
+ * 应用主题：写 `data-mode`、同步 `color-scheme`（滚动条与原生控件跟着变）、存偏好。
+ * 返回实际生效的亮/暗，供调用方做 UI 状态。
+ */
+export function applyTheme(mode: ThemeMode, options: ApplyThemeOptions = {}): ResolvedTheme {
+  const env = { ...defaultEnv(), ...options.env };
+  const prefersDark = options.prefersDark ?? env.prefersDark();
+  const persist = options.persist ?? true;
+  const resolved = resolveTheme(mode, prefersDark);
+
+  env.root.dataset.mode = resolved;
+  // color-scheme 让浏览器把滚动条、原生下拉、自动填充底色一起切过去
+  env.root.style.colorScheme = resolved;
+
+  if (persist) {
+    try {
+      env.storage.setItem?.(THEME_STORAGE_KEY, mode);
+    } catch {
+      /* 存不了就算了，本次会话仍然生效 */
+    }
+  }
+  return resolved;
+}
+
+let watching = false;
+
+/** 跟随系统的实时监听（只挂一次）。 */
+function watchSystem(onChange: () => void): void {
+  if (watching || typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return;
+  }
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  const handler = (): void => {
+    if (readStoredMode() !== 'system') {
+      return;
+    }
+    applyTheme('system', { persist: false });
+    onChange();
+  };
+  if (typeof mq.addEventListener === 'function') {
+    mq.addEventListener('change', handler);
+  } else if (typeof mq.addListener === 'function') {
+    mq.addListener(handler);
+  }
+  watching = true;
+}
+
+/**
+ * 启动时调用一次：按已保存的偏好定主题，并在「跟随系统」时挂上系统变更监听。
+ */
+export function initTheme(options: ApplyThemeOptions = {}): ResolvedTheme {
+  const env = { ...defaultEnv(), ...options.env };
+  const mode = readStoredMode(env.storage);
+  const resolved = applyTheme(mode, { ...options, persist: false, env });
+  if (mode === 'system') {
+    watchSystem(() => undefined);
+  }
+  return resolved;
+}
