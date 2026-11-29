@@ -82,6 +82,100 @@ export function lastMonths(now: Date, count = 6): readonly MonthWindow[] {
   return windows;
 }
 
+/**
+ * 审计动作（operationId 形如 `platform.auth.login`、`sales.approve`）→ 人话。
+ *
+ * 审计接口回的是 operationId，直接上屏就是「platform.audit.read」这种内部标识。
+ * 这里做**展示层**映射：域 → 中文、动作 → 中文；映射不到就**原样返回**（不猜、不编、不改造成 JSON）。
+ */
+const DOMAIN_LABELS: Record<string, string> = {
+  platform: '平台',
+  auth: '登录',
+  purchase: '采购单',
+  processing: '加工单',
+  sales: '销售单',
+  internal_trade: '内部交易单',
+  settlement: '结算单',
+  customer_return: '客户退货',
+  supplier_return: '供应商退货',
+  stocktake: '盘点',
+  inventory_qty: '库存数量',
+  inventory_flow: '库存流水',
+  product: '商品',
+  customer: '客户',
+  supplier: '供应商',
+  processor: '加工厂',
+  employee: '员工',
+  permission: '权限',
+  company: '公司',
+  profit_report: '利润报表',
+  audit: '操作日志',
+  api_integration: 'API 与集成',
+  workbench: '工作台',
+  settings: '设置中心',
+};
+
+const ACTION_LABELS: Record<string, string> = {
+  read: '查看',
+  read_all: '查看全部',
+  create: '新建',
+  update: '修改',
+  approve: '审核',
+  ship: '发货',
+  delete: '删除',
+  merge: '合并',
+  view_price: '看价',
+  view_handler: '看经手人',
+  export: '导出',
+  login: '登录',
+  logout: '退出登录',
+  revoke: '吊销',
+};
+
+const OBJECT_TYPE_LABELS: Record<string, string> = {
+  sales_order: '销售单',
+  purchase_order: '采购单',
+  processing_order: '加工单',
+  internal_trade_order: '内部交易单',
+  settlement_order: '结算单',
+  inventory_batch: '库存批次',
+  inventory_flow: '库存流水',
+  stocktake: '盘点单',
+  product: '商品',
+  customer: '客户',
+  supplier: '供应商',
+  processor: '加工厂',
+  employee: '员工',
+  company: '公司',
+  api_token: 'API Token',
+  session: '登录会话',
+};
+
+export function objectTypeLabel(objectType: string): string {
+  return OBJECT_TYPE_LABELS[objectType] ?? objectType;
+}
+
+export function resultLabel(result: string): string {
+  if (result === 'success') return '成功';
+  if (result === 'failure' || result === 'failed') return '失败';
+  if (result === 'denied') return '无权限';
+  return result;
+}
+
+export function actionLabel(action: string): string {
+  // operationId 可能是两段（sales.approve）也可能是三段（platform.auth.login）：取首段当域、末段当动作
+  const parts = action.split('.');
+  const rawDomain = parts[0] ?? '';
+  const rawVerb = parts.length > 1 ? parts[parts.length - 1] : '';
+  const domain = DOMAIN_LABELS[rawDomain ?? ''];
+  const verb = ACTION_LABELS[rawVerb ?? ''];
+  if (domain && verb) return `${domain} · ${verb}`;
+  // 只认得一半时给能认的那半，另一边留原值，至少比整串 operationId 好读
+  if (domain) return `${domain} · ${rawVerb}`;
+  if (verb) return `${rawVerb} · ${verb}`;
+  return action;
+}
+
 /** 金额展示：decimal 字符串原样加 ¥，不在前端做四则运算（D54）。`null` = 脱敏/无权限。 */
 export function moneyText(value: string | null | undefined): string {
   if (value === null || value === undefined || value === '') return '—';
@@ -319,10 +413,10 @@ export function WorkbenchView({
                 <li key={log.id} className="wb-feed-row">
                   <time className="num">{log.time.slice(11, 16)}</time>
                   <span>
-                    <b className="mono">{log.action}</b>
+                    <b>{actionLabel(log.action)}</b>
                     <small>
-                      {log.objectType}
-                      {log.objectId ? ` · ${log.objectId}` : ''} · {log.result}
+                      {objectTypeLabel(log.objectType)}
+                      {log.objectId ? ` · ${log.objectId}` : ''} · {resultLabel(log.result)}
                     </small>
                   </span>
                 </li>
