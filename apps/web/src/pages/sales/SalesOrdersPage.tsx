@@ -32,6 +32,7 @@ import { SuggestHint } from '../../components/SuggestHint';
 import type { SuggestCandidate } from '../../components/masterdata-suggest-api';
 import {
   DetailHead,
+  DetailTrack,
   DetailMetaDot,
   DocMeta,
   DocPill,
@@ -115,6 +116,9 @@ const SALES_STATUS_ORDER: readonly SalesOrderStatus[] = [
 ];
 
 const PAGE_DESCRIPTION = '按批次出库。发货与签收拆成两个动作（D94），签收后才认收入。';
+
+/** 状态轨道（稿子 `.track`）：发货与签收两个动作对应「已发货」一站（D94）；已取消在支路。 */
+const SALES_STEPS = ['进行中', '已发货', '已完成'] as const;
 
 const EMPTY_LINE: SalesLineDraft = { productId: '', batchIds: [], qty: '', unitPrice: '' };
 const EMPTY_FEE: SalesFeeDraft = {
@@ -1116,6 +1120,7 @@ export function DetailPanel({
         onClose={onClose}
         closeLabel="收起"
       />
+      <DetailTrack steps={SALES_STEPS} current={order.status} />
 
       {/*
         明细列序把「引用批次」挪到商品后面：批次是这一行的来源（D22 一行可引多批次），

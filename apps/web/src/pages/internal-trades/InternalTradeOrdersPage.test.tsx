@@ -391,10 +391,14 @@ describe('内部交易单 N 页面', () => {
   });
 
   /** 游标分页没有总页数：只给「上一批 / 下一批」，不许画页码（D95 的例外情况）。 */
-  it('单批数据不渲染分页条：没有 nextCursor 就不画「下一批」', () => {
+  it('单批数据也画分页条，两个箭头置灰（照稿子：页脚右边不空着）', () => {
     const html = renderPage(seedClient({ me: OWNER, orders: [ORDER] }));
 
-    expect(html).not.toContain('下一批');
+    // 稿子的 `.tf` 一直有分页条；游标模式没有页码，只写「第 N 批」+ 两个箭头
+    expect(html).toContain('第 1 批');
+    expect(html).toContain('aria-label="上一批" title="上一批" disabled=""');
+    expect(html).toContain('aria-label="下一批" title="下一批" disabled=""');
+    // 仍然是游标分页：不画页码
     expect(html).not.toContain('页</span>');
   });
 
@@ -404,9 +408,9 @@ describe('内部交易单 N 页面', () => {
     expect(html).toContain('class="card list-card"');
     expect(html).toContain('class="tw"');
     expect(html).toContain('class="tf"');
-    // 单批：只写条数，翻页器整块不出现（BatchPager 只在有上/下一批时渲染）
+    // 单批：写条数 + 置灰的分页条；非 filled 态由 CSS 只藏分页那一块（`.tf .pager`）
     expect(html).toContain('共 1 条');
-    expect(html).not.toContain('aria-label="下一批"');
+    expect(html).toContain('aria-label="下一批"');
   });
 
   it('详情面板用单据信息网格 + 明细表 tfoot 合计（v0.13 单据详情版式）', () => {
@@ -419,5 +423,25 @@ describe('内部交易单 N 页面', () => {
     expect(html).toContain('¥125.00');
     // 状态徽标走 v0.13 的 `.st` 语义档，「在途」是 transit
     expect(html).toContain('st transit');
+  });
+});
+
+/** 状态轨道：组件分支见 `components/OrderDetailUI.test.tsx`，这里只守接线。 */
+describe('内部交易单详情：状态轨道', () => {
+  it('在途：前一站标 done，当前站是「在途」', () => {
+    const html = renderDetail({ ...DETAIL, status: '在途' });
+
+    expect(html).toContain('aria-label="单据流程"');
+    expect(html).toContain('role="listitem" class="stp done">进行中');
+    expect(html).toContain('role="listitem" class="stp cur" aria-current="step">在途');
+    expect(html).toContain('>已完成</div>');
+  });
+
+  it('已取消：取消是支路终态，轨道整条不标当前站', () => {
+    const html = renderDetail({ ...DETAIL, status: '已取消' });
+
+    expect(html).toContain('aria-label="单据流程"');
+    expect(html).not.toContain('stp cur');
+    expect(html).not.toContain('aria-current');
   });
 });

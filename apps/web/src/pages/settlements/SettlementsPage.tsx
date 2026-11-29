@@ -22,7 +22,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { BatchPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
-import { DetailHead, DetailMetaDot, DocMeta, DocPill } from '../../components/OrderDetailUI';
+import { DetailHead, DetailMetaDot, DetailTrack, DocMeta, DocPill } from '../../components/OrderDetailUI';
 import { allows, type ScopeAction } from '../../lib/access';
 import { MASKED_AMOUNT, formatMoney, formatQty } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
@@ -49,6 +49,9 @@ import {
 } from './settlements-api';
 
 const PAGE_DESCRIPTION = '一单一成本收口。E / N 完成后自动生成，无需手工新建（D29）。';
+
+/** 状态轨道（稿子 `.track`）：C 单只有两站，没有中间态。 */
+const SETTLEMENT_STEPS = ['待确认', '已结算'] as const;
 
 function errorText(error: unknown): string {
   return describeWriteError(error);
@@ -189,6 +192,9 @@ export function DetailPanel({
         }
         onClose={onClose}
       />
+
+      {/* 稿子 `.track`：C 单只有两站，没有「进行中」这种中间态（D19 一期一单一次） */}
+      <DetailTrack steps={SETTLEMENT_STEPS} current={order.status} />
 
       <DocMeta
         items={[
@@ -705,20 +711,19 @@ export function SettlementsPage() {
         */}
         <div className="tf">
           <span>共 {rows.length} 条</span>
-          {(pageIndex > 0 || nextCursor !== null) && (
-            <BatchPager
-              batch={pageIndex + 1}
-              hasPrev={pageIndex > 0}
-              hasNext={nextCursor !== null}
-              onPrev={() => setPageIndex((index) => Math.max(0, index - 1))}
-              onNext={() => {
-                if (!nextCursor) return;
-                setCursors((items) => [...items.slice(0, pageIndex + 1), nextCursor]);
-                setPageIndex((index) => index + 1);
-              }}
-              label="结算单分批翻页"
-            />
-          )}
+          {/* 分页条始终画（照稿子），单个批次时两个箭头置灰、位置不动；理由同 N 页 */}
+          <BatchPager
+            batch={pageIndex + 1}
+            hasPrev={pageIndex > 0}
+            hasNext={nextCursor !== null}
+            onPrev={() => setPageIndex((index) => Math.max(0, index - 1))}
+            onNext={() => {
+              if (!nextCursor) return;
+              setCursors((items) => [...items.slice(0, pageIndex + 1), nextCursor]);
+              setPageIndex((index) => index + 1);
+            }}
+            label="结算单分批翻页"
+          />
         </div>
       </div>
 

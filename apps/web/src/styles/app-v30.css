@@ -858,8 +858,54 @@ body.is-sky .wrap {
 /* 两条说明挨在一起时留一点缝（原来是 `mt-1` / `mt-2` 手写的） */
 .detail-why + .detail-why{margin-top:4px}
 
-/* ---- §8.2 单据信息网格（稿子 `.dl`，L304–307） ---- */
-/* 底色 = 描边色，格子自己有底色 → 1px 网格线不用给每格加 border，少一半规则。
+/* ---- §8.1b 状态轨道（稿子 `.track` / `.stp`，L297–303） ----
+   详情里「现在到哪一步」原来是靠页头的状态徽标猜的，稿子把整条流程摊成轨道。
+   2px 连接线用 `::before`、圆点用 `::after`，所以站点本身只要一行字 + 上内边距。
+   颜色走 v30 令牌（`--v30-*`），不直接吃稿子的 `--ink*`：那套是稿子自己的变量名，
+   本仓对应的是 v30 桥接层，混用会在暗色主题接进来时一半亮一半暗。 */
+.track{display:flex;align-items:flex-start}
+.stp{
+  position:relative;
+  flex:1;
+  padding-top:20px;
+  font-size:12.5px;
+  color:var(--v30-ink-3);
+}
+.stp::before{
+  content:"";
+  position:absolute;
+  top:5px;
+  left:0;
+  right:0;
+  height:2px;
+  background:var(--v30-line-2);
+}
+.stp::after{
+  content:"";
+  position:absolute;
+  top:0;
+  left:0;
+  width:12px;
+  height:12px;
+  border-radius:50%;
+  background:var(--v30-surface);
+  border:2px solid var(--v30-line-2);
+  transition:.3s;
+}
+/* 最后一站不再往后连线，否则线会拖出卡片右边界 */
+.stp:last-child{flex:none}
+.stp:last-child::before{display:none}
+.stp.done{color:var(--v30-ink-2)}
+.stp.done::before,
+.stp.done::after{background:var(--v30-ink);border-color:var(--v30-ink)}
+.stp.cur{color:var(--v30-ink);font-weight:650}
+.stp.cur::after{
+  background:var(--v30-accent);
+  border-color:var(--v30-accent);
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--v30-accent) 18%,transparent);
+}
+
+/* ---- §8.2 单据信息网格（稿子 `.dl`，L304–307） ---- *//* 底色 = 描边色，格子自己有底色 → 1px 网格线不用给每格加 border，少一半规则。
    列数走 `data-cols` 而不是 `style={{gridTemplateColumns}}`：style 属性是内联样式，
    审查时看不出来，也不吃媒体查询。 */
 .dl{

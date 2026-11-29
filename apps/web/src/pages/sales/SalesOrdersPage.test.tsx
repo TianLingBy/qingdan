@@ -496,3 +496,36 @@ describe('v3.0 列表版式（#431）', () => {
     expect(paged).not.toContain('· 合计');
   });
 });
+
+/**
+ * 状态轨道：组件分支见 `components/OrderDetailUI.test.tsx`，这里只守接线。
+ *
+ * 销售单的中间站是**「已发货」不是「在途」**（`SALES_ORDER_STATES`），
+ * 抄采购单时最容易抄错这一格。
+ */
+describe('销售单详情：状态轨道', () => {
+  it('进行中：「进行中」是当前站，中间站写作「已发货」', () => {
+    const html = renderDetailPanel({ status: '进行中' });
+
+    expect(html).toContain('aria-label="单据流程"');
+    expect(html).toContain('role="listitem" class="stp cur" aria-current="step">进行中');
+    expect(html).toContain('>已发货</div>');
+    expect(html).toContain('>已完成</div>');
+    expect(html).not.toContain('>在途</div>');
+  });
+
+  it('已发货：前一站标 done，当前站是「已发货」', () => {
+    const html = renderDetailPanel({ status: '已发货' });
+
+    expect(html).toContain('role="listitem" class="stp done">进行中');
+    expect(html).toContain('role="listitem" class="stp cur" aria-current="step">已发货');
+  });
+
+  it('已取消：取消是支路终态，轨道整条不标当前站', () => {
+    const html = renderDetailPanel({ status: '已取消' });
+
+    expect(html).toContain('aria-label="单据流程"');
+    expect(html).not.toContain('stp cur');
+    expect(html).not.toContain('aria-current');
+  });
+});

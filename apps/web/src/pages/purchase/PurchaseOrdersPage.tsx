@@ -27,6 +27,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ApiError } from '../../api/client';
 import {
   DetailHead,
+  DetailTrack,
   DetailMetaDot,
   DocMeta,
   DocPill,
@@ -99,6 +100,9 @@ const STATUS_TONE: Readonly<Record<PurchaseOrderStatus, DocPillTone>> = {
  * #431 重做第一轮因此被打回 —— 稿子是验收基准，不是参考意见。
  */
 const PAGE_DESCRIPTION = '向供应商采购，货到入库建批次并锁定批次价（D5）。';
+
+/** 状态轨道（稿子 `.track`）：采购单三段流程；已取消是支路终态，不在这条线上。 */
+const PURCHASE_STEPS = ['进行中', '在途', '已完成'] as const;
 
 /**
  * 可排序表头（D95）。点一次切方向，再点换字段。
@@ -820,6 +824,7 @@ export function DetailPanel({
         onClose={onClose}
         closeLabel="收起"
       />
+      <DetailTrack steps={PURCHASE_STEPS} current={order.status} />
 
       <div className="ln">
         <table>

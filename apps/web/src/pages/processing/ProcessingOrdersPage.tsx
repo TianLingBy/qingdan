@@ -38,6 +38,7 @@ import { SuggestHint } from '../../components/SuggestHint';
 import type { SuggestCandidate } from '../../components/masterdata-suggest-api';
 import {
   DetailHead,
+  DetailTrack,
   DetailMetaDot,
   DocMeta,
   DocPill,
@@ -109,6 +110,9 @@ const STATUS_TONE: Readonly<Record<ProcessingOrderStatus, DocPillTone>> = {
 
 /** 页头说明：一字不改照抄稿子 `DOC['processing-orders'].sub`（`design/v3.0/index.html` L803）。 */
 const PAGE_DESCRIPTION = '委托外部加工，料段与成品段两段在途，记损耗归属（D35）。';
+
+/** 状态轨道（稿子 `.track`）：加工单两段在途；已取消是支路终态。 */
+const PROCESSING_STEPS = ['进行中', '在途', '已完成'] as const;
 
 interface MaterialDraft {
   batchId: string;
@@ -1003,6 +1007,7 @@ export function DetailPanel({
         onClose={onClose}
         closeLabel="收起"
       />
+      <DetailTrack steps={PROCESSING_STEPS} current={order.status} />
 
       {/*
         材料明细加一列「商品」：批次号本身看不出投的是什么料，而契约里一行只有

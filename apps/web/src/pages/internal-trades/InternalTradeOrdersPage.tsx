@@ -26,6 +26,7 @@ import { BatchPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import {
   DetailHead,
+  DetailTrack,
   DetailMetaDot,
   DocMeta,
   DocPill,
@@ -73,6 +74,9 @@ import {
 } from './internal-trades-api';
 
 const PAGE_DESCRIPTION = '兄弟公司间调拨与往来，在途批次锁定，签收后转司（D22/D31）。';
+
+/** 状态轨道（稿子 `.track`）：在途批次锁定，签收后转司（D31）。 */
+const TRADE_STEPS = ['进行中', '在途', '已完成'] as const;
 
 const EMPTY_LINE: InternalTradeLineDraft = { productId: '', batchIds: [], qty: '1', unitPrice: '' };
 
@@ -507,6 +511,7 @@ export function DetailPanel({
         }
         onClose={onClose}
       />
+      <DetailTrack steps={TRADE_STEPS} current={order.status} />
 
       <DocMeta
         columns={4}
@@ -1285,7 +1290,7 @@ export function InternalTradeOrdersPage() {
                 <th>商品</th>
                 <th className="r">数量</th>
                 <th className="r">金额</th>
-                <th>计价</th>
+                <th className="r">计价</th>
                 <th>状态</th>
                 <th>负责人</th>
                 <th>日期</th>
@@ -1346,11 +1351,11 @@ export function InternalTradeOrdersPage() {
                     稿子的「计价」列每行都是「内部价」：N 单只有这一种计价方式，系统不按成本价 /
                     加成算，内部价由制单人手填（D68①）。常量列的意义在口径，不在数值，
                     所以把 D68① 挂进 `title`，鼠标停一下能看到「为什么这里没有数字」。
+                    写法也照稿子：右对齐的普通文字（`td.r`），不做成徽标——这一列跟左右两个数字列
+                    连成一片，套个胶囊会把一列数字打断。
                   */}
-                  <td>
-                    <span className="tag" title="内部价由制单人手填，系统不自动算（D68①）">
-                      内部价
-                    </span>
+                  <td className="r muted" title="内部价由制单人手填，系统不自动算（D68①）">
+                    内部价
                   </td>
                   <td>
                     <StatusBadge status={order.status} />
@@ -1371,20 +1376,23 @@ export function InternalTradeOrdersPage() {
         */}
         <div className="tf">
           <span>共 {rows.length} 条</span>
-          {(pageIndex > 0 || nextCursor !== null) && (
-            <BatchPager
-              batch={pageIndex + 1}
-              hasPrev={pageIndex > 0}
-              hasNext={nextCursor !== null}
-              onPrev={() => setPageIndex((index) => Math.max(0, index - 1))}
-              onNext={() => {
-                if (!nextCursor) return;
-                setCursors((items) => [...items.slice(0, pageIndex + 1), nextCursor]);
-                setPageIndex((index) => index + 1);
-              }}
-              label="内部交易单分批翻页"
-            />
-          )}
+          {/*
+            分页条**始终画**（照稿子）：原来只有「还有上一批 / 下一批」时才渲染，
+            一页装得下的时候页脚右边就空着，跟稿子对不上；而且「这页是不是最后一批」
+            没有出口可看。单个批次时两个箭头置灰，位置不动。
+          */}
+          <BatchPager
+            batch={pageIndex + 1}
+            hasPrev={pageIndex > 0}
+            hasNext={nextCursor !== null}
+            onPrev={() => setPageIndex((index) => Math.max(0, index - 1))}
+            onNext={() => {
+              if (!nextCursor) return;
+              setCursors((items) => [...items.slice(0, pageIndex + 1), nextCursor]);
+              setPageIndex((index) => index + 1);
+            }}
+            label="内部交易单分批翻页"
+          />
         </div>
       </div>
 
