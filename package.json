@@ -18,6 +18,7 @@
     "ui:parity": "node tools/ui-parity/check.mjs",
     "ui:structure": "node tools/ui-parity/structure.mjs",
     "ui:colors": "node tools/ui-parity/colors.mjs",
+    "ui:tailwind": "node tools/ui-parity/tailwind-colors.mjs",
     "dev:api": "pnpm -C apps/api dev",
     "dev:web": "pnpm -C apps/web dev"
   },
