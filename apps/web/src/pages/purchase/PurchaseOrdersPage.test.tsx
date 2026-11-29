@@ -536,6 +536,33 @@ describe('开单现场建档（D100）', () => {
     expect(html).not.toContain('待审核');
     expect(html).toContain('value="宏发五金"');
   });
+
+  it('名称框下面挂了建档防重联想：命中已有档案可点回下拉（#431 必做点 7）', () => {
+    // 组件与请求层早就有（`components/SuggestHint.tsx` + `masterdata-suggest-api.ts`），
+    // 但页面一直只 import 没挂上 —— 打完名字什么提示也没有，用户很容易为一个已有档案
+    // 再建一份（D99 防重就是为这个）。这条守「接上了」这件事本身。
+    const companyId = '01900000-0000-7000-8000-000000000002';
+    const client = createQueryClient();
+    client.setQueryData(['masterdata', 'suggest', 'supplier', companyId, '宏发五金'], {
+      candidates: [
+        { id: 's1', name: '宏发五金制品厂', score: 0.92, reason: '名称高度相似' },
+      ],
+    });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <NewSupplierInlineForm
+          fields={{ name: '宏发五金', contactName: '', contactPhone: '' }}
+          onChange={() => undefined}
+          companyId={companyId}
+          onPickExisting={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('已有相似档案');
+    expect(html).toContain('宏发五金制品厂');
+    // 提示条要通栏：` .fm > .w { grid-column: 1/-1 } `
+    expect(html).toContain('class="w"');
+  });
 });
 
 /**

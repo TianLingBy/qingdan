@@ -343,6 +343,25 @@ export function NewSupplierInlineForm({
             onChange={(event) => onChange({ contactPhone: event.target.value })}
           />
         </label>
+        {/*
+          开单联想（#431 必做点 7）：边打名字边问「是不是已经有这条档案」。
+
+          `SuggestHint` 与请求层（`masterdata-suggest-api`）早就写好了，此前这里只有
+          `import` 而没挂上 —— 于是「新建供应商」这条路上，打完名字也没有任何提示，
+          用户很可能为一个已有档案再建一份（D99 防重就是为这个）。命中候选点一下即转回
+          「从已有供应商里选」，`onPickExisting` 负责清草档、填 supplierId、关新建。
+
+          `w` 是 `.fm > .w` 的通栏类：提示条要占满三列，挤在 1/3 格里读不全。
+          没有候选时 `SuggestHint` 自己返回 `null`，这个包裹层高度为 0，不影响排版。
+        */}
+        <div className="w">
+          <SuggestHint
+            kind="supplier"
+            name={fields.name}
+            companyId={companyId}
+            onPick={onPickExisting}
+          />
+        </div>
         {/* `.fm > .w` 横跨整行（v3.0 稿子的写法），这里放建档说明 */}
         <p className="detail-why w">
           保存单据时一起建档，不必先去主数据页。建档对你是透明的 —— 保存成功后只提示单据保存，
