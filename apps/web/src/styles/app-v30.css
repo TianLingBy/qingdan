@@ -1655,6 +1655,16 @@ td.pos{color:var(--ok)}
   border-bottom:1px solid var(--v30-line);
   white-space:nowrap;
 }
+/* 对齐按稿子（`orderTable()`：文字列 `text-align:left`、数字列 `.r` 右对齐）。
+   v0.13 的 `thead th{text-align:center}`（`app-v013.css:183`）与
+   `tbody td{text-align:center}`（`:184`）是 v0.13 详情表的居中口径，列表卡直接继承会
+   变成「表头居中、单号也居中」—— 两列宽度不同，表头文字和下面的值就差开半个列宽，
+   看起来像错位。数字列的右对齐在文件更后面（`td.r,th.r`，0,1,1）扛不过这里（0,1,2），
+   所以成对写一遍，别只写左边一条。 */
+.list-card thead th,
+.list-card tbody td{text-align:left}
+.list-card thead th.r,
+.list-card tbody td.r{text-align:right}
 .list-card thead th:first-child,
 .list-card tbody td:first-child{padding-left:20px}
 .list-card thead th:last-child,

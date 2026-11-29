@@ -23,3 +23,6 @@
 
 与采购单一致：`导出 CSV` 不画（B 单后端无导出端点、且属 #425 本期不接）、
 `全部经手人` 不画（列表契约无 `handlerId`）、外壳 / 按钮圆角 / 徽标尺寸属全站口径。
+
+截图补拍：做 C 页时发现 `.list-card` 的文字列继承了 v0.13 的 `text-align:center`（表头比数据右偏 59px），
+已在 `app-v30.css` §9.3 统一修掉，本页 `processing-after.png` 已按修后重拍，量法见 `settlement.md`。
