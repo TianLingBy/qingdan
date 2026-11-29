@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { ApiError } from '../api/client';
-import { Icon } from './icons/Icon';
+import { Icon, type IconName } from './icons/Icon';
 
 /**
  * 列表页统一的空态 / 加载态 / 错误态（#300 验收第 4 条；v3.0 起按稿子 `stateRows()` 逐节点搬）。
@@ -44,12 +44,19 @@ export function ListLoading({ label = '列表加载中', rows = SKELETON_WIDTHS.
 }
 
 export interface ListEmptyProps {
-  /** 主提示（照稿子 `emptyFor()` 的写法：一句话说清「为什么空」）。 */
+  /** 主提示。稿子 `EMPTY[pg]` 的首句，如「还没有采购单」。 */
   readonly title: string;
-  /** 下一步说明。 */
+  /** 下一步说明。稿子 `EMPTY[pg]` 的第二句。 */
   readonly hint?: ReactNode;
   /** 主行动（一般是「新建 xxx」），没有就不画那一行。 */
   readonly action?: ReactNode;
+  /**
+   * 图标，默认 `inbox`。
+   *
+   * 稿子 `stateRows()` 的 `opts.ico` 就是干这个的：筛完为空时用 `filter`
+   * （「不是你这里没数据，是筛没了」），未筛过的空态才用 `inbox`。
+   */
+  readonly icon?: IconName;
   /**
    * 主行动的简写：给它文字和回调，组件自己画稿子的 `btn pri` + `plus`。
    *
@@ -57,23 +64,45 @@ export interface ListEmptyProps {
    * 组件里写才合规。空态那颗「新建 xxx」是每页都有的同一个东西，收进组件正好少两处原语。
    */
   readonly actionLabel?: string;
+  /** 简写按钮的图标；传 `null` 表示不带图标（稿子的「清除筛选」就没有图标）。 */
+  readonly actionIcon?: IconName | null;
+  /**
+   * 简写按钮是否强调（`btn pri`），默认强调。
+   *
+   * 稿子里「新建 xxx」是 `btn pri`，而筛空后的「清除筛选」是普通 `btn` ——
+   * 一个是促成新建、一个是撤回筛选，视觉权重本来就该不一样。
+   */
+  readonly actionPrimary?: boolean;
   readonly onAction?: () => void;
 }
 
 /** 列表空态：图标 + 标题 + 说明 + 主行动。 */
-export function ListEmpty({ title, hint, action, actionLabel, onAction }: ListEmptyProps) {
+export function ListEmpty({
+  title,
+  hint,
+  action,
+  icon = 'inbox',
+  actionLabel,
+  actionIcon = 'plus',
+  actionPrimary = true,
+  onAction,
+}: ListEmptyProps) {
   const actions =
     action ??
     (actionLabel && onAction ? (
-      <button type="button" className="btn pri" onClick={onAction}>
-        <Icon name="plus" />
+      <button
+        type="button"
+        className={actionPrimary ? 'btn pri' : 'btn'}
+        onClick={onAction}
+      >
+        {actionIcon ? <Icon name={actionIcon} /> : null}
         {actionLabel}
       </button>
     ) : null);
   return (
     <div className="st-center st-wrap">
       <div className="st-ico">
-        <Icon name="inbox" />
+        <Icon name={icon} />
       </div>
       <div className="st-title">{title}</div>
       {hint ? <p className="st-desc">{hint}</p> : null}

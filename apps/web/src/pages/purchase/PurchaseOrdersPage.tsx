@@ -1548,11 +1548,6 @@ export function PurchaseOrdersPage() {
       ? sumDecimal(amounts.filter((value): value is string => value !== null))
       : null;
   const detailOrder = detail.data;
-  const listState = resolveListState({
-    isPending: list.isPending,
-    hasError: list.isError,
-    isEmpty: rows.length === 0,
-  });
 
   /**
    * 状态统计片的条数（稿子 `.chip > b`）。后端列表只回 `total`、不回分组计数，
@@ -1574,6 +1569,39 @@ export function PurchaseOrdersPage() {
   const visibleRows = handlerFilter
     ? rows.filter((row) => employeeLabel(row.handlerId) === handlerFilter)
     : rows;
+
+  /**
+   * 四态由**真正画出来的行数**决定，不是 `rows.length`。
+   *
+   * 经手人这个下拉是页内筛选（后端没有 `handlerId` 参数），筛到 0 行时
+   * `rows` 仍有数据、`visibleRows` 是空的 —— 只看 `rows` 的话 `tbody` 会是
+   * 「data-state=filled 但一行也没有」的空白表格，用户以为加载坏了。
+   */
+  const listState = resolveListState({
+    isPending: list.isPending,
+    hasError: list.isError,
+    isEmpty: visibleRows.length === 0,
+  });
+
+  /**
+   * 「有没有筛过」——决定空态说哪一套话，照稿子 `stateRows()` 的两套渲染
+   * （`design/v3.0/index.html` L1626 `emptyOpts`）：
+   *
+   * - 没筛过 = 真没数据 → `EMPTY['purchase-orders']`：「还没有采购单」+ `btn pri`「新建采购单」；
+   * - 筛过 = 数据被条件筛掉了 → 「没有符合条件的单据」+ `filter` 图标 + 普通 `btn`「清除筛选」。
+   *
+   * 两者混成一句「暂无采购单」是错的：用户明明有单，只是筛没了，
+   * 却被告知「还没有采购单」，接着会去点新建、建出重复单据。
+   */
+  const hasFilter = keyword !== '' || status !== '' || scopeFilter === 'mine' || handlerFilter !== '';
+
+  const clearFilters = () => {
+    setKeyword('');
+    setStatus('');
+    setScopeFilter('');
+    setHandlerFilter('');
+    setPage(1);
+  };
 
   /**
    * 「导出 CSV」——后端没有导出端点（#425 本期不接），所以导出的是**当前筛选结果的当前页**，
@@ -1875,12 +1903,24 @@ export function PurchaseOrdersPage() {
                 */}
                 <tr className="st-tr st-empty">
                   <td colSpan={8}>
-                    <ListEmpty
-                      title="暂无采购单"
-                      hint="换个关键词，或清除筛选条件；也可以直接开第一张。"
-                      actionLabel={can('create') && companyIds.length > 0 ? '新建采购单' : undefined}
-                      onAction={beginCreate}
-                    />
+                    {hasFilter ? (
+                      <ListEmpty
+                        icon="filter"
+                        title="没有符合条件的单据"
+                        hint="换个关键词，或清除筛选条件。"
+                        actionLabel="清除筛选"
+                        actionIcon={null}
+                        actionPrimary={false}
+                        onAction={clearFilters}
+                      />
+                    ) : (
+                      <ListEmpty
+                        title="还没有采购单"
+                        hint="向供应商下单后，采购单会出现在这里，到货确认时自动建批次并锁价。"
+                        actionLabel={can('create') && companyIds.length > 0 ? '新建采购单' : undefined}
+                        onAction={beginCreate}
+                      />
+                    )}
                   </td>
                 </tr>
                 <tr className="st-tr st-loading">
@@ -1940,13 +1980,13 @@ export function PurchaseOrdersPage() {
           */}
           <div className="tf">
             <span>
-              共 {total ?? rows.length} 条
-              {goodsSum !== null ? (
-                <>
-                  {' '}
-                  · 合计 <b className="num">{formatMoney(goodsSum)}</b>
-                </>
-              ) : null}
+              {/*
+                稿子是一整串模板串「共 N 条 · 合计 」后面跟 `<b class="num">`。
+                写成 `共 {n} 条 · 合计 <b>` 的话，JSX 会把它切成「共」「4」「条」
+                「· 合计」好几个文本节点，`ui:dom` 比文本叶子时逐条对不上。
+              */}
+              {`共 ${total ?? rows.length} 条${goodsSum !== null ? ' · 合计 ' : ''}`}
+              {goodsSum !== null ? <b className="num">{formatMoney(goodsSum)}</b> : null}
             </span>
             {totalPages !== null && (
               <ListPager

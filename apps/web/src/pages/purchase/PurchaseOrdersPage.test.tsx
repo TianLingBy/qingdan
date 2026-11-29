@@ -221,12 +221,13 @@ describe('采购单 A 页面', () => {
     );
 
     expect(html).toContain('需要 purchase.create');
-    expect(html).toContain('暂无采购单');
+    expect(html).toContain('还没有采购单');
   });
 
-  it('空列表给出明确空态与下一步', () => {
+  it('空列表给出明确空态与下一步（文案取自稿子 EMPTY[\'purchase-orders\']）', () => {
     const html = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [] }));
-    expect(html).toContain('暂无采购单');
+    expect(html).toContain('还没有采购单');
+    expect(html).toContain('到货确认时自动建批次并锁价');
     // 空态的主行动照稿子 `emptyAction()`：`btn pri` + 「新建采购单」
     expect(html).toMatch(/class="btn pri"[\s\S]*?新建采购单/);
   });

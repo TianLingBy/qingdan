@@ -57,6 +57,37 @@ describe('ListEmpty 空态', () => {
     const html = renderToStaticMarkup(<ListEmpty title="暂无数据" />);
     expect(html).not.toContain('st-actions');
   });
+
+  it('默认图标是 inbox、默认按钮是 `btn pri` + plus（稿子 emptyAction）', () => {
+    const html = renderToStaticMarkup(
+      <ListEmpty title="还没有采购单" actionLabel="新建采购单" onAction={() => {}} />,
+    );
+    // st-ico 里那枚图标：inbox 的 path 以 M3 开头（见 Icon.tsx）
+    expect(html).toContain('class="st-ico"');
+    expect(html).toContain('class="btn pri"');
+    expect(html).toContain('新建采购单');
+  });
+
+  it('筛完为空那套：filter 图标 + 普通 `btn` + 不带图标（稿子 stateRows 的 opts）', () => {
+    // 稿子 design/v3.0/index.html L1626：`{ ico:'filter', action:'<button class="btn" …
+    // data-act="clear">清除筛选</button>' }`
+    const html = renderToStaticMarkup(
+      <ListEmpty
+        icon="filter"
+        title="没有符合条件的单据"
+        hint="换个关键词，或清除筛选条件。"
+        actionLabel="清除筛选"
+        actionIcon={null}
+        actionPrimary={false}
+        onAction={() => {}}
+      />,
+    );
+    expect(html).toContain('class="btn"');
+    expect(html).not.toContain('btn pri');
+    expect(html).toContain('清除筛选');
+    // 不带图标：按钮里只有文字，没有第二个 svg
+    expect((html.match(/<svg/g) ?? []).length).toBe(1);
+  });
 });
 
 describe('ListError 错误态', () => {

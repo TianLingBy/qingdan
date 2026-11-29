@@ -193,7 +193,9 @@ export function ListPager({
         >
           {pageSizeOptions.map((size) => (
             <option key={size} value={size}>
-              {size} 条/页
+              {/* 整串插值，别写成 `{size} 条/页`：JSX 会把表达式和后面的字面量拆成
+                  两个文本节点，`ui:dom` 比文本叶子时会和稿子的单节点「10 条/页」对不上。 */}
+              {`${size} 条/页`}
             </option>
           ))}
         </select>
