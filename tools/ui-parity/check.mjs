@@ -2,7 +2,7 @@
 /**
  * 机器验收：页面结构锚点比对（Issue 前端重做第一批前置门槛）
  *
- * 干什么：把 design/v3.0/index.html 每页的「标题 + 表头」锚点，逐条到对应 tsx 里找。
+ * 干什么：把 design/v3.0/index.html 每页的「标题 + 表头 + 状态片 + 分段控件」锚点，逐条到对应 tsx 里找。
  *          找不到 = 该页没按稿子做（少列、改列名、没做这一块），直接判失败。
  * 为什么静态查：不引新依赖、CI 能跑、秒级完成；视觉像素级差异交给人工双页比对。
  *
@@ -88,6 +88,14 @@ for (const [page, spec] of Object.entries(anchors)) {
     const reason = spec.waivers?.[`chips:${chip}`];
     if (reason) waived.push({ key: `筛选项「${chip}」`, reason });
     else missing.push(`筛选项「${chip}」`);
+  }
+  // 分段控件（稿子的 .seg：全部单据/只看我的、岗位预设、近 3 个月…）。
+  // 与 .chips 分开记：chips 是状态统计片，seg 是范围/视角切换，混在一起会掩盖缺哪一边。
+  for (const seg of spec.seg || []) {
+    if (haystack.includes(norm(seg))) continue;
+    const reason = spec.waivers?.[`seg:${seg}`];
+    if (reason) waived.push({ key: `分段控件「${seg}」`, reason });
+    else missing.push(`分段控件「${seg}」`);
   }
   if (spec.title && !haystack.includes(norm(spec.title))) {
     const reason = spec.waivers?.[`title:${spec.title}`];
