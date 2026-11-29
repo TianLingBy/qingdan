@@ -128,15 +128,32 @@ function checkImportOrder(problems) {
     return [];
   }
   const imports = [...css.matchAll(/@import\s+"([^"]+)"/g)].map((m) => m[1]);
-  const v013 = imports.findIndex((p) => p.includes('app-v013.css'));
-  const v30 = imports.findIndex((p) => p.includes('tokens-v30.css'));
-  if (v013 < 0 || v30 < 0) {
-    problems.push('index.css 里找不到 app-v013.css 或 tokens-v30.css 的 @import');
+  const find = (name) => imports.findIndex((p) => p.includes(name));
+  const tokens = find('tokens-v30.css');
+  const base = find('app-v30.css');
+  const ext = find('app-v30-ext.css');
+
+  // v0.13 的两张表必须彻底离开导入链：它们的 `border-radius:999px!important` / `font-size:16px`
+  // 会把稿子的 32px chip、10px 圆角、12.5px 字号压回去（事故第一层原因，见 docs/postmortem-2026-11-29-ui-parity.md）。
+  const legacy = imports.filter((p) => p.includes('tokens-v013.css') || p.includes('app-v013.css'));
+  if (legacy.length > 0) {
+    problems.push(
+      `index.css 又把 v0.13 的样式表拉回来了（${legacy.join('、')}）：它们的 !important 会压掉稿子尺寸，v3.0 下不许出现`,
+    );
+  }
+
+  if (tokens < 0 || base < 0) {
+    problems.push('index.css 里找不到 tokens-v30.css 或 app-v30.css 的 @import');
     return imports;
   }
-  if (v30 < v013) {
+  if (tokens > base) {
     problems.push(
-      `index.css 的导入顺序错了：tokens-v30.css（第 ${v30 + 1} 个）必须在 app-v013.css（第 ${v013 + 1} 个）之后，否则同特异性下旧表赢`,
+      `index.css 的导入顺序错了：tokens-v30.css（第 ${tokens + 1} 个）必须在 app-v30.css（第 ${base + 1} 个）之前，否则令牌来得比使用它的规则还晚`,
+    );
+  }
+  if (ext >= 0 && ext < base) {
+    problems.push(
+      `index.css 的导入顺序错了：app-v30-ext.css（第 ${ext + 1} 个）必须在 app-v30.css（第 ${base + 1} 个）之后，它是偏差层、只许覆盖不许被覆盖`,
     );
   }
   return imports;
