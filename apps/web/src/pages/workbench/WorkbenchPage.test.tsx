@@ -1,7 +1,16 @@
 import type { AuditLog, ProfitReport, ScopeMatrix, TodoItem } from '@qingdan/contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { formatToday, greetingFor, lastMonths, moneyText, WorkbenchView } from './WorkbenchPage';
+import {
+  actionLabel,
+  formatToday,
+  greetingFor,
+  lastMonths,
+  moneyText,
+  objectTypeLabel,
+  resultLabel,
+  WorkbenchView,
+} from './WorkbenchPage';
 
 const OWNER_SCOPE: ScopeMatrix = [
   { domain: 'purchase', actions: ['read', 'approve'] },
@@ -206,7 +215,9 @@ describe('KPI 按权限整块不渲染', () => {
   it('有 audit.read → 最近动态出现，取前 5 条', () => {
     const html = view(OWNER_SCOPE, { feed: [AUDIT_FIXTURE] });
     expect(html).toContain('最近动态');
-    expect(html).toContain('sales.approve');
+    // 审计回的是 operationId，页面必须翻成人话（sales.approve → 销售单 · 审核）
+    expect(html).toContain('销售单 · 审核');
+    expect(html).not.toContain('sales.approve');
   });
 
   it('无 profit_report.read → 趋势块不渲染', () => {
@@ -230,5 +241,28 @@ describe('KPI 按权限整块不渲染', () => {
     expect(html).toContain('¥42600.000000');
     // 无数据的月份显示占位符而不是 0
     expect(html).toContain('—');
+  });
+});
+
+
+describe('审计动作中文化（展示层，映射不到回退原值）', () => {
+  it('域 + 动作都认得 → 中文组合', () => {
+    expect(actionLabel('sales.approve')).toBe('销售单 · 审核');
+    expect(actionLabel('platform.auth.login')).toBe('平台 · 登录');
+  });
+
+  it('只认得域 → 域中文 + 动作原值', () => {
+    expect(actionLabel('purchase.unknown_verb')).toBe('采购单 · unknown_verb');
+  });
+
+  it('完全不认得 → 原样返回，不编造', () => {
+    expect(actionLabel('foo.bar')).toBe('foo.bar');
+  });
+
+  it('对象类型与结果也能翻', () => {
+    expect(objectTypeLabel('inventory_batch')).toBe('库存批次');
+    expect(objectTypeLabel('weird_type')).toBe('weird_type');
+    expect(resultLabel('success')).toBe('成功');
+    expect(resultLabel('failed')).toBe('失败');
   });
 });
