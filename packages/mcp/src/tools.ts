@@ -69,6 +69,15 @@ function inputSchemaFor(route: RouteDef): Tool['inputSchema'] {
     properties[name] = { type: 'string' };
     required.add(name);
   }
+  // 写工具多一个可选入参：这次改动的原因（服务端对 AI 写操作强制 X-Reason，缺了 422）。
+  // 不放进 body/query（`splitToolArguments` 只认契约字段），由 server 单独取出塞进请求头。
+  if (route.method !== 'GET') {
+    properties.__reason = {
+      type: 'string',
+      description:
+        '这次写作的原因，一句话即可（会进审计日志）。不填则自动记为「MCP 调用 <工具名>」。',
+    };
+  }
   return {
     ...body,
     type: 'object',
