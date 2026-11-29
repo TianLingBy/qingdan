@@ -4,7 +4,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { MeteorBackdrop } from './MeteorBackdrop';
 
-const CSS = fs.readFileSync(path.resolve(__dirname, '../styles/app-v30.css'), 'utf8');
+// 流星雨与「只看星空」的样式：稿子 `<style>` 里有背景层与星星按钮（随 app-v30.css 的逐字复制进来），
+// 但「只看星空」时把内容压掉的那条 `body.is-sky .wrap` 是我们自己加的，在 app-v30-ext.css 里。
+// 所以两处一起读 —— 断言的是「这套样式在构建里存在」，不关心它落在哪一层。
+const CSS =
+  fs.readFileSync(path.resolve(__dirname, '../styles/app-v30.css'), 'utf8') +
+  '\n' +
+  fs.readFileSync(path.resolve(__dirname, '../styles/app-v30-ext.css'), 'utf8');
 
 describe('流星雨背景（纯装饰）', () => {
   it('渲染成不进无障碍树、不吃鼠标事件的背景层', () => {
