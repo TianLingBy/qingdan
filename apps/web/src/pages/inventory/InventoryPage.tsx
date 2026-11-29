@@ -8,7 +8,8 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { describeListError } from '../../components/ListStates';
 import { Icon } from '../../components/icons/Icon';
 import { allows } from '../../lib/access';
-import { formatQty } from '../../lib/decimal';
+import { formatMoney, formatQty, MASKED_AMOUNT } from '../../lib/decimal';
+import { useCompanyLabel } from '../../lib/company-directory';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState } from '../../lib/list-state';
 import { authApi, authKeys } from '../auth/auth-api';
@@ -41,12 +42,16 @@ const PRODUCT_DIRECTORY_KEY = [
   { limit: 200 },
 ] as const;
 
+/**
+ * 批次锁定单价：无看价权限 → 破折号（D79）。
+ * 有权限走 `formatMoney`，与单据页金额同格式（`¥8.60`），不把裸「8.60000」丢给用户。
+ */
 function amountText(
   value: string | null | undefined,
   canViewPrice: boolean,
 ): string {
-  if (!canViewPrice) return '—';
-  return value ?? '—';
+  if (!canViewPrice) return MASKED_AMOUNT;
+  return value == null ? MASKED_AMOUNT : formatMoney(value);
 }
 
 /** 库龄按批次 createdAt 到当前日期计算；契约没有单独的 ageDays 字段。 */
@@ -61,11 +66,6 @@ export function batchAgeDays(createdAt: string, now = new Date()): number {
 
 function alertTitle(item: InventoryAlertItem): string {
   return `近 30 天日均出库 ${item.avgDailyOut}，按当前可用量约剩 ${item.daysLeft} 天（D104）`;
-}
-
-/** 公司 UUIDv7 前缀相同，仓库列取尾部才有区分度；完整 id 保留在 title。 */
-function companyShortId(id: string): string {
-  return id.length > 6 ? `…${id.slice(-6)}` : id;
 }
 
 export function quickFilterMatches(
@@ -276,6 +276,8 @@ export function InventoryPage() {
   const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const employeeLabel = useEmployeeLabel();
+  // 公司名簿：批次只带 companyId，直接渲染 UUID 业务用户读不懂（与单据页同口径）。
+  const companyLabel = useCompanyLabel();
 
   const me = useQuery({
     queryKey: authKeys.me,
@@ -501,7 +503,7 @@ export function InventoryPage() {
                   onSort={toggleSort}
                 />
                 <th>商品</th>
-                <th>仓库 / 保管人</th>
+                <th>公司 / 保管人</th>
                 <th className="inv-num">入库</th>
                 <th>构成</th>
                 <th className="inv-num">已引用</th>
@@ -559,7 +561,7 @@ export function InventoryPage() {
                       </td>
                       <td>
                         <span className="inv-warehouse" title={batch.companyId}>
-                          {companyShortId(batch.companyId)}
+                          {companyLabel(batch.companyId)}
                         </span>
                         <small className="inv-keeper">
                           保管 {employeeLabel(batch.custodianId)}

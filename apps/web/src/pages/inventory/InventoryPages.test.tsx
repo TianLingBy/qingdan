@@ -202,7 +202,7 @@ describe('库存数量页（#143）', () => {
       });
     });
 
-    expect(html).toContain('仓库 / 保管人');
+    expect(html).toContain('公司 / 保管人');
     expect(html).toContain('构成');
     expect(html).toContain('低库存预警');
     expect(html).toContain('有在途');
