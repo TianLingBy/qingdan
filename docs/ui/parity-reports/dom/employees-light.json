@@ -1,0 +1,837 @@
+{
+  "case": "employees-light",
+  "route": "/employees",
+  "diffs": [
+    {
+      "path": "/0",
+      "what": "缺 class",
+      "want": [
+        "ph"
+      ],
+      "got": [
+        "p-head"
+      ]
+    },
+    {
+      "path": "/0/0/0",
+      "what": "标签不同",
+      "want": "h1",
+      "got": "div"
+    },
+    {
+      "path": "/0/0/1",
+      "what": "标签不同",
+      "want": "p",
+      "got": "h1"
+    },
+    {
+      "path": "/0/0/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "p",
+        "cls": [
+          "sub"
+        ],
+        "children": [
+          {
+            "text": "工号 / 手机号（脱敏）/ 公司 · 岗位。停用即断权。"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/0/1",
+      "what": "实现里缺节点",
+      "want": {
+        "tag": "div",
+        "cls": [
+          "acts"
+        ]
+      }
+    },
+    {
+      "path": "/1/0",
+      "what": "role 不同",
+      "got": "group"
+    },
+    {
+      "path": "/1/0/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "button"
+    },
+    {
+      "path": "/1/0/1",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "button",
+        "cls": [],
+        "children": [
+          {
+            "text": "在职"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/0/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "button",
+        "cls": [],
+        "children": [
+          {
+            "text": "停用"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/1",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "input",
+        "cls": [
+          "search"
+        ]
+      }
+    },
+    {
+      "path": "/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "div",
+        "cls": [
+          "card",
+          "list-card"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "tw"
+            ],
+            "children": [
+              {
+                "tag": "table",
+                "cls": [
+                  "min-w-[860px]",
+                  "text-left",
+                  "w-full"
+                ],
+                "children": [
+                  {
+                    "tag": "thead",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "工号"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "姓名"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "手机号（脱敏）"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "公司 · 岗位"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "状态"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [
+                              "num"
+                            ],
+                            "children": [
+                              {
+                                "text": "操作"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "tbody",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "st-loading",
+                          "st-tr"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "div",
+                                "cls": [
+                                  "p-5",
+                                  "space-y-2"
+                                ],
+                                "role": "status",
+                                "children": [
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "animate-pulse",
+                                      "bg-slate-100",
+                                      "h-9",
+                                      "rounded"
+                                    ]
+                                  },
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "animate-pulse",
+                                      "bg-slate-100",
+                                      "h-9",
+                                      "rounded"
+                                    ]
+                                  },
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "animate-pulse",
+                                      "bg-slate-100",
+                                      "h-9",
+                                      "rounded"
+                                    ]
+                                  },
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "animate-pulse",
+                                      "bg-slate-100",
+                                      "h-9",
+                                      "rounded"
+                                    ]
+                                  },
+                                  {
+                                    "tag": "p",
+                                    "cls": [
+                                      "text-slate-400",
+                                      "text-xs"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "员工列表加载中…"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "st-error",
+                          "st-tr"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "div",
+                                "cls": [
+                                  "p-6",
+                                  "text-center"
+                                ],
+                                "role": "alert",
+                                "children": [
+                                  {
+                                    "tag": "p",
+                                    "cls": [
+                                      "text-rose-600",
+                                      "text-sm"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "员工列表加载失败：未知错误"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "p",
+                                    "cls": [
+                                      "leading-relaxed",
+                                      "mt-1",
+                                      "text-slate-400",
+                                      "text-xs"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "请确认本地 API 已启动（vite 会把 /api 代理到 127.0.0.1:3000），然后重试。"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "button",
+                                    "cls": [
+                                      "border",
+                                      "border-slate-300",
+                                      "hover:bg-slate-50",
+                                      "mt-3",
+                                      "px-3",
+                                      "py-1.5",
+                                      "rounded",
+                                      "text-sm"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "重试"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "st-empty",
+                          "st-tr"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "div",
+                                "cls": [
+                                  "border",
+                                  "border-dashed",
+                                  "border-slate-300",
+                                  "px-4",
+                                  "py-8",
+                                  "rounded-lg",
+                                  "text-center"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "p",
+                                    "cls": [
+                                      "text-slate-600",
+                                      "text-sm"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "没有匹配的员工。"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "r-row"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "000004"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "b",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "text": "赵刚"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "100****0004"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "演示公司 · 纯仓管"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "ok",
+                                  "st"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "在职"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num"
+                            ],
+                            "children": [
+                              {
+                                "tag": "button",
+                                "cls": [
+                                  "btn",
+                                  "btn-s"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "权限"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "r-row"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "000003"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "b",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "text": "王芳"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "100****0003"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "演示公司 · 销售"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "ok",
+                                  "st"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "在职"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num"
+                            ],
+                            "children": [
+                              {
+                                "tag": "button",
+                                "cls": [
+                                  "btn",
+                                  "btn-s"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "权限"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "r-row"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "000002"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "b",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "text": "李强"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "100****0002"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "演示公司 · 经理"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "ok",
+                                  "st"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "在职"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num"
+                            ],
+                            "children": [
+                              {
+                                "tag": "button",
+                                "cls": [
+                                  "btn",
+                                  "btn-s"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "权限"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "r-row"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "000001"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "b",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "text": "张明"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "primary",
+                                  "tag"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "老板"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "cell-sub"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "仅本人可见"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "100****0001"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "演示公司 · 老板"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "ok",
+                                  "st"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "在职"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num"
+                            ],
+                            "children": [
+                              {
+                                "tag": "button",
+                                "cls": [
+                                  "btn",
+                                  "btn-s"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "权限"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "cls": [
+              "tf"
+            ],
+            "children": [
+              {
+                "tag": "span",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "共"
+                  },
+                  {
+                    "text": "4"
+                  },
+                  {
+                    "text": "人"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/3",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "p",
+        "cls": [
+          "detail-why"
+        ],
+        "children": [
+          {
+            "text": "手机号为服务端脱敏值（前 3 + **** + 后 4）；数据可见范围由服务端判定（D15），前端隐藏不算数。 新建与停用需 employee.create / employee.disable，属危险动作（D52.1 / D54⑥， 停用还要填原因 + If-Match），前端 API 层未接线前不画按钮。"
+          }
+        ]
+      }
+    }
+  ],
+  "warns": [
+    {
+      "path": "/0",
+      "extra": [
+        "p-head"
+      ]
+    },
+    {
+      "path": "/1",
+      "extra": [
+        "toolbar"
+      ]
+    },
+    {
+      "path": "/1/0",
+      "extra": [
+        "seg"
+      ]
+    }
+  ]
+}

@@ -1,38 +1,26 @@
 [
-  {
-    "id": "stocktakes-light",
-    "route": "/stocktakes",
-    "refHash": "stocktakes",
-    "theme": "light",
-    "refRoot": "main.page",
-    "appRoot": "main .page, main > section",
-    "ready": "table"
-  },
-  {
-    "id": "purchase-orders-light",
-    "route": "/purchase-orders",
-    "refHash": "purchase-orders",
-    "theme": "light",
-    "refRoot": "main.page",
-    "appRoot": "main .page, main > section",
-    "ready": "table"
-  },
-  {
-    "id": "workbench-light",
-    "route": "/workbench",
-    "refHash": "workbench",
-    "theme": "light",
-    "refRoot": "main.page",
-    "appRoot": "main .page, main > section",
-    "ready": ".card, .kpis"
-  },
-  {
-    "id": "stocktakes-dark",
-    "route": "/stocktakes",
-    "refHash": "stocktakes",
-    "theme": "dark",
-    "refRoot": "main.page",
-    "appRoot": "main .page, main > section",
-    "ready": "table"
-  }
+  { "id": "workbench-light", "route": "/workbench", "refHash": "workbench", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": ".card" },
+  { "id": "flow-light", "route": "/flow", "refHash": "flow", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "main" },
+  { "id": "purchase-orders-light", "route": "/purchase-orders", "refHash": "purchase-orders", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "processing-orders-light", "route": "/processing-orders", "refHash": "processing-orders", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "sales-orders-light", "route": "/sales-orders", "refHash": "sales-orders", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "internal-trades-light", "route": "/internal-trades", "refHash": "internal-trades", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "settlements-light", "route": "/settlements", "refHash": "settlements", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "reversals-light", "route": "/reversals", "refHash": "reversals", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table, .card" },
+  { "id": "products-light", "route": "/products", "refHash": "products", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "customers-light", "route": "/customers", "refHash": "customers", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "suppliers-light", "route": "/suppliers", "refHash": "suppliers", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "processors-light", "route": "/processors", "refHash": "processors", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "inventory-light", "route": "/inventory", "refHash": "inventory", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "inventory-flows-light", "route": "/inventory-flows", "refHash": "inventory-flows", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "stocktakes-light", "route": "/stocktakes", "refHash": "stocktakes", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "employees-light", "route": "/employees", "refHash": "employees", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "permissions-light", "route": "/permissions", "refHash": "permissions", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table, .card" },
+  { "id": "companies-light", "route": "/companies", "refHash": "companies", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "profit-report-light", "route": "/profit-report", "refHash": "profit-report", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table, .card" },
+  { "id": "audit-logs-light", "route": "/audit-logs", "refHash": "audit-logs", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "api-integration-light", "route": "/api-integration", "refHash": "api-integration", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table, .card" },
+  { "id": "settings-light", "route": "/settings", "refHash": "settings", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": ".card, main" },
+  { "id": "stocktakes-dark", "route": "/stocktakes", "refHash": "stocktakes", "theme": "dark", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "workbench-dark", "route": "/workbench", "refHash": "workbench", "theme": "dark", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": ".card" }
 ]

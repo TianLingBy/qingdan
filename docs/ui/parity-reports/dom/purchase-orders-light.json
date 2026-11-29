@@ -1,0 +1,725 @@
+{
+  "case": "purchase-orders-light",
+  "route": "/purchase-orders",
+  "diffs": [
+    {
+      "path": "/0/1/0/0",
+      "what": "文本不同",
+      "got": "+ 新建采购单"
+    },
+    {
+      "path": "/0/1/0/1",
+      "what": "实现里缺节点",
+      "want": {
+        "text": "导出 CSV"
+      }
+    },
+    {
+      "path": "/0/1/1",
+      "what": "实现里缺节点",
+      "want": {
+        "tag": "button",
+        "cls": [
+          "btn",
+          "pri"
+        ],
+        "children": [
+          {
+            "tag": "svg",
+            "cls": [
+              "ic"
+            ],
+            "children": [
+              {
+                "tag": "use",
+                "cls": []
+              }
+            ]
+          },
+          {
+            "text": "新建采购单"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "label"
+    },
+    {
+      "path": "/1/1",
+      "what": "role 不同",
+      "got": "group"
+    },
+    {
+      "path": "/1/1/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "button"
+    },
+    {
+      "path": "/1/1/1",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "button",
+        "cls": [
+          "chip"
+        ],
+        "children": [
+          {
+            "text": "已完成"
+          },
+          {
+            "tag": "b",
+            "cls": [],
+            "children": [
+              {
+                "text": "1"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "div",
+        "cls": [
+          "grow"
+        ]
+      }
+    },
+    {
+      "path": "/1/3",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "div",
+        "cls": [
+          "seg"
+        ],
+        "role": "group",
+        "children": [
+          {
+            "tag": "button",
+            "cls": [
+              "on"
+            ],
+            "children": [
+              {
+                "text": "全部单据"
+              }
+            ]
+          },
+          {
+            "tag": "button",
+            "cls": [],
+            "children": [
+              {
+                "text": "只看我的"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "div",
+        "cls": [
+          "card",
+          "list-card"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "tw"
+            ],
+            "children": [
+              {
+                "tag": "table",
+                "cls": [],
+                "children": [
+                  {
+                    "tag": "thead",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "tr",
+                        "cls": [],
+                        "children": [
+                          {
+                            "tag": "th",
+                            "cls": [
+                              "so"
+                            ],
+                            "children": [
+                              {
+                                "text": "单号"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "供应商"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "物料"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [
+                              "r"
+                            ],
+                            "children": [
+                              {
+                                "text": "数量"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [
+                              "r",
+                              "so"
+                            ],
+                            "children": [
+                              {
+                                "text": "金额"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "状态"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "负责人"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [
+                              "desc",
+                              "so"
+                            ],
+                            "children": [
+                              {
+                                "text": "日期"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "tbody",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "st-loading",
+                          "st-tr"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "div",
+                                "cls": [
+                                  "p-5",
+                                  "space-y-2"
+                                ],
+                                "role": "status",
+                                "children": [
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "animate-pulse",
+                                      "bg-slate-100",
+                                      "h-9",
+                                      "rounded"
+                                    ]
+                                  },
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "animate-pulse",
+                                      "bg-slate-100",
+                                      "h-9",
+                                      "rounded"
+                                    ]
+                                  },
+                                  {
+                                    "tag": "div",
+                                    "cls": [
+                                      "animate-pulse",
+                                      "bg-slate-100",
+                                      "h-9",
+                                      "rounded"
+                                    ]
+                                  },
+                                  {
+                                    "tag": "p",
+                                    "cls": [
+                                      "text-slate-400",
+                                      "text-xs"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "正在加载采购单…"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "st-error",
+                          "st-tr"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "div",
+                                "cls": [
+                                  "p-6",
+                                  "text-center"
+                                ],
+                                "role": "alert",
+                                "children": [
+                                  {
+                                    "tag": "p",
+                                    "cls": [
+                                      "text-rose-600",
+                                      "text-sm"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "采购单加载失败：未知错误"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "tag": "button",
+                                    "cls": [
+                                      "border",
+                                      "border-slate-300",
+                                      "hover:bg-slate-50",
+                                      "mt-3",
+                                      "px-3",
+                                      "py-1.5",
+                                      "rounded",
+                                      "text-sm"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "重试"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "st-empty",
+                          "st-tr"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "div",
+                                "cls": [
+                                  "border",
+                                  "border-dashed",
+                                  "border-slate-300",
+                                  "px-4",
+                                  "py-8",
+                                  "rounded-lg",
+                                  "text-center"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "p",
+                                    "cls": [
+                                      "text-slate-600",
+                                      "text-sm"
+                                    ],
+                                    "children": [
+                                      {
+                                        "text": "暂无采购单。可调整筛选条件，或用右上角「+ 新建采购单」开第一张。"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "click",
+                          "r-row"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "tag": "b",
+                                "cls": [],
+                                "children": [
+                                  {
+                                    "text": "A-0001-20261112-0001"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "华源粮油"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "东北珍珠米 25kg"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "r"
+                            ],
+                            "children": [
+                              {
+                                "text": "10"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "num",
+                              "r"
+                            ],
+                            "children": [
+                              {
+                                "text": "¥86.00"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "ok",
+                                  "st"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已完成"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "张明"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "mono",
+                              "muted"
+                            ],
+                            "children": [
+                              {
+                                "text": "2026-11-12"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "cls": [
+              "tf"
+            ],
+            "children": [
+              {
+                "tag": "span",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "共"
+                  },
+                  {
+                    "text": "1"
+                  },
+                  {
+                    "text": "条"
+                  },
+                  {
+                    "text": "· 合计"
+                  },
+                  {
+                    "tag": "b",
+                    "cls": [
+                      "num"
+                    ],
+                    "children": [
+                      {
+                        "text": "¥86.00"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "pager"
+                ],
+                "role": "group",
+                "children": [
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "nav"
+                    ],
+                    "children": [
+                      {
+                        "tag": "button",
+                        "cls": [],
+                        "disabled": true,
+                        "children": [
+                          {
+                            "tag": "svg",
+                            "cls": [],
+                            "hidden": true,
+                            "children": [
+                              {
+                                "tag": "path",
+                                "cls": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "button",
+                        "cls": [],
+                        "disabled": true,
+                        "children": [
+                          {
+                            "tag": "svg",
+                            "cls": [],
+                            "hidden": true,
+                            "children": [
+                              {
+                                "tag": "path",
+                                "cls": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "button",
+                        "cls": [
+                          "on"
+                        ],
+                        "children": [
+                          {
+                            "text": "1"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "button",
+                        "cls": [],
+                        "disabled": true,
+                        "children": [
+                          {
+                            "tag": "svg",
+                            "cls": [],
+                            "hidden": true,
+                            "children": [
+                              {
+                                "tag": "path",
+                                "cls": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "button",
+                        "cls": [],
+                        "disabled": true,
+                        "children": [
+                          {
+                            "tag": "svg",
+                            "cls": [],
+                            "hidden": true,
+                            "children": [
+                              {
+                                "tag": "path",
+                                "cls": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "select",
+                        "cls": [
+                          "per"
+                        ],
+                        "children": [
+                          {
+                            "tag": "option",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "10"
+                              },
+                              {
+                                "text": "条/页"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "option",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "20"
+                              },
+                              {
+                                "text": "条/页"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "option",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "50"
+                              },
+                              {
+                                "text": "条/页"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "warns": [
+    {
+      "path": "/0/1/0",
+      "extra": [
+        "btn-p"
+      ]
+    },
+    {
+      "path": "/1",
+      "extra": [
+        "tools"
+      ]
+    },
+    {
+      "path": "/1/1",
+      "extra": [
+        "chips"
+      ]
+    }
+  ]
+}

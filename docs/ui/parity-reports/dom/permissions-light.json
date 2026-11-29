@@ -1,0 +1,342 @@
+{
+  "case": "permissions-light",
+  "route": "/permissions",
+  "diffs": [
+    {
+      "path": "/0",
+      "what": "缺 class",
+      "want": [
+        "ph"
+      ],
+      "got": [
+        "flex",
+        "flex-wrap",
+        "gap-3",
+        "items-center",
+        "justify-between"
+      ]
+    },
+    {
+      "path": "/0/0/1",
+      "what": "标签不同",
+      "want": "p",
+      "got": "span"
+    },
+    {
+      "path": "/0/1",
+      "what": "缺 class",
+      "want": [
+        "acts"
+      ],
+      "got": [
+        "flex",
+        "flex-col",
+        "gap-1",
+        "items-end"
+      ]
+    },
+    {
+      "path": "/0/1/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "button"
+    },
+    {
+      "path": "/1/0",
+      "what": "缺 class",
+      "want": [
+        "st-block",
+        "st-filled"
+      ],
+      "got": [
+        "overflow-x-auto"
+      ]
+    },
+    {
+      "path": "/1/0/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "table"
+    },
+    {
+      "path": "/1/1",
+      "what": "实现里缺节点",
+      "want": {
+        "tag": "div",
+        "cls": [
+          "st-block",
+          "st-empty"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "st-center",
+              "st-wrap"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "st-ico"
+                ],
+                "children": [
+                  {
+                    "tag": "svg",
+                    "cls": [
+                      "ic"
+                    ],
+                    "children": [
+                      {
+                        "tag": "use",
+                        "cls": []
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "st-title"
+                ],
+                "children": [
+                  {
+                    "text": "还没有权限配置"
+                  }
+                ]
+              },
+              {
+                "tag": "p",
+                "cls": [
+                  "st-desc"
+                ],
+                "children": [
+                  {
+                    "text": "权限按岗位 × 域 × 动作分配，由服务端判定（D27）。"
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "st-actions"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/2",
+      "what": "实现里缺节点",
+      "want": {
+        "tag": "div",
+        "cls": [
+          "st-block",
+          "st-loading"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "st-skel",
+              "st-wrap"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "sk"
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "sk"
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "sk"
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "sk"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/3",
+      "what": "实现里缺节点",
+      "want": {
+        "tag": "div",
+        "cls": [
+          "st-block",
+          "st-error"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "st-center",
+              "st-error",
+              "st-wrap"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "st-ico"
+                ],
+                "children": [
+                  {
+                    "tag": "svg",
+                    "cls": [
+                      "ic"
+                    ],
+                    "children": [
+                      {
+                        "tag": "use",
+                        "cls": []
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "st-title"
+                ],
+                "children": [
+                  {
+                    "text": "数据加载失败"
+                  }
+                ]
+              },
+              {
+                "tag": "p",
+                "cls": [
+                  "st-desc"
+                ],
+                "children": [
+                  {
+                    "text": "网络波动或服务暂不可用，已保留你的筛选条件。"
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "st-actions"
+                ],
+                "children": [
+                  {
+                    "tag": "button",
+                    "cls": [
+                      "btn",
+                      "pri"
+                    ],
+                    "children": [
+                      {
+                        "tag": "svg",
+                        "cls": [
+                          "ic"
+                        ],
+                        "children": [
+                          {
+                            "tag": "use",
+                            "cls": []
+                          }
+                        ]
+                      },
+                      {
+                        "text": "重试"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "p",
+        "cls": [
+          "mt-3",
+          "text-slate-400",
+          "text-xs"
+        ],
+        "children": [
+          {
+            "text": "权限模板 = 功能域 × 动作（D4）；「看价」是数据可见性开关，不进模板表，个人级覆盖在员工页处理。 模板改动即时生效（服务端每请求现算，D52.1②）。"
+          }
+        ]
+      }
+    }
+  ],
+  "warns": [
+    {
+      "path": "/0",
+      "extra": [
+        "flex",
+        "flex-wrap",
+        "gap-3",
+        "items-center",
+        "justify-between"
+      ]
+    },
+    {
+      "path": "/0/0",
+      "extra": [
+        "flex",
+        "flex-wrap",
+        "gap-3",
+        "items-baseline"
+      ]
+    },
+    {
+      "path": "/0/0/0",
+      "extra": [
+        "font-semibold",
+        "text-2xl",
+        "tracking-tight"
+      ]
+    },
+    {
+      "path": "/0/1",
+      "extra": [
+        "flex",
+        "flex-col",
+        "gap-1",
+        "items-end"
+      ]
+    },
+    {
+      "path": "/1",
+      "extra": [
+        "card"
+      ]
+    },
+    {
+      "path": "/1/0",
+      "extra": [
+        "overflow-x-auto"
+      ]
+    }
+  ]
+}

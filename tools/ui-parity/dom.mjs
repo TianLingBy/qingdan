@@ -22,7 +22,7 @@
  * 没有浏览器或没有登录态时**跳过并退出 0**（CI 里就是 skip），绝不用「跳过」冒充「通过」——
  * 日志里会明确打印「SKIP」及原因。
  */
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -43,6 +43,7 @@ const APP_BASE = opt('--app-base', process.env.UI_PARITY_APP_BASE || 'https://qi
 const REF_FILE = opt('--ref', join(ROOT, 'design/v3.0/index.html'));
 const ONLY = opt('--only', '');
 const JSON_OUT = opt('--json', '');
+const OUT_DIR = opt('--out-dir', '');
 const UPDATE_KNOWN = flag('--update-known');
 
 const cases = JSON.parse(readFileSync(CASES, 'utf8')).filter((c) => !ONLY || c.id.includes(ONLY));
@@ -181,6 +182,10 @@ for (const c of cases) {
       console.log(`  · 多出 ${warns.length} 处 class（只记 warning，不算失败）`);
     }
     if (JSON_OUT) writeFileSync(JSON_OUT, JSON.stringify({ case: c.id, diffs, warns }, null, 2));
+    if (OUT_DIR) {
+      mkdirSync(OUT_DIR, { recursive: true });
+      writeFileSync(join(OUT_DIR, c.id + '.json'), JSON.stringify({ case: c.id, route: c.route, diffs, warns }, null, 2));
+    }
   } finally {
     await refPage.close();
     await appPage.close();

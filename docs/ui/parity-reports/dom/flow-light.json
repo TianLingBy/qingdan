@@ -1,0 +1,2196 @@
+{
+  "case": "flow-light",
+  "route": "/flow",
+  "diffs": [
+    {
+      "path": "/0",
+      "what": "缺 class",
+      "want": [
+        "ph"
+      ],
+      "got": [
+        "p-head"
+      ]
+    },
+    {
+      "path": "/0/0/0",
+      "what": "标签不同",
+      "want": "h1",
+      "got": "div"
+    },
+    {
+      "path": "/0/0/1",
+      "what": "标签不同",
+      "want": "p",
+      "got": "h1"
+    },
+    {
+      "path": "/0/0/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "p",
+        "cls": [
+          "sub"
+        ],
+        "children": [
+          {
+            "text": "采购 A → 加工 B → 销售 E → 结算 C；辅助是内部交易 N、冲正 R / S / I。"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/0/1",
+      "what": "标签不同",
+      "want": "div",
+      "got": "p"
+    },
+    {
+      "path": "/1",
+      "what": "标签不同",
+      "want": "div",
+      "got": "section"
+    },
+    {
+      "path": "/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "section",
+        "cls": [
+          "bg-amber-50/50",
+          "border",
+          "border-amber-200",
+          "p-4",
+          "rounded-xl"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "flex",
+              "flex-wrap",
+              "gap-2",
+              "items-baseline",
+              "justify-between"
+            ],
+            "children": [
+              {
+                "tag": "h2",
+                "cls": [
+                  "font-semibold",
+                  "text-amber-900",
+                  "text-sm"
+                ],
+                "children": [
+                  {
+                    "text": "链路断点（"
+                  },
+                  {
+                    "text": "2"
+                  },
+                  {
+                    "text": "处）"
+                  }
+                ]
+              },
+              {
+                "tag": "span",
+                "cls": [
+                  "text-amber-700/80",
+                  "text-xs"
+                ],
+                "children": [
+                  {
+                    "text": "断点不是单据，所以没有入口，也不能点"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "ul",
+            "cls": [
+              "gap-3",
+              "grid",
+              "grid-cols-1",
+              "mt-3",
+              "sm:grid-cols-2"
+            ],
+            "children": [
+              {
+                "tag": "li",
+                "cls": [
+                  "bg-white/70",
+                  "border",
+                  "border-amber-300",
+                  "border-dashed",
+                  "p-3",
+                  "rounded-lg"
+                ],
+                "children": [
+                  {
+                    "tag": "p",
+                    "cls": [
+                      "font-medium",
+                      "text-amber-900",
+                      "text-xs"
+                    ],
+                    "children": [
+                      {
+                        "text": "采购单"
+                      },
+                      {
+                        "text": "→"
+                      },
+                      {
+                        "text": "加工单"
+                      },
+                      {
+                        "text": "："
+                      },
+                      {
+                        "text": "原料入库"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "p",
+                    "cls": [
+                      "leading-relaxed",
+                      "mt-1",
+                      "text-amber-800/80",
+                      "text-xs"
+                    ],
+                    "children": [
+                      {
+                        "text": "D5 口径是「入库时才生成批次并锁定单位成本」。目前没有批次创建端点，仓库里的批次只来自种子数据与盘点调整，所以 A 单的货还进不了 B 单。"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "li",
+                "cls": [
+                  "bg-white/70",
+                  "border",
+                  "border-amber-300",
+                  "border-dashed",
+                  "p-3",
+                  "rounded-lg"
+                ],
+                "children": [
+                  {
+                    "tag": "p",
+                    "cls": [
+                      "font-medium",
+                      "text-amber-900",
+                      "text-xs"
+                    ],
+                    "children": [
+                      {
+                        "text": "加工单"
+                      },
+                      {
+                        "text": "→"
+                      },
+                      {
+                        "text": "销售单"
+                      },
+                      {
+                        "text": "："
+                      },
+                      {
+                        "text": "产出结转"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "p",
+                    "cls": [
+                      "leading-relaxed",
+                      "mt-1",
+                      "text-amber-800/80",
+                      "text-xs"
+                    ],
+                    "children": [
+                      {
+                        "text": "B 单「完成」没有实现，所以成品批次不会因加工而出现，损耗也没有结转到待验收（F3）。页面上的损耗量 / 可售量因此一直显示「待验收填入」。"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/3",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "section",
+        "cls": [
+          "panel"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "flex",
+              "flex-wrap",
+              "gap-2",
+              "items-baseline",
+              "justify-between"
+            ],
+            "children": [
+              {
+                "tag": "h2",
+                "cls": [
+                  "font-semibold",
+                  "text-slate-900",
+                  "text-sm"
+                ],
+                "children": [
+                  {
+                    "text": "辅助与冲正"
+                  }
+                ]
+              },
+              {
+                "tag": "span",
+                "cls": [
+                  "text-slate-400",
+                  "text-xs"
+                ],
+                "children": [
+                  {
+                    "text": "不接在主链上：N 走跨公司调货，R / S 只退钱，I 直接调批次数量"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "ul",
+            "cls": [
+              "gap-3",
+              "grid",
+              "grid-cols-1",
+              "mt-3",
+              "sm:grid-cols-2",
+              "xl:grid-cols-4"
+            ],
+            "children": [
+              {
+                "tag": "li",
+                "cls": [
+                  "min-w-0"
+                ],
+                "children": [
+                  {
+                    "tag": "a",
+                    "cls": [
+                      "bg-white",
+                      "border",
+                      "border-slate-200",
+                      "flex",
+                      "flex-col",
+                      "h-full",
+                      "hover:bg-slate-50",
+                      "hover:border-slate-300",
+                      "overflow-hidden",
+                      "pr-3",
+                      "py-3",
+                      "relative",
+                      "rounded-xl",
+                      "transition"
+                    ],
+                    "children": [
+                      {
+                        "tag": "span",
+                        "cls": [
+                          "absolute",
+                          "bg-indigo-400",
+                          "inset-y-0",
+                          "left-0",
+                          "w-1"
+                        ],
+                        "hidden": true
+                      },
+                      {
+                        "tag": "div",
+                        "cls": [
+                          "flex",
+                          "gap-2",
+                          "items-start",
+                          "justify-between",
+                          "pl-1"
+                        ],
+                        "children": [
+                          {
+                            "tag": "div",
+                            "cls": [
+                              "flex",
+                              "gap-2",
+                              "items-center",
+                              "min-w-0"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-indigo-100",
+                                  "flex",
+                                  "font-semibold",
+                                  "h-6",
+                                  "items-center",
+                                  "justify-center",
+                                  "rounded-md",
+                                  "shrink-0",
+                                  "text-indigo-800",
+                                  "text-xs",
+                                  "w-6"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "N"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "font-medium",
+                                  "text-slate-900",
+                                  "text-sm",
+                                  "truncate"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "内部交易单"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "bg-amber-50",
+                              "font-medium",
+                              "px-1.5",
+                              "py-0.5",
+                              "rounded-full",
+                              "shrink-0",
+                              "text-[11px]",
+                              "text-amber-800"
+                            ],
+                            "children": [
+                              {
+                                "text": "缺动作"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "p",
+                        "cls": [
+                          "leading-relaxed",
+                          "mt-2",
+                          "pl-1",
+                          "text-slate-600",
+                          "text-xs"
+                        ],
+                        "children": [
+                          {
+                            "text": "集团内公司间调货：发出公司与接收公司双边记录，成本按约定归集。"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "p",
+                        "cls": [
+                          "leading-relaxed",
+                          "mt-1.5",
+                          "pl-1",
+                          "text-slate-400",
+                          "text-xs"
+                        ],
+                        "children": [
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "text-slate-500"
+                            ],
+                            "children": [
+                              {
+                                "text": "批次 ·"
+                              }
+                            ]
+                          },
+                          {
+                            "text": "不动库存。发出 / 接收没接，所以在途量目前恒为 0。"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "div",
+                        "cls": [
+                          "flex",
+                          "flex-wrap",
+                          "gap-1.5",
+                          "items-center",
+                          "mt-auto",
+                          "pl-1",
+                          "pt-2",
+                          "text-[11px]",
+                          "text-slate-400"
+                        ],
+                        "children": [
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "bg-indigo-50",
+                              "px-1.5",
+                              "py-0.5",
+                              "rounded",
+                              "text-indigo-700"
+                            ],
+                            "children": [
+                              {
+                                "text": "5"
+                              },
+                              {
+                                "text": "条接口已通"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "bg-slate-100",
+                              "px-1.5",
+                              "py-0.5",
+                              "rounded",
+                              "text-slate-500"
+                            ],
+                            "children": [
+                              {
+                                "text": "缺"
+                              },
+                              {
+                                "text": "1"
+                              },
+                              {
+                                "text": "项"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "li",
+                "cls": [
+                  "min-w-0"
+                ],
+                "children": [
+                  {
+                    "tag": "a",
+                    "cls": [
+                      "bg-white",
+                      "border",
+                      "border-slate-200",
+                      "flex",
+                      "flex-col",
+                      "h-full",
+                      "hover:bg-slate-50",
+                      "hover:border-slate-300",
+                      "overflow-hidden",
+                      "pr-3",
+                      "py-3",
+                      "relative",
+                      "rounded-xl",
+                      "transition"
+                    ],
+                    "children": [
+                      {
+                        "tag": "span",
+                        "cls": [
+                          "absolute",
+                          "bg-rose-400",
+                          "inset-y-0",
+                          "left-0",
+                          "w-1"
+                        ],
+                        "hidden": true
+                      },
+                      {
+                        "tag": "div",
+                        "cls": [
+                          "flex",
+                          "gap-2",
+                          "items-start",
+                          "justify-between",
+                          "pl-1"
+                        ],
+                        "children": [
+                          {
+                            "tag": "div",
+                            "cls": [
+                              "flex",
+                              "gap-2",
+                              "items-center",
+                              "min-w-0"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-rose-100",
+                                  "flex",
+                                  "font-semibold",
+                                  "h-6",
+                                  "items-center",
+                                  "justify-center",
+                                  "rounded-md",
+                                  "shrink-0",
+                                  "text-rose-800",
+                                  "text-xs",
+                                  "w-6"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "R"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "font-medium",
+                                  "text-slate-900",
+                                  "text-sm",
+                                  "truncate"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "客户退货"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "bg-amber-50",
+                              "font-medium",
+                              "px-1.5",
+                              "py-0.5",
+                              "rounded-full",
+                              "shrink-0",
+                              "text-[11px]",
+                              "text-amber-800"
+                            ],
+                            "children": [
+                              {
+                                "text": "缺动作"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "p",
+                        "cls": [
+                          "leading-relaxed",
+                          "mt-2",
+                          "pl-1",
+                          "text-slate-600",
+                          "text-xs"
+                        ],
+                        "children": [
+                          {
+                            "text": "客户退货退款：只追加金额记录，不改历史行（D40）；录入走后端岗位校验（D47）。"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "p",
+                        "cls": [
+                          "leading-relaxed",
+                          "mt-1.5",
+                          "pl-1",
+                          "text-slate-400",
+                          "text-xs"
+                        ],
+                        "children": [
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "text-slate-500"
+                            ],
+                            "children": [
+                              {
+                                "text": "批次 ·"
+                              }
+                            ]
+                          },
+                          {
+                            "text": "不动库存，只退钱。"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "div",
+                        "cls": [
+                          "flex",
+                          "flex-wrap",
+                          "gap-1.5",
+                          "items-center",
+                          "mt-auto",
+                          "pl-1",
+                          "pt-2",
+                          "text-[11px]",
+                          "text-slate-400"
+                        ],
+                        "children": [
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "bg-rose-50",
+                              "px-1.5",
+                              "py-0.5",
+                              "rounded",
+                              "text-rose-700"
+                            ],
+                            "children": [
+                              {
+                                "text": "3"
+                              },
+                              {
+                                "text": "条接口已通"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "bg-slate-100",
+                              "px-1.5",
+                              "py-0.5",
+                              "rounded",
+                              "text-slate-500"
+                            ],
+                            "children": [
+                              {
+                                "text": "缺"
+                              },
+                              {
+                                "text": "1"
+                              },
+                              {
+                                "text": "项"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "li",
+                "cls": [
+                  "min-w-0"
+                ],
+                "children": [
+                  {
+                    "tag": "a",
+                    "cls": [
+                      "bg-white",
+                      "border",
+                      "border-slate-200",
+                      "flex",
+                      "flex-col",
+                      "h-full",
+                      "hover:bg-slate-50",
+                      "hover:border-slate-300",
+                      "overflow-hidden",
+                      "pr-3",
+                      "py-3",
+                      "relative",
+                      "rounded-xl",
+                      "transition"
+                    ],
+                    "children": [
+                      {
+                        "tag": "span",
+                        "cls": [
+                          "absolute",
+                          "bg-orange-400",
+                          "inset-y-0",
+                          "left-0",
+                          "w-1"
+                        ],
+                        "hidden": true
+                      },
+                      {
+                        "tag": "div",
+                        "cls": [
+                          "flex",
+                          "gap-2",
+                          "items-start",
+                          "justify-between",
+                          "pl-1"
+                        ],
+                        "children": [
+                          {
+                            "tag": "div",
+                            "cls": [
+                              "flex",
+                              "gap-2",
+                              "items-center",
+                              "min-w-0"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-orange-100",
+                                  "flex",
+                                  "font-semibold",
+                                  "h-6",
+                                  "items-center",
+                                  "justify-center",
+                                  "rounded-md",
+                                  "shrink-0",
+                                  "text-orange-800",
+                                  "text-xs",
+                                  "w-6"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "S"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "font-medium",
+                                  "text-slate-900",
+                                  "text-sm",
+                                  "truncate"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "供应商退货"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "bg-amber-50",
+                              "font-medium",
+                              "px-1.5",
+                              "py-0.5",
+                              "rounded-full",
+                              "shrink-0",
+                              "text-[11px]",
+                              "text-amber-800"
+                            ],
+                            "children": [
+                              {
+                                "text": "缺动作"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "p",
+                        "cls": [
+                          "leading-relaxed",
+                          "mt-2",
+                          "pl-1",
+                          "text-slate-600",
+                          "text-xs"
+                        ],
+                        "children": [
+                          {
+                            "text": "退回供应商并收回货款：只做退钱，没有抵下次货款、换货补发（F4c）。"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "p",
+                        "cls": [
+                          "leading-relaxed",
+                          "mt-1.5",
+                          "pl-1",
+                          "text-slate-400",
+                          "text-xs"
+                        ],
+                        "children": [
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "text-slate-500"
+                            ],
+                            "children": [
+                              {
+                                "text": "批次 ·"
+                              }
+                            ]
+                          },
+                          {
+                            "text": "不动库存，只退钱。"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "div",
+                        "cls": [
+                          "flex",
+                          "flex-wrap",
+                          "gap-1.5",
+                          "items-center",
+                          "mt-auto",
+                          "pl-1",
+                          "pt-2",
+                          "text-[11px]",
+                          "text-slate-400"
+                        ],
+                        "children": [
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "bg-orange-50",
+                              "px-1.5",
+                              "py-0.5",
+                              "rounded",
+                              "text-orange-700"
+                            ],
+                            "children": [
+                              {
+                                "text": "3"
+                              },
+                              {
+                                "text": "条接口已通"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "bg-slate-100",
+                              "px-1.5",
+                              "py-0.5",
+                              "rounded",
+                              "text-slate-500"
+                            ],
+                            "children": [
+                              {
+                                "text": "缺"
+                              },
+                              {
+                                "text": "1"
+                              },
+                              {
+                                "text": "项"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "li",
+                "cls": [
+                  "min-w-0"
+                ],
+                "children": [
+                  {
+                    "tag": "a",
+                    "cls": [
+                      "bg-white",
+                      "border",
+                      "border-slate-200",
+                      "flex",
+                      "flex-col",
+                      "h-full",
+                      "hover:bg-slate-50",
+                      "hover:border-slate-300",
+                      "overflow-hidden",
+                      "pr-3",
+                      "py-3",
+                      "relative",
+                      "rounded-xl",
+                      "transition"
+                    ],
+                    "children": [
+                      {
+                        "tag": "span",
+                        "cls": [
+                          "absolute",
+                          "bg-teal-400",
+                          "inset-y-0",
+                          "left-0",
+                          "w-1"
+                        ],
+                        "hidden": true
+                      },
+                      {
+                        "tag": "div",
+                        "cls": [
+                          "flex",
+                          "gap-2",
+                          "items-start",
+                          "justify-between",
+                          "pl-1"
+                        ],
+                        "children": [
+                          {
+                            "tag": "div",
+                            "cls": [
+                              "flex",
+                              "gap-2",
+                              "items-center",
+                              "min-w-0"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "bg-teal-100",
+                                  "flex",
+                                  "font-semibold",
+                                  "h-6",
+                                  "items-center",
+                                  "justify-center",
+                                  "rounded-md",
+                                  "shrink-0",
+                                  "text-teal-800",
+                                  "text-xs",
+                                  "w-6"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "I"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "font-medium",
+                                  "text-slate-900",
+                                  "text-sm",
+                                  "truncate"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "盘点盈亏"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "bg-emerald-50",
+                              "font-medium",
+                              "px-1.5",
+                              "py-0.5",
+                              "rounded-full",
+                              "shrink-0",
+                              "text-[11px]",
+                              "text-emerald-700"
+                            ],
+                            "children": [
+                              {
+                                "text": "已通"
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "p",
+                        "cls": [
+                          "leading-relaxed",
+                          "mt-2",
+                          "pl-1",
+                          "text-slate-600",
+                          "text-xs"
+                        ],
+                        "children": [
+                          {
+                            "text": "盘盈 / 盘亏单录入，审批后调批次数量；已批准 / 已驳回都是终态（D71）。"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "p",
+                        "cls": [
+                          "leading-relaxed",
+                          "mt-1.5",
+                          "pl-1",
+                          "text-slate-400",
+                          "text-xs"
+                        ],
+                        "children": [
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "text-slate-500"
+                            ],
+                            "children": [
+                              {
+                                "text": "批次 ·"
+                              }
+                            ]
+                          },
+                          {
+                            "text": "调整批次入库量并追加冲正流水，历史行不改不删；与 E 单完成共用同一个库存写入服务（D67 / D70）。"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "div",
+                        "cls": [
+                          "flex",
+                          "flex-wrap",
+                          "gap-1.5",
+                          "items-center",
+                          "mt-auto",
+                          "pl-1",
+                          "pt-2",
+                          "text-[11px]",
+                          "text-slate-400"
+                        ],
+                        "children": [
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "bg-teal-50",
+                              "px-1.5",
+                              "py-0.5",
+                              "rounded",
+                              "text-teal-700"
+                            ],
+                            "children": [
+                              {
+                                "text": "5"
+                              },
+                              {
+                                "text": "条接口已通"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/4",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "section",
+        "cls": [
+          "min-w-0",
+          "panel"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "flex",
+              "flex-wrap",
+              "gap-2",
+              "items-baseline",
+              "justify-between"
+            ],
+            "children": [
+              {
+                "tag": "h2",
+                "cls": [
+                  "font-semibold",
+                  "text-slate-900",
+                  "text-sm"
+                ],
+                "children": [
+                  {
+                    "text": "落地情况"
+                  }
+                ]
+              },
+              {
+                "tag": "span",
+                "cls": [
+                  "text-slate-400",
+                  "text-xs"
+                ],
+                "children": [
+                  {
+                    "text": "图的可读版：每条链路缺什么，以这张表为准"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "cls": [
+              "-mx-4",
+              "mt-3",
+              "overflow-x-auto",
+              "px-4"
+            ],
+            "children": [
+              {
+                "tag": "table",
+                "cls": [
+                  "min-w-[720px]",
+                  "text-left",
+                  "text-sm",
+                  "w-full"
+                ],
+                "children": [
+                  {
+                    "tag": "thead",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "text-slate-400",
+                          "text-xs"
+                        ],
+                        "children": [
+                          {
+                            "tag": "th",
+                            "cls": [
+                              "font-medium",
+                              "pr-3",
+                              "py-1.5"
+                            ],
+                            "children": [
+                              {
+                                "text": "单据"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [
+                              "font-medium",
+                              "pr-3",
+                              "py-1.5"
+                            ],
+                            "children": [
+                              {
+                                "text": "已经能做什么"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [
+                              "font-medium",
+                              "pr-3",
+                              "py-1.5"
+                            ],
+                            "children": [
+                              {
+                                "text": "还缺什么"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "th",
+                            "cls": [
+                              "font-medium",
+                              "py-1.5"
+                            ],
+                            "children": [
+                              {
+                                "text": "页面"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "tbody",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "align-top",
+                          "border-slate-100",
+                          "border-t"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "pr-3",
+                              "py-2",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "font-medium",
+                                  "text-slate-800"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "A"
+                                  },
+                                  {
+                                    "text": "采购单"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-slate-600",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "向供应商采购原料：商品明细 + 费用行，费用不得为负（D83），完成时按明细金额占比摊入批次成本。单据本身不引用批次。"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "tag": "ul",
+                                "cls": [
+                                  "space-y-0.5",
+                                  "text-amber-800"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "li",
+                                    "cls": [],
+                                    "children": [
+                                      {
+                                        "text": "·"
+                                      },
+                                      {
+                                        "text": "原料入库：生成批次并把数量写进可用量"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "py-2",
+                              "text-xs",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "text-slate-500"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已上线"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "align-top",
+                          "border-slate-100",
+                          "border-t"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "pr-3",
+                              "py-2",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "font-medium",
+                                  "text-slate-800"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "B"
+                                  },
+                                  {
+                                    "text": "加工单"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-slate-600",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "委外加工：材料投入 + 辅料 + 费用行，投入量由材料行合计派生且只读（F2b）。"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "tag": "ul",
+                                "cls": [
+                                  "space-y-0.5",
+                                  "text-amber-800"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "li",
+                                    "cls": [],
+                                    "children": [
+                                      {
+                                        "text": "·"
+                                      },
+                                      {
+                                        "text": "完成：产出批次入库、损耗转待验收（端点已登记，调用返回 501）"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "py-2",
+                              "text-xs",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "text-slate-500"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已上线"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "align-top",
+                          "border-slate-100",
+                          "border-t"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "pr-3",
+                              "py-2",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "font-medium",
+                                  "text-slate-800"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "E"
+                                  },
+                                  {
+                                    "text": "销售单"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-slate-600",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "选批次出售：成本下限取批次锁价，低于下限只如实展示、不在前端拦（D20）；收款记录内嵌本页（D24）。"
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "block",
+                                  "mt-1",
+                                  "text-slate-400"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "有意不做："
+                                  },
+                                  {
+                                    "text": "退款只追加负数收款行，不改已有行（D40）"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "text-emerald-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "无"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "block",
+                                  "mt-1",
+                                  "text-slate-400"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "收款创建响应的金额还没按看价权限脱敏（写路径回的是真金额），已作为接口层问题报到主线。"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "py-2",
+                              "text-xs",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "text-slate-500"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已上线"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "align-top",
+                          "border-slate-100",
+                          "border-t"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "pr-3",
+                              "py-2",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "font-medium",
+                                  "text-slate-800"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "C"
+                                  },
+                                  {
+                                    "text": "结算单"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-slate-600",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "按来源单据归集销售额、成本、费用，算毛利与提成；确认后不可改。"
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "block",
+                                  "mt-1",
+                                  "text-slate-400"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "有意不做："
+                                  },
+                                  {
+                                    "text": "没有创建端点：草稿只由来源单「完成」时自动生成，一期不提供手工建单（D19 / D29）；一期一单一次结算，不支持部分结算（D19）"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "text-emerald-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "无"
+                                  }
+                                ]
+                              },
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "block",
+                                  "mt-1",
+                                  "text-slate-400"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "N 单完成未接，N 来源的草稿还不会自动产生（缺口记在 N 上）。"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "py-2",
+                              "text-xs",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "text-slate-500"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已上线"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "align-top",
+                          "border-slate-100",
+                          "border-t"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "pr-3",
+                              "py-2",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "font-medium",
+                                  "text-slate-800"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "N"
+                                  },
+                                  {
+                                    "text": "内部交易单"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-slate-600",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "集团内公司间调货：发出公司与接收公司双边记录，成本按约定归集。"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "tag": "ul",
+                                "cls": [
+                                  "space-y-0.5",
+                                  "text-amber-800"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "li",
+                                    "cls": [],
+                                    "children": [
+                                      {
+                                        "text": "·"
+                                      },
+                                      {
+                                        "text": "发出 / 接收：契约里没有这两个动作，N 单目前只能开单、改单、取消（D19 标注未接）"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "py-2",
+                              "text-xs",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "text-slate-500"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已上线"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "align-top",
+                          "border-slate-100",
+                          "border-t"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "pr-3",
+                              "py-2",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "font-medium",
+                                  "text-slate-800"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "R"
+                                  },
+                                  {
+                                    "text": "客户退货"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-slate-600",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "客户退货退款：只追加金额记录，不改历史行（D40）；录入走后端岗位校验（D47）。"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "tag": "ul",
+                                "cls": [
+                                  "space-y-0.5",
+                                  "text-amber-800"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "li",
+                                    "cls": [],
+                                    "children": [
+                                      {
+                                        "text": "·"
+                                      },
+                                      {
+                                        "text": "完成 / 取消：创建后单据一直停在「进行中」，三态里只落地了创建"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "py-2",
+                              "text-xs",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "text-slate-500"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已上线"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "align-top",
+                          "border-slate-100",
+                          "border-t"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "pr-3",
+                              "py-2",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "font-medium",
+                                  "text-slate-800"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "S"
+                                  },
+                                  {
+                                    "text": "供应商退货"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-slate-600",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "退回供应商并收回货款：只做退钱，没有抵下次货款、换货补发（F4c）。"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "tag": "ul",
+                                "cls": [
+                                  "space-y-0.5",
+                                  "text-amber-800"
+                                ],
+                                "children": [
+                                  {
+                                    "tag": "li",
+                                    "cls": [],
+                                    "children": [
+                                      {
+                                        "text": "·"
+                                      },
+                                      {
+                                        "text": "完成 / 取消：同上，创建后停在「进行中」"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "py-2",
+                              "text-xs",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "text-slate-500"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已上线"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "tr",
+                        "cls": [
+                          "align-top",
+                          "border-slate-100",
+                          "border-t"
+                        ],
+                        "children": [
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "pr-3",
+                              "py-2",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "font-medium",
+                                  "text-slate-800"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "I"
+                                  },
+                                  {
+                                    "text": "盘点盈亏"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-slate-600",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "text": "盘盈 / 盘亏单录入，审批后调批次数量；已批准 / 已驳回都是终态（D71）。"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "leading-relaxed",
+                              "pr-3",
+                              "py-2",
+                              "text-xs"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "text-emerald-700"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "无"
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "td",
+                            "cls": [
+                              "py-2",
+                              "text-xs",
+                              "whitespace-nowrap"
+                            ],
+                            "children": [
+                              {
+                                "tag": "span",
+                                "cls": [
+                                  "text-slate-500"
+                                ],
+                                "children": [
+                                  {
+                                    "text": "已上线"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/5",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "section",
+        "cls": [
+          "panel"
+        ],
+        "children": [
+          {
+            "tag": "h2",
+            "cls": [
+              "font-semibold",
+              "text-slate-900",
+              "text-sm"
+            ],
+            "children": [
+              {
+                "text": "怎么看这张图"
+              }
+            ]
+          },
+          {
+            "tag": "ul",
+            "cls": [
+              "leading-relaxed",
+              "mt-2",
+              "space-y-1",
+              "text-slate-500",
+              "text-xs"
+            ],
+            "children": [
+              {
+                "tag": "li",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "· 箭头只表示单据的业务先后，不代表系统会自动跑批；每一步都要有人开单或确认。"
+                  }
+                ]
+              },
+              {
+                "tag": "li",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "· 「已通」= 这张单的核心动作接口都在；「缺动作」= 单能开，但有关键动作还返回 501。"
+                  }
+                ]
+              },
+              {
+                "tag": "li",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "· 灰色卡片是你没有权限进入的单据；图本身不拦人，接口会拦（D15 / D27）。"
+                  }
+                ]
+              },
+              {
+                "tag": "li",
+                "cls": [],
+                "children": [
+                  {
+                    "text": "· 金额一律以接口返回为准；图上不写示例数字，避免和真实账目混淆。"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "warns": [
+    {
+      "path": "/0",
+      "extra": [
+        "p-head"
+      ]
+    }
+  ]
+}

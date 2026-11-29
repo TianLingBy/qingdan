@@ -1,0 +1,193 @@
+{
+  "case": "companies-light",
+  "route": "/companies",
+  "diffs": [
+    {
+      "path": "/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "header"
+    },
+    {
+      "path": "/1/0",
+      "what": "缺 class",
+      "want": [
+        "st-block",
+        "st-filled"
+      ],
+      "got": [
+        "tw"
+      ]
+    },
+    {
+      "path": "/1/0/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "table"
+    },
+    {
+      "path": "/1/1",
+      "what": "标签不同",
+      "want": "div",
+      "got": "footer"
+    },
+    {
+      "path": "/1/2",
+      "what": "实现里缺节点",
+      "want": {
+        "tag": "div",
+        "cls": [
+          "st-block",
+          "st-loading"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "st-skel",
+              "st-wrap"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "sk"
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "sk"
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "sk"
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "sk"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/3",
+      "what": "实现里缺节点",
+      "want": {
+        "tag": "div",
+        "cls": [
+          "st-block",
+          "st-error"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "st-center",
+              "st-error",
+              "st-wrap"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "st-ico"
+                ],
+                "children": [
+                  {
+                    "tag": "svg",
+                    "cls": [
+                      "ic"
+                    ],
+                    "children": [
+                      {
+                        "tag": "use",
+                        "cls": []
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "st-title"
+                ],
+                "children": [
+                  {
+                    "text": "数据加载失败"
+                  }
+                ]
+              },
+              {
+                "tag": "p",
+                "cls": [
+                  "st-desc"
+                ],
+                "children": [
+                  {
+                    "text": "网络波动或服务暂不可用，已保留你的筛选条件。"
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "st-actions"
+                ],
+                "children": [
+                  {
+                    "tag": "button",
+                    "cls": [
+                      "btn",
+                      "pri"
+                    ],
+                    "children": [
+                      {
+                        "tag": "svg",
+                        "cls": [
+                          "ic"
+                        ],
+                        "children": [
+                          {
+                            "tag": "use",
+                            "cls": []
+                          }
+                        ]
+                      },
+                      {
+                        "text": "重试"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "warns": [
+    {
+      "path": "/1",
+      "extra": [
+        "card",
+        "list-card"
+      ]
+    },
+    {
+      "path": "/1/0",
+      "extra": [
+        "tw"
+      ]
+    }
+  ]
+}

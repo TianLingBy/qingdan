@@ -1,0 +1,656 @@
+{
+  "case": "workbench-light",
+  "route": "/workbench",
+  "diffs": [
+    {
+      "path": "/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "header"
+    },
+    {
+      "path": "/1/0",
+      "what": "缺 class",
+      "want": [
+        "st-block",
+        "st-filled"
+      ],
+      "got": [
+        "kpi"
+      ]
+    },
+    {
+      "path": "/1/0/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "span"
+    },
+    {
+      "path": "/1/0/1",
+      "what": "缺 class",
+      "want": [
+        "g2"
+      ],
+      "got": [
+        "kpi-v",
+        "num"
+      ]
+    },
+    {
+      "path": "/1/0/1/0",
+      "what": "文本不同",
+      "got": "0"
+    },
+    {
+      "path": "/1/0/1/1",
+      "what": "标签不同",
+      "want": "div",
+      "got": "i"
+    },
+    {
+      "path": "/1/0/2",
+      "what": "实现里缺节点",
+      "want": {
+        "tag": "div",
+        "cls": [
+          "g2"
+        ],
+        "children": [
+          {
+            "tag": "div",
+            "cls": [
+              "card"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "card-h"
+                ],
+                "children": [
+                  {
+                    "tag": "h3",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "近 6 个月毛利趋势"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "button",
+                    "cls": [
+                      "btn",
+                      "sm"
+                    ],
+                    "children": [
+                      {
+                        "text": "利润报表"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "cls": [
+                  "bars"
+                ],
+                "children": [
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "bar"
+                    ],
+                    "children": [
+                      {
+                        "tag": "em",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "¥21,400"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "i",
+                        "cls": []
+                      },
+                      {
+                        "tag": "span",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "6月"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "bar"
+                    ],
+                    "children": [
+                      {
+                        "tag": "em",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "¥29,800"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "i",
+                        "cls": []
+                      },
+                      {
+                        "tag": "span",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "7月"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "bar"
+                    ],
+                    "children": [
+                      {
+                        "tag": "em",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "¥26,100"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "i",
+                        "cls": []
+                      },
+                      {
+                        "tag": "span",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "8月"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "bar"
+                    ],
+                    "children": [
+                      {
+                        "tag": "em",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "¥38,200"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "i",
+                        "cls": []
+                      },
+                      {
+                        "tag": "span",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "9月"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "bar",
+                      "neg"
+                    ],
+                    "children": [
+                      {
+                        "tag": "em",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "−¥4,200"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "i",
+                        "cls": []
+                      },
+                      {
+                        "tag": "span",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "10月"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "div",
+                    "cls": [
+                      "bar",
+                      "last"
+                    ],
+                    "children": [
+                      {
+                        "tag": "em",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "¥42,600"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "i",
+                        "cls": []
+                      },
+                      {
+                        "tag": "span",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "11月"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "cls": [
+              "card"
+            ],
+            "children": [
+              {
+                "tag": "div",
+                "cls": [
+                  "card-h"
+                ],
+                "children": [
+                  {
+                    "tag": "h3",
+                    "cls": [],
+                    "children": [
+                      {
+                        "text": "最近动态"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "button",
+                    "cls": [
+                      "btn",
+                      "sm"
+                    ],
+                    "children": [
+                      {
+                        "text": "操作日志"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "ul",
+                "cls": [
+                  "feed"
+                ],
+                "children": [
+                  {
+                    "tag": "li",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "time",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "08:14"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "p",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "ERP 同步 ·"
+                          },
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "inventory_qty.read"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "small",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "库存批次 · 成功"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "li",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "time",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "16:05"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "p",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "王倩 ·"
+                          },
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "sales.approve"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "small",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "E-2611-083 · 成功"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "li",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "time",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "11:32"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "p",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "张伟 ·"
+                          },
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "sales.approve"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "small",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "E-2611-082 · 被拒绝"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "li",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "time",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "09:48"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "p",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "李明 ·"
+                          },
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "inventory_qty.update"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "small",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "P-2204 · 成功"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "li",
+                    "cls": [],
+                    "children": [
+                      {
+                        "tag": "time",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "18:02"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "p",
+                        "cls": [],
+                        "children": [
+                          {
+                            "text": "陈浩 ·"
+                          },
+                          {
+                            "tag": "span",
+                            "cls": [
+                              "mono"
+                            ],
+                            "children": [
+                              {
+                                "text": "purchase.ship"
+                              }
+                            ]
+                          },
+                          {
+                            "tag": "small",
+                            "cls": [],
+                            "children": [
+                              {
+                                "text": "A-2611-013 · 成功"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/1",
+      "what": "缺 class",
+      "want": [
+        "st-block",
+        "st-empty"
+      ],
+      "got": [
+        "kpi"
+      ]
+    },
+    {
+      "path": "/1/1/0",
+      "what": "标签不同",
+      "want": "div",
+      "got": "span"
+    },
+    {
+      "path": "/1/1/1",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "div",
+        "cls": [
+          "kpi-v",
+          "num"
+        ],
+        "children": [
+          {
+            "text": "0"
+          },
+          {
+            "tag": "i",
+            "cls": [],
+            "children": [
+              {
+                "text": "笔"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/1/2",
+      "what": "实现里多了节点",
+      "got": {
+        "tag": "p",
+        "cls": [
+          "kpi-m"
+        ],
+        "children": [
+          {
+            "text": "已发货待客户签收"
+          }
+        ]
+      }
+    },
+    {
+      "path": "/1/2",
+      "what": "缺 class",
+      "want": [
+        "st-block",
+        "st-loading"
+      ],
+      "got": [
+        "kpi"
+      ]
+    }
+  ],
+  "warns": [
+    {
+      "path": "/1",
+      "extra": [
+        "kpis"
+      ]
+    },
+    {
+      "path": "/1/0",
+      "extra": [
+        "kpi"
+      ]
+    },
+    {
+      "path": "/1/0/1",
+      "extra": [
+        "kpi-v",
+        "num"
+      ]
+    },
+    {
+      "path": "/1/1",
+      "extra": [
+        "kpi"
+      ]
+    },
+    {
+      "path": "/1/2",
+      "extra": [
+        "kpi"
+      ]
+    }
+  ]
+}
