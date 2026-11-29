@@ -20,7 +20,9 @@
     "ui:colors": "node tools/ui-parity/colors.mjs",
     "ui:tailwind": "node tools/ui-parity/tailwind-colors.mjs",
     "dev:api": "pnpm -C apps/api dev",
-    "dev:web": "pnpm -C apps/web dev"
+    "dev:web": "pnpm -C apps/web dev",
+    "ui:verbatim": "node tools/ui-parity/verbatim.mjs",
+    "ui:component-only": "node tools/ui-parity/component-only.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
