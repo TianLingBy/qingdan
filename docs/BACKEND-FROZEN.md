@@ -8,7 +8,7 @@
 | 路径 | 状态 | 说明 |
 | --- | --- | --- |
 | `apps/api/**` | 冻结 | 业务模块、platform 内核、用例、repo |
-| `packages/contracts/**` | 冻结 | 24 个域、152 个 operation 的定义与 `x-scope` |
+| `packages/contracts/**` | 冻结 | 25 个域（其中 `stocktake_page` 暂无端点）、152 个 operation 的定义与 `x-scope` |
 | `apps/api/migrations/**` | 冻结 | 55 个迁移，前向 only |
 | `docs/api/openapi.yaml` | 冻结 | 接口真源，CI `spec-drift` 保证与契约一致 |
 | `apps/cli/**`、`apps/mcp/**` | 冻结 | 与契约同生共死，spec 不动它们就不动 |
@@ -17,7 +17,7 @@
 
 ## 二、为什么可以冻（证据，不是感觉）
 
-1. **端点面无缺口**：152 个端点 / 24 个域，全部有实现、有契约、有权限声明。路由 handler 与 spec operationId 逐条对账，`code-but-not-spec` = 0。
+1. **端点面无缺口**：152 个端点 / 25 个域（`stocktake_page` 暂无端点），全部有实现、有契约、有权限声明。路由 handler 与 spec operationId 逐条对账，`code-but-not-spec` = 0。
    spec 里 16 条「代码字面搜不到」的是模板串键（`apps/api/src/modules/masterdata/routes.ts:272` 的 `contactHandlers[`${kind}.contact.list`]`、`:289` 的 `${kind}.summary.read`）与支付回调常量（`apps/api/src/modules/payment/routes.ts:28`），不是缺实现。
 2. **测试全绿**：main 上最近一次全量 CI 8/8（`test (windows-latest) 7m11s`、`test (ubuntu-latest) 6m32s`、`integration (ubuntu-latest, PostgreSQL 18) 1m0s`、`e2e 53s`、`spec-drift`、`numbering`、`route`、`fields`）。本地 pre-commit 同样跑全量。
 3. **真库业务流跑通**：`apps/api/src/platform/db/e2e-business-flow.integration.ts` 12 个 `check`，覆盖 E→C、A、B、R、S、N 六条链路（A `:304`、B `:378`、R `:459`、S `:562`、N `:663`）。
