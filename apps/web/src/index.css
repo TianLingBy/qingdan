@@ -1,30 +1,27 @@
 @import "tailwindcss";
-/* v0.8 设计令牌：颜色 / 圆角 / 字号 / 动效，见 docs/ui/design-tokens.md */
-@import "./styles/tokens.css";
 
-/* v0.13 设计语言（2026-11-17 起，23 页重做用）：令牌 + 组件类
- * 令牌只定义变量、组件类与 v0.8 零交集，两份可安全并存；
- * 原 app.css 里几条会波及老页面的全局 reset 已剔除，说明见 styles/app-v013.css 头注释。
- * 类名怎么用见 styles/README.md。 */
-@import "./styles/tokens-v013.css";
-@import "./styles/app-v013.css";
-
-/* v3.0 令牌层（2026-11-28 用户拍板「一切按视觉稿来」）：把
- * design/v3.0/index.html 的配色整套搬进来，并把 v0.13 的变量名桥接到同一套值。
- * 必须排在 tokens-v013.css 之后，同特异性下后出现者胜出。 */
+/* ============================================================================
+ * v3.0 是**唯一**的设计语言（2026-11-29 用户：一切按视觉稿来、直接复制设计稿代码）。
+ *
+ * 因此这里只留三层，顺序不可改：
+ *   1. tokens-v30.css   —— 稿子 :root / [data-mode=light] / [data-mode=dark] 的变量，
+ *                          外加 v0.13 变量名到同一套值的桥接（给没改完的老页面兜底）。
+ *   2. app-v30.css      —— **逐字复制** design/v3.0/index.html 的 <style>，禁止手改数值。
+ *   3. app-v30-ext.css  —— 我们自己加的类（稿子没有、业务必须有），每条都要有理由。
+ *
+ * v0.13 的组件层（app-v013.css）与令牌（tokens-v013.css）已从导入链里摘掉：
+ * 它们用 `border-radius:999px!important` / `18px!important` / `font-size:16px` 等
+ * 把稿子的 32px chip、10px 圆角、12.5px 字号全部压掉，正是「类名一样、长得不一样」的第二层原因
+ * （第一层是 app-v30.css 当初被手写改写）。两个文件仍留在仓库里，只为历史对照，不再参与构建。
+ * 见 docs/postmortem-2026-11-29-ui-parity.md 与 docs/decisions.md D107。
+ * ============================================================================ */
 @import "./styles/tokens-v30.css";
-
-/* v3.0 组件层：稿子新增类（list-card / .tf / .tw / lg-* / ent-*）+
- * 与 v0.13 同名但形状不同的类（.card / .seg / .search / .note / .r-row /
- * .st* / .sk / .tag / .btn / 表格 / 分页 / 侧栏），逐条照稿子重写。
- * 必须排在 app-v013.css 之后，否则被 v0.13 的 999px 圆角与玻璃渐变吃掉。
- * 逐条来源与不搬清单见 styles/app-v30.css 头注释。 */
 @import "./styles/app-v30.css";
+@import "./styles/app-v30-ext.css";
 
 /*
  * 浏览器基线见 docs/decisions.md D56：
  * Win10 22H2 + Edge（Chromium/Edge 111 级别）；不支持 IE11 与兼容模式。
- * 样式只写在 Tailwind 工具类里，这里只放全局基础样式。
  */
 
 @layer base {

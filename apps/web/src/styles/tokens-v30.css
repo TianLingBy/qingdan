@@ -28,7 +28,39 @@
    ============================================================ */
 
 :root{
-  /* ---- 稿子暗色（同时是 v0.13 的默认主题，未显式设置 data-mode 时用它） ---- */
+  /* ---- 稿子亮色（稿子的 `:root` 就是亮色） ----
+     注意：app-v30.css 是稿子 <style> 的逐字副本，它自己也在 `:root` 里声明了这套值且源序更后，
+     所以这里的 `:root` 必须与稿子一致；暗色必须写在 `html[data-mode="dark"]`（特异性 0,1,1）
+     才能压过稿子 `:root` 的亮色值（2026-11-29 实测：只写在 `:root` 会被稿子覆盖）。 */
+  --bg:#f5f4f0; --surface:#ffffff; --surface-2:#faf9f6; --hover:#f0eee8;
+  --line:#e8e5dd; --line-2:#d7d3c8;
+  --ink:#17160f; --ink-2:#5c5a50; --ink-3:#939084;
+  --accent:#dc4a26;
+  --now:#2563eb; --transit:#7455d6; --ok:#12875f; --warn:#b87407; --bad:#d1344c;
+  --shadow:0 1px 2px rgba(23,22,15,.04), 0 8px 24px -12px rgba(23,22,15,.10);
+  --shadow-lg:0 24px 64px -16px rgba(23,22,15,.28);
+  --sh-inset:inset 0 1px 0 rgba(255,255,255,.7);
+  --sb:248px; --row:50px; --fs:14px; --r:12px;
+  --mono:ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  --ease:cubic-bezier(.2,.8,.2,1);
+}
+
+html[data-mode="light"]{
+  /* 与上面 `:root` 同值。保留这一块是为了让「显式 light」也拿到 0,1,1，
+     与 `html[data-mode="dark"]` 对称，避免将来有人只改一边。 */
+  --bg:#f5f4f0; --surface:#ffffff; --surface-2:#faf9f6; --hover:#f0eee8;
+  --line:#e8e5dd; --line-2:#d7d3c8;
+  --ink:#17160f; --ink-2:#5c5a50; --ink-3:#939084;
+  --accent:#dc4a26;
+  --now:#2563eb; --transit:#7455d6; --ok:#12875f; --warn:#b87407; --bad:#d1344c;
+  --shadow:0 1px 2px rgba(23,22,15,.04), 0 8px 24px -12px rgba(23,22,15,.10);
+  --shadow-lg:0 24px 64px -16px rgba(23,22,15,.28);
+  --sh-inset:inset 0 1px 0 rgba(255,255,255,.7);
+  --topbar-bg:var(--bg);
+}
+
+html[data-mode="dark"]{
+  /* ---- 稿子暗色（原文是 `[data-theme="dark"]`，值逐字照抄） ---- */
   --bg:#0e0e0c; --surface:#171613; --surface-2:#1c1b17; --hover:#23221d;
   --line:#2a2924; --line-2:#3b3932;
   --ink:#f1efe8; --ink-2:#b0ada2; --ink-3:#78756b;
@@ -37,22 +69,6 @@
   --shadow:0 1px 2px rgba(0,0,0,.3), 0 8px 24px -12px rgba(0,0,0,.5);
   --shadow-lg:0 24px 64px -16px rgba(0,0,0,.7);
   --sh-inset:inset 0 1px 0 rgba(255,255,255,.04);
-  --sb:248px; --row:50px; --fs:14px; --r:12px;
-  --mono:ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
-  --ease:cubic-bezier(.2,.8,.2,1);
-}
-
-html[data-mode="light"]{
-  /* ---- 稿子亮色（`:root` 那一块） ---- */
-  --bg:#f5f4f0; --surface:#ffffff; --surface-2:#faf9f6; --hover:#f0eee8;
-  --line:#e8e5dd; --line-2:#d7d3c8;
-  --ink:#17160f; --ink-2:#5c5a50; --ink-3:#939084;
-  /* 稿子两种模式主色相同，但这里必须重声明：v0.13 的亮色块有 --accent:#14161A */
-  --accent:#dc4a26;
-  --now:#2563eb; --transit:#7455d6; --ok:#12875f; --warn:#b87407; --bad:#d1344c;
-  --shadow:0 1px 2px rgba(23,22,15,.04), 0 8px 24px -12px rgba(23,22,15,.10);
-  --shadow-lg:0 24px 64px -16px rgba(23,22,15,.28);
-  --sh-inset:inset 0 1px 0 rgba(255,255,255,.7);
   --topbar-bg:var(--bg);
 }
 
