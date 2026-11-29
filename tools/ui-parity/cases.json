@@ -1,0 +1,38 @@
+[
+  {
+    "id": "stocktakes-light",
+    "route": "/stocktakes",
+    "refHash": "stocktakes",
+    "theme": "light",
+    "refRoot": "main.page",
+    "appRoot": "main .page, main > section",
+    "ready": "table"
+  },
+  {
+    "id": "purchase-orders-light",
+    "route": "/purchase-orders",
+    "refHash": "purchase-orders",
+    "theme": "light",
+    "refRoot": "main.page",
+    "appRoot": "main .page, main > section",
+    "ready": "table"
+  },
+  {
+    "id": "workbench-light",
+    "route": "/workbench",
+    "refHash": "workbench",
+    "theme": "light",
+    "refRoot": "main.page",
+    "appRoot": "main .page, main > section",
+    "ready": ".card, .kpis"
+  },
+  {
+    "id": "stocktakes-dark",
+    "route": "/stocktakes",
+    "refHash": "stocktakes",
+    "theme": "dark",
+    "refRoot": "main.page",
+    "appRoot": "main .page, main > section",
+    "ready": "table"
+  }
+]

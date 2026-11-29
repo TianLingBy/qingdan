@@ -35,3 +35,7 @@ Thumbs.db
 
 # pnpm deploy 产物（宿主预生成给 Dockerfile.local 用，体积大且每次重生成）
 out-api/
+
+# UI 平权工具：登录态与截图产物不入库（基线 baselines/ 来自设计稿，需要入库）
+tools/ui-parity/.auth/
+tools/ui-parity/reports/

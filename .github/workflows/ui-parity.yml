@@ -1,7 +1,7 @@
 name: ui-parity
 
-# 机器验收第 1 关（四道）：
-#   1) check.mjs            —— 文字锚点：本次 PR 改到的页面，标题 / 表头 / 筛选项必须与
+# 机器验收关卡（docs/ui/parity-plan.md）：
+#   1) check.mjs            —— 文字锚点：标题 / 表头 / 筛选项 / 分段控件必须与
 #      design/v3.0/index.html 一致。红 = 该页没按稿子做（少列 / 改列名 / 少了筛选项）。
 #   2) structure.mjs        —— 结构签名：设计稿该页用到的结构类（两栏网格、链路、柱状图、待办行…）
 #      必须在实现里出现。INC-2026-11-29-01 里工作台就是「文字全对、版式全错」。
@@ -9,17 +9,23 @@ name: ui-parity
 #      真正生效的值必须等于设计稿。事故里颜色不是抄错，而是被旧样式表按特异性压掉。
 #   4) tailwind-colors.mjs  —— Tailwind 死色：外壳与已验收页必须 0 处调色板类（text-slate-900 /
 #      bg-white …）。事故里暗色下整页黑字就是外壳的死色被继承，令牌切了也没用。
+#   5) verbatim.mjs         —— 逐字副本：app-v30.css 必须仍是稿子 <style> 的逐字副本。
+#      事故第一层原因就是「照着稿子重写了一遍 CSS」，196 条同名规则的值被改过。
+#   6) component-only.mjs   —— 不许自己拼零件：页面/外壳里出现设计稿原语类名（chip/card/btn/…）
+#      或行内颜色即红。存量按 tools/ui-parity/component-only.json 棘轮记账，只许降。
 # 红 = 该页没按稿子做，改页面 / 改样式，别改脚本与各 json 里的期望值。
 
 on:
   pull_request:
     paths:
-      - 'apps/web/src/pages/**'
-      - 'apps/web/src/styles/**'
-      - 'apps/web/src/lib/theme.ts'
-      - 'apps/web/src/main.tsx'
+      # 触发范围按 docs/ui/parity-plan.md 第 12 道关：只改外壳、组件、样式、稿子也要全跑，
+      # 否则「改 AppLayout.tsx 不触发」这类漏检会再出现（api-integration 那次就是）。
+      - 'apps/web/src/**'
+      - 'design/v3.0/**'
       - 'tools/ui-parity/**'
       - '.github/workflows/ui-parity.yml'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
 
 jobs:
   parity:
@@ -44,15 +50,32 @@ jobs:
           echo "改动源码：$SRC"
       - name: 颜色断言（亮/暗两模式的关键令牌取值）
         run: node tools/ui-parity/colors.mjs
+      - name: 逐字副本（app-v30.css 必须等于稿子 <style>）
+        run: node tools/ui-parity/verbatim.mjs
       - name: Tailwind 死色（外壳与已验收页必须 0 处）
         if: steps.changed.outputs.src != ''
         run: node tools/ui-parity/tailwind-colors.mjs --files "${{ steps.changed.outputs.src }}"
+      - name: 不许自己拼零件（页面/外壳禁写原语类名与行内颜色）
+        if: steps.changed.outputs.src != ''
+        run: node tools/ui-parity/component-only.mjs --files "${{ steps.changed.outputs.src }}"
       - name: 文字锚点比对（标题 / 表头 / 筛选项）
         if: steps.changed.outputs.files != ''
         run: node tools/ui-parity/check.mjs --files "${{ steps.changed.outputs.files }}"
       - name: 结构签名比对（版式骨架 / 两栏 / 图 / 卡片名称位）
         if: steps.changed.outputs.files != ''
         run: node tools/ui-parity/structure.mjs --files "${{ steps.changed.outputs.files }}"
+      - name: 结构序列 + 像素比对（需要一份可访问的部署与登录态）
+        # 这两关跑真实页面，CI 里没有部署与登录态，所以默认跳过并明确打印 SKIP；
+        # 本地/有部署的环境用：UI_PARITY_APP_BASE=… + node tools/ui-parity/login.mjs 之后跑 pnpm ui:dom / ui:pixel。
+        env:
+          UI_PARITY_APP_BASE: ${{ secrets.UI_PARITY_APP_BASE }}
+        run: |
+          if [ -z "$UI_PARITY_APP_BASE" ]; then
+            echo 'SKIP ui:dom / ui:pixel —— 未配置部署地址与登录态（见 docs/ui/parity-plan.md §2/§3）'
+            exit 0
+          fi
+          node tools/ui-parity/dom.mjs
+          node tools/ui-parity/pixel.mjs
       - name: 未改动页面，跳过
         if: steps.changed.outputs.files == ''
         run: echo '本次 PR 没有改动 apps/web/src/pages，跳过锚点与结构比对'
