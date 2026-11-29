@@ -1,12 +1,15 @@
 name: ui-parity
 
-# 机器验收第 1 关（两道）：
-#   1) check.mjs  —— 文字锚点：本次 PR 改到的页面，标题/表头/筛选项必须与
+# 机器验收第 1 关（三道）：
+#   1) check.mjs     —— 文字锚点：本次 PR 改到的页面，标题 / 表头 / 筛选项必须与
 #      design/v3.0/index.html 一致。红 = 该页没按稿子做（少列 / 改列名 / 少了筛选项），
 #      改页面，别改脚本和 anchors。
-#   2) colors.mjs —— 颜色断言：亮/暗两模式下 --bg/--surface/--ink/--accent 等关键令牌
-#      真正生效的值必须等于设计稿。INC-2026-11-29-01 里颜色不是抄错，而是被 v0.13 的
-#      同名变量按特异性压掉，肉眼看得见、机器却没拦过。
+#   2) structure.mjs —— 结构签名：设计稿该页用到的结构类（两栏网格、链路、柱状图、待办行…）
+#      必须在实现里出现。INC-2026-11-29-01 里工作台就是「文字全对、版式全错」，只有第 1 道拦不住。
+#   3) colors.mjs    —— 颜色断言：亮/暗两模式下 --bg/--surface/--ink/--accent 等关键令牌
+#      真正生效的值必须等于设计稿。事故里颜色不是抄错，而是被 v0.13 的同名变量按特异性压掉，
+#      肉眼看得见、机器却没拦过。
+# 红 = 该页没按稿子做，改页面 / 改样式，别改脚本、anchors、structure、colors 的期望值。
 
 on:
   pull_request:
@@ -38,9 +41,12 @@ jobs:
           echo "改动文件：$FILES"
       - name: 颜色断言（亮/暗两模式的关键令牌取值）
         run: node tools/ui-parity/colors.mjs
-      - name: 结构锚点比对
+      - name: 文字锚点比对（标题 / 表头 / 筛选项）
         if: steps.changed.outputs.files != ''
         run: node tools/ui-parity/check.mjs --files "${{ steps.changed.outputs.files }}"
+      - name: 结构签名比对（版式骨架 / 两栏 / 图 / 卡片名称位）
+        if: steps.changed.outputs.files != ''
+        run: node tools/ui-parity/structure.mjs --files "${{ steps.changed.outputs.files }}"
       - name: 未改动页面，跳过
         if: steps.changed.outputs.files == ''
-        run: echo '本次 PR 没有改动 apps/web/src/pages，跳过锚点比对'
+        run: echo '本次 PR 没有改动 apps/web/src/pages，跳过锚点与结构比对'

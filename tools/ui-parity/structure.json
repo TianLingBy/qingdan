@@ -1,0 +1,549 @@
+{
+  "workbench": {
+    "file": "apps/web/src/pages/workbench/WorkbenchPage.tsx",
+    "required": [
+      "bar",
+      "bars",
+      "card-h",
+      "chain",
+      "cnt",
+      "feed",
+      "g2",
+      "kpi",
+      "kpi-l",
+      "kpi-m",
+      "kpi-v",
+      "kpis",
+      "last",
+      "lt",
+      "muted",
+      "neg",
+      "sm",
+      "st-block",
+      "st-filled",
+      "todo"
+    ],
+    "baseline": [],
+    "enforce": true,
+    "note": "2026-11-29 负责人判定这页不过（四卡改名/两栏变单列/柱状图变文字/动态裸显示 operationId），返工期间强制零缺口"
+  },
+  "flow": {
+    "file": "apps/web/src/pages/flow/FlowPage.tsx",
+    "required": [
+      "bad",
+      "big",
+      "cancel",
+      "chain",
+      "cnt",
+      "flow",
+      "g2",
+      "lt",
+      "node",
+      "now",
+      "ok",
+      "st",
+      "st-block",
+      "st-filled",
+      "sts",
+      "transit"
+    ],
+    "baseline": [
+      "bad",
+      "big",
+      "cancel",
+      "chain",
+      "cnt",
+      "flow",
+      "g2",
+      "lt",
+      "node",
+      "now",
+      "ok",
+      "st",
+      "st-block",
+      "st-filled",
+      "sts",
+      "transit"
+    ]
+  },
+  "reversals": {
+    "file": "apps/web/src/pages/reversals/ReversalsPage.tsx",
+    "required": [
+      "card-h",
+      "cols3",
+      "now",
+      "ok",
+      "rev",
+      "rev-t",
+      "st",
+      "st-block",
+      "st-filled",
+      "warn"
+    ],
+    "baseline": [
+      "card-h",
+      "cols3",
+      "now",
+      "ok",
+      "rev",
+      "rev-t",
+      "st",
+      "st-block",
+      "st-filled",
+      "warn"
+    ]
+  },
+  "purchase-orders": {
+    "file": "apps/web/src/pages/purchase/PurchaseOrdersPage.tsx",
+    "required": [
+      "cancel",
+      "chip",
+      "chips",
+      "click",
+      "desc",
+      "field",
+      "grow",
+      "muted",
+      "now",
+      "ok",
+      "seg",
+      "sel",
+      "so",
+      "st",
+      "tools",
+      "transit"
+    ],
+    "baseline": [
+      "sel",
+      "st"
+    ]
+  },
+  "processing-orders": {
+    "file": "apps/web/src/pages/processing/ProcessingOrdersPage.tsx",
+    "required": [
+      "cancel",
+      "chip",
+      "chips",
+      "click",
+      "desc",
+      "field",
+      "grow",
+      "muted",
+      "now",
+      "ok",
+      "seg",
+      "sel",
+      "so",
+      "st",
+      "tools",
+      "transit"
+    ],
+    "baseline": [
+      "desc",
+      "sel",
+      "so",
+      "st"
+    ]
+  },
+  "sales-orders": {
+    "file": "apps/web/src/pages/sales/SalesOrdersPage.tsx",
+    "required": [
+      "bad",
+      "cancel",
+      "chip",
+      "chips",
+      "click",
+      "desc",
+      "field",
+      "grow",
+      "muted",
+      "neg",
+      "now",
+      "ok",
+      "seg",
+      "sel",
+      "so",
+      "st",
+      "tools",
+      "transit"
+    ],
+    "baseline": [
+      "neg",
+      "sel"
+    ]
+  },
+  "internal-trades": {
+    "file": "apps/web/src/pages/internal-trades/InternalTradeOrdersPage.tsx",
+    "required": [
+      "chip",
+      "chips",
+      "click",
+      "desc",
+      "field",
+      "grow",
+      "muted",
+      "now",
+      "ok",
+      "seg",
+      "sel",
+      "so",
+      "st",
+      "tools",
+      "transit"
+    ],
+    "baseline": [
+      "desc",
+      "now",
+      "ok",
+      "sel",
+      "so",
+      "st"
+    ]
+  },
+  "settlements": {
+    "file": "apps/web/src/pages/settlements/SettlementsPage.tsx",
+    "required": [
+      "bad",
+      "chip",
+      "chips",
+      "click",
+      "desc",
+      "field",
+      "grow",
+      "muted",
+      "neg",
+      "ok",
+      "so",
+      "st",
+      "tools"
+    ],
+    "baseline": [
+      "desc",
+      "neg",
+      "so",
+      "st"
+    ]
+  },
+  "products": {
+    "file": "apps/web/src/pages/masterdata/MasterdataPage.tsx",
+    "required": [
+      "field",
+      "tools"
+    ],
+    "baseline": [
+      "field",
+      "tools"
+    ]
+  },
+  "customers": {
+    "file": "apps/web/src/pages/masterdata/MasterdataPage.tsx",
+    "required": [
+      "field",
+      "primary",
+      "tag",
+      "tools"
+    ],
+    "baseline": [
+      "field",
+      "tools"
+    ]
+  },
+  "suppliers": {
+    "file": "apps/web/src/pages/masterdata/MasterdataPage.tsx",
+    "required": [
+      "field",
+      "primary",
+      "tag",
+      "tools"
+    ],
+    "baseline": [
+      "field",
+      "tools"
+    ]
+  },
+  "processors": {
+    "file": "apps/web/src/pages/masterdata/MasterdataPage.tsx",
+    "required": [
+      "field",
+      "primary",
+      "tag",
+      "tools"
+    ],
+    "baseline": [
+      "field",
+      "tools"
+    ]
+  },
+  "inventory": {
+    "file": "apps/web/src/pages/inventory/InventoryPage.tsx",
+    "required": [
+      "age",
+      "avail",
+      "chip",
+      "chips",
+      "field",
+      "grow",
+      "lg",
+      "low",
+      "ok",
+      "pos",
+      "slow",
+      "st",
+      "tight",
+      "tools",
+      "trk"
+    ],
+    "baseline": [
+      "avail",
+      "chip",
+      "chips",
+      "field",
+      "grow",
+      "lg",
+      "pos",
+      "tight",
+      "tools",
+      "trk"
+    ]
+  },
+  "inventory-flows": {
+    "file": "apps/web/src/pages/inventory/InventoryFlowsPage.tsx",
+    "required": [
+      "chip",
+      "chips",
+      "field",
+      "ftype",
+      "grow",
+      "in",
+      "link",
+      "muted",
+      "note",
+      "out",
+      "tools"
+    ],
+    "baseline": [
+      "chips",
+      "field",
+      "ftype",
+      "grow",
+      "in",
+      "link",
+      "muted",
+      "note",
+      "out",
+      "tools"
+    ]
+  },
+  "stocktakes": {
+    "file": "apps/web/src/pages/reversals/StocktakesPanel.tsx",
+    "required": [
+      "bad",
+      "chip",
+      "chips",
+      "field",
+      "muted",
+      "ok",
+      "rowacts",
+      "sm",
+      "st",
+      "tools",
+      "warn"
+    ],
+    "baseline": [
+      "bad",
+      "chip",
+      "chips",
+      "field",
+      "muted",
+      "ok",
+      "rowacts",
+      "sm",
+      "st",
+      "tools"
+    ]
+  },
+  "profit-report": {
+    "file": "apps/web/src/pages/report/ProfitReportPage.tsx",
+    "required": [
+      "bad",
+      "bar",
+      "bars",
+      "card-h",
+      "kpi",
+      "kpi-l",
+      "kpi-m",
+      "kpi-v",
+      "kpis",
+      "last",
+      "neg",
+      "note",
+      "ok",
+      "periods",
+      "seg",
+      "st",
+      "st-block",
+      "st-filled",
+      "tall"
+    ],
+    "baseline": [
+      "bar",
+      "bars",
+      "card-h",
+      "kpi",
+      "kpi-l",
+      "kpi-m",
+      "kpi-v",
+      "kpis",
+      "last",
+      "neg",
+      "note",
+      "periods",
+      "seg",
+      "tall"
+    ]
+  },
+  "employees": {
+    "file": "apps/web/src/pages/employees/EmployeesPage.tsx",
+    "required": [
+      "cancel",
+      "danger",
+      "muted",
+      "ok",
+      "sm",
+      "st"
+    ],
+    "baseline": [
+      "cancel",
+      "danger",
+      "muted",
+      "sm"
+    ]
+  },
+  "permissions": {
+    "file": "apps/web/src/pages/permissions/PermissionsPage.tsx",
+    "required": [
+      "cell",
+      "cellp",
+      "dm",
+      "grow",
+      "inh",
+      "legend",
+      "mtx",
+      "mtx-wrap",
+      "no",
+      "onact",
+      "seg",
+      "st-block",
+      "st-filled",
+      "yes"
+    ],
+    "baseline": [
+      "cell",
+      "cellp",
+      "dm",
+      "grow",
+      "inh",
+      "legend",
+      "mtx",
+      "mtx-wrap",
+      "no",
+      "onact",
+      "seg",
+      "st-block",
+      "st-filled",
+      "yes"
+    ]
+  },
+  "companies": {
+    "file": "apps/web/src/pages/companies/CompaniesPage.tsx",
+    "required": [
+      "muted",
+      "ok",
+      "st",
+      "st-block",
+      "st-filled"
+    ],
+    "baseline": [
+      "ok",
+      "st",
+      "st-block",
+      "st-filled"
+    ]
+  },
+  "audit-logs": {
+    "file": "apps/web/src/pages/audit/AuditLogsPage.tsx",
+    "required": [
+      "bad",
+      "chip",
+      "chips",
+      "field",
+      "grow",
+      "muted",
+      "note",
+      "ok",
+      "seg",
+      "st",
+      "tag",
+      "tools"
+    ],
+    "baseline": [
+      "field",
+      "tools"
+    ]
+  },
+  "api-integration": {
+    "file": "apps/web/src/pages/api-integration/ApiIntegrationPage.tsx",
+    "required": [
+      "cancel",
+      "chip",
+      "chips",
+      "danger",
+      "field",
+      "grow",
+      "muted",
+      "note",
+      "ok",
+      "rowacts",
+      "sm",
+      "st",
+      "tools"
+    ],
+    "baseline": [
+      "cancel",
+      "chip",
+      "chips",
+      "danger",
+      "field",
+      "grow",
+      "muted",
+      "ok",
+      "rowacts",
+      "sm",
+      "st",
+      "tools"
+    ]
+  },
+  "settings": {
+    "file": "apps/web/src/pages/settings/SettingsPage.tsx",
+    "required": [
+      "card-h",
+      "danger",
+      "seg",
+      "set",
+      "sets",
+      "sets-wrap",
+      "st-block",
+      "st-filled",
+      "sw"
+    ],
+    "baseline": [
+      "card-h",
+      "danger",
+      "seg",
+      "set",
+      "sets",
+      "sets-wrap",
+      "sw"
+    ]
+  }
+}
