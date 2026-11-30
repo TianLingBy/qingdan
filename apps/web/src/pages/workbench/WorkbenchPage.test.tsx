@@ -81,6 +81,7 @@ function view(scope: ScopeMatrix, overrides: Partial<Parameters<typeof Workbench
       todos={[]}
       todosLoading={false}
       transitCount={2}
+      availableQty={null}
       profit={null}
       trends={[]}
       feed={[]}
@@ -131,18 +132,19 @@ describe('工作台版式（v3.0）', () => {
     expect(html).toContain('销售单');
   });
 
-  it('待办为空 → data-state="empty" + 暂无待办', () => {
+  it('待办为空 → .state 空态「全部处理完了」', () => {
     const html = view(OWNER_SCOPE);
-    expect(html).toContain('data-state="empty"');
-    expect(html).toContain('暂无待办');
+    expect(html).toContain('class="state"');
+    expect(html).toContain('全部处理完了');
   });
 
-  it('有待办 → data-state="filled"，笔数与「N 类」都在', () => {
+  it('有待办 → .todo 列表 + 笔数合计', () => {
     const html = view(OWNER_SCOPE, { todos: TODO_FIXTURES });
-    expect(html).toContain('data-state="filled"');
+    expect(html).toContain('class="todo"');
     expect(html).toContain('采购单待审核');
     expect(html).toContain('3 笔');
-    expect(html).toContain('共 2 类');
+    // 卡头合计笔数（3 + 1 = 4），不是类别数
+    expect(html).toContain('>4<');
   });
 
   it('入口卡片区已删除，工作台不再有「我的入口」', () => {
@@ -164,8 +166,8 @@ describe('KPI 按权限整块不渲染', () => {
   it('无 profit_report 权限 → 不出现本月毛利 / 已结算卡', () => {
     const html = view(OWNER_SCOPE, { profit: PROFIT_FIXTURE });
     expect(html).not.toContain('本月毛利');
-    expect(html).not.toContain('本月已结算');
-    expect(html).toContain('待签收');
+    expect(html).not.toContain('已结算单数');
+    expect(html).toContain('在途待签收');
   });
 
   it('有 profit_report.read + view_price → 出现本月毛利', () => {
@@ -174,7 +176,7 @@ describe('KPI 按权限整块不渲染', () => {
       { domain: 'profit_report', actions: ['read', 'view_price'] },
     ];
     const html = view(scope, { profit: PROFIT_FIXTURE });
-    expect(html).toContain('本月已结算');
+    expect(html).toContain('已结算单数');
     expect(html).toContain('本月毛利');
     expect(html).toContain('¥42600.000000');
   });
@@ -185,7 +187,7 @@ describe('KPI 按权限整块不渲染', () => {
       { domain: 'profit_report', actions: ['read'] },
     ];
     const html = view(scope, { profit: { ...PROFIT_FIXTURE, grossProfit: null } });
-    expect(html).toContain('本月已结算');
+    expect(html).toContain('已结算单数');
     expect(html).not.toContain('本月毛利');
     expect(html).not.toContain('已脱敏');
   });
@@ -195,8 +197,9 @@ describe('KPI 按权限整块不渲染', () => {
       { domain: 'workbench', actions: ['read'] },
     ];
     const html = view(scope, { transitCount: 2 });
-    expect(html).not.toContain('待签收');
-    expect(html).toContain('待我处理');
+    expect(html).not.toContain('在途待签收');
+    // 该 scope 只有 workbench.read：四张卡都没有数据源 → 整行不渲染
+    expect(html).not.toContain('class="kpis"');
   });
 
   it('链路卡按域 read 过滤：销售岗看不到采购 / 加工', () => {
