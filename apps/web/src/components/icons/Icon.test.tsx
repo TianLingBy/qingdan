@@ -42,8 +42,13 @@ describe('Icon 图标组件', () => {
 
     expect(html).toContain('width="14"');
     expect(html).toContain('height="14"');
-    expect(html).toContain('class="spin"');
+    // 固定带稿子的 `ic`（稿子 .ic 决定尺寸/描边），调用方的类追加在后面。
+    expect(html).toContain('class="ic spin"');
     expect(html).toContain('aria-hidden="true"');
+  });
+
+  it('不传 className 时仍然带 ic —— 稿子每个图标都有这个类', () => {
+    expect(renderToStaticMarkup(<Icon name="trash" />)).toContain('class="ic"');
   });
 
   it('分页四枚齐全（五批列表页都要用）', () => {
