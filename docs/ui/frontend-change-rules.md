@@ -228,7 +228,7 @@ PR 到手后，审核者（何永上做设计一致性时、负责人终验时�
 - `pnpm ui:colors`：颜色断言——亮/暗两模式下 `--bg`/`--surface`/`--ink`/`--accent` 等令牌**真正生效**的值必须等于稿子（防"值写对了但被别人特异性压掉"）。
 - `pnpm ui:tailwind`：Tailwind 死色——`apps/web/src/**` 里不许出现 `text-slate-900` / `bg-white` 这类调色板工具类。外壳（`AppLayout.tsx`、`SidebarNav.tsx`）与已验收页是 `enforce`（必须 0 处），其余文件记 `baseline` 棘轮。**暗色下文字看不见就是这条被漏掉的后果**。
 - `pnpm ui:verbatim`：`app-v30.css` 必须仍是稿子 `<style>` 的逐字副本（手改一个数值就红）。
-- `pnpm ui:component-only`：页面/外壳里不许出现设计稿原语类名（`chip`/`card`/`btn`/…）与行内颜色，必须改用组件；存量记棘轮。
+- `pnpm ui:component-only`：页面/外壳里不许出现设计稿原语类名（`chip`/`card`/`btn`/…）与行内颜色，必须改用组件；存量记棘轮。**组件库 `apps/web/src/ui/` 落地前（#510）只告警不拦截** —— 那段时间照稿子搬 DOM 必然要写这些类名，硬拦会挡住唯一正确的做法；`ui/` 目录一出现，本关自动转硬拦。
 - `pnpm ui:dom`：**DOM 结构序列**，容差 0——比标签、class 集合、角色、文字叶子，专抓"多一行、少一块、顺序错"。
 - `pnpm ui:pixel`：**像素**，基线只从设计稿生成（应用截图永不生成基线），阈值 0.1%；噪声 >0.03% 的页面给动效区加 `data-ui-mask`，不许抬阈值。
 
