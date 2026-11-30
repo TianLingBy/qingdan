@@ -35,9 +35,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: 安装 pnpm（版本读 packageManager，与 test.yml 一致）
+        uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: pnpm
+      # component-only.mjs 直接 `import ts from 'typescript'`，不装依赖会在第 8 步
+      # 报 ERR_MODULE_NOT_FOUND 假红（不是检查不过，是检查根本没跑起来）。
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
       - name: 取本次改动的页面文件
         id: changed
         run: |
