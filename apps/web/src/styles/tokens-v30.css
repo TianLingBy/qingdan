@@ -107,3 +107,43 @@ html[data-mode="dark"]{
   --batch-bg:var(--surface);
   --track:var(--hover);
 }
+
+/* ---- `--v30-*` 别名（补一串从来没定义过的变量） ----
+ *
+ * 现象：`app-v30.css` / `app-v30-ext.css` 里有 170+ 处 `var(--v30-xxx)`，
+ * 但**全仓没有任何一处定义 `--v30-*`**。CSS 自定义属性没定义时，
+ * `color: var(--v30-ink-3)` 不是「取默认值」，而是整条声明在计算期失效
+ * （invalid at computed-value time）→ 回退成继承值或初始值。
+ *
+ * 於是这些样式**静默不生效**，而且看起来都「还算正常」，很难被发现：
+ *   - `.list-card thead th` 的表头底色 → 透明（稿子是 #faf9f6 的一条浅色带）
+ *   - 表头文字色 → 继承父级（Tailwind 的 `text-slate-900`），而不是 `--ink-3`
+ *   - 次要按钮 `.btn` 的 1px 边框 → 无边框（`border:1px solid var(--v30-line-2)` 整条失效）
+ *   - `.sel` / `.sheet-close` / `.modal p` 等一批文字色
+ *
+ * 修法选择「加别名」而不是「把 170 处改回 `--ink`」：改动面最小，且别名指向
+ * 同一组值，暗色切换时随 `--ink` 一起变，不会出现两套色漂移。
+ * 带 `-10` / `-30` 后缀的是半透明档，用 color-mix 从主色算出来（原来也没有定义）。
+ */
+:root,
+html[data-mode="light"],
+html[data-mode="dark"]{
+  --v30-bg:var(--bg);
+  --v30-surface:var(--surface);
+  --v30-surface-2:var(--surface-2);
+  --v30-ink:var(--ink);
+  --v30-ink-2:var(--ink-2);
+  --v30-ink-3:var(--ink-3);
+  --v30-line:var(--line);
+  --v30-line-2:var(--line-2);
+  --v30-accent:var(--accent);
+  --v30-ok:var(--ok);
+  --v30-warn:var(--warn);
+  --v30-bad:var(--bad);
+  --v30-r:var(--r);
+  --v30-shadow-lg:var(--shadow-lg);
+  --v30-bad-10:color-mix(in srgb, var(--bad) 10%, transparent);
+  --v30-bad-30:color-mix(in srgb, var(--bad) 30%, transparent);
+  --v30-warn-10:color-mix(in srgb, var(--warn) 10%, transparent);
+  --v30-warn-30:color-mix(in srgb, var(--warn) 30%, transparent);
+}

@@ -7,6 +7,10 @@ import {
   redirect,
 } from '@tanstack/react-router';
 import { Suspense, type ComponentType } from 'react';
+import {
+  usesV30InventoryShell,
+  V30InventoryLayout,
+} from '../components/shell/V30InventoryShell';
 import { AppLayout } from '../layouts/AppLayout';
 import { LoginPage } from '../pages/auth/LoginPage';
 import { PlaceholderPage } from '../pages/PlaceholderPage';
@@ -90,6 +94,20 @@ const appLayoutRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: '_app',
   component: AppLayout,
+  beforeLoad: async () => {
+    const me = await readSession();
+    if (!me) {
+      throw redirect({ to: LOGIN_PATH });
+    }
+    return { me };
+  },
+});
+
+/** 库存三页专用外壳：只包住当前负责页面，其余页面继续使用 AppLayout。 */
+const v30InventoryLayoutRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: '_inventory_v30',
+  component: V30InventoryLayout,
   beforeLoad: async () => {
     const me = await readSession();
     if (!me) {
@@ -209,9 +227,24 @@ function PageForEntry({ entry }: { entry: RouteEntry }) {
   );
 }
 
-const pageRoutes = ROUTE_TABLE.filter((entry) => entry.path !== LOGIN_PATH).map((entry) =>
+const regularPageEntries = ROUTE_TABLE.filter(
+  (entry) =>
+    entry.path !== LOGIN_PATH && !usesV30InventoryShell(entry.path),
+);
+const inventoryPageEntries = ROUTE_TABLE.filter((entry) =>
+  usesV30InventoryShell(entry.path),
+);
+
+const regularPageRoutes = regularPageEntries.map((entry) =>
   createRoute({
     getParentRoute: () => appLayoutRoute,
+    path: entry.path,
+    component: () => <PageForEntry entry={entry} />,
+  }),
+);
+const inventoryPageRoutes = inventoryPageEntries.map((entry) =>
+  createRoute({
+    getParentRoute: () => v30InventoryLayoutRoute,
     path: entry.path,
     component: () => <PageForEntry entry={entry} />,
   }),
@@ -230,7 +263,8 @@ const settingsRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
-  appLayoutRoute.addChildren([...pageRoutes, settingsRoute]),
+  appLayoutRoute.addChildren([...regularPageRoutes, settingsRoute]),
+  v30InventoryLayoutRoute.addChildren(inventoryPageRoutes),
 ]);
 
 export const router = createRouter({

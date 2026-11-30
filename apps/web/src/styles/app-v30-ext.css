@@ -412,13 +412,23 @@ body.is-sky .wrap {
 
 .modal p{margin:0 0 16px;font-size:var(--fs-13,13px);color:var(--v30-ink-3);line-height:1.6}
 
-.btn:not(.btn-ghost):not(.btn-g):not(.btn-primary):not(.btn-p):not(.danger){
+/*
+ * 通用 `.btn`（次要按钮）的兜底外观。
+ *
+ * `:not(.pri)` 不能少：这条规则带 5 个 `:not()`，特异度 (0,6,0)，
+ * 而 `.btn.pri` 只有 (0,2,0)。只要这里不排除 `.pri`，它就会把主按钮的深色底
+ * （`var(--ink)`）整片压成白底 —— 页面上「新建 xxx / 重试 / 新建采购单」全变成次要样式，
+ * 且看起来「很正常」，很难被发现。实测 `.btn.pri` 计算值是
+ * `background: rgb(255,255,255)` / `color: oklch(0.208 0.042 265.755)`（Tailwind slate-950），
+ * 与稿子的 `rgb(23,22,15)` 正好相反。
+ */
+.btn:not(.pri):not(.btn-ghost):not(.btn-g):not(.btn-primary):not(.btn-p):not(.danger){
   background:var(--surf-1);
   color:var(--v30-ink);
   border:1px solid var(--v30-line-2);
 }
 
-.btn:not(.btn-ghost):not(.btn-g):not(.btn-primary):not(.btn-p):not(.danger):hover{
+.btn:not(.pri):not(.btn-ghost):not(.btn-g):not(.btn-primary):not(.btn-p):not(.danger):hover{
   background:var(--surf-2);
   border-color:var(--line-3);
 }

@@ -12,6 +12,7 @@
  */
 
 import type {
+  Product,
   Stocktake,
   StocktakeDetail,
   StocktakeStatus,
@@ -19,6 +20,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../../api/client';
+import { useCompanyLabel } from '../../lib/company-directory';
 import { formatQty } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import {
@@ -67,6 +69,7 @@ export function StocktakesPanel({
   onCompanyChange,
 }: StocktakesPanelProps) {
   const employeeLabel = useEmployeeLabel();
+  const companyLabel = useCompanyLabel();
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<'' | StocktakeStatus>('');
   const [keyword, setKeyword] = useState('');
@@ -117,12 +120,40 @@ export function StocktakesPanel({
     queryFn: () => reversalsApi.listBatches(companyId || undefined),
     enabled: formOpen || list.isSuccess,
   });
+  const products = useQuery({
+    queryKey: reversalsQueryKeys.products,
+    queryFn: () => reversalsApi.listProducts(),
+    enabled: list.isSuccess,
+  });
   const batchOptions = batches.data?.items ?? [];
   const batchNoById = useMemo(() => {
     const map = new Map<string, string>();
     for (const batch of batchOptions) map.set(batch.id, batch.batchNo);
     return map;
   }, [batchOptions]);
+  const productById = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const product of products.data?.items ?? []) {
+      map.set(product.id, product);
+    }
+    return map;
+  }, [products.data]);
+  const productNameByBatchId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const batch of batchOptions) {
+      const product = productById.get(batch.productId);
+      if (product) map.set(batch.id, product.name);
+    }
+    return map;
+  }, [batchOptions, productById]);
+  const unitByBatchId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const batch of batchOptions) {
+      const product = productById.get(batch.productId);
+      if (product) map.set(batch.id, product.unit);
+    }
+    return map;
+  }, [batchOptions, productById]);
 
   const direction = stocktakeDirection(bookQty, actualQty);
   const needsIncreaseRight = direction === 'increase';
@@ -440,16 +471,17 @@ export function StocktakesPanel({
 
       <ReversalListCard
         state={listState}
-        colCount={7}
-        minWidthClass="min-w-[720px]"
+        colCount={8}
+        minWidthClass="min-w-[920px]"
         head={
           <tr>
-            <th>单号</th>
-            <th>批次</th>
-            <th className="num">账面量</th>
-            <th className="num">实盘量</th>
+            <th>盘点单</th>
+            <th>类型</th>
+            <th>公司</th>
+            <th>商品</th>
             <th className="num">差异</th>
             <th>状态</th>
+            <th>说明</th>
             <th className="text-right">操作</th>
           </tr>
         }
@@ -489,14 +521,20 @@ export function StocktakesPanel({
                 {item.stocktakeNo}
               </button>
             </td>
-            <td className="mono cell-muted">
-              {batchNoById.get(item.batchId) ?? idLabel(item.batchId)}
+            <td>
+              <DocPill
+                label={stocktakeDirectionText(item.diffQty)}
+                tone={item.diffQty.startsWith('-') ? 'bad' : 'ok'}
+              />
             </td>
-            <td className="num">{formatQty(item.bookQty)}</td>
-            <td className="num">{formatQty(item.actualQty)}</td>
+            <td>{companyLabel(item.companyId)}</td>
+            <td>{productNameByBatchId.get(item.batchId) ?? '—'}</td>
             <td className="num">
               {item.diffQty.startsWith('-') ? '' : '+'}
               {formatQty(item.diffQty)}
+              {unitByBatchId.get(item.batchId)
+                ? ` ${unitByBatchId.get(item.batchId)}`
+                : ''}
               <span className="cell-sub">{stocktakeDirectionText(item.diffQty)}</span>
             </td>
             <td>
@@ -504,6 +542,11 @@ export function StocktakesPanel({
                 label={item.status}
                 tone={STOCKTAKE_STATUS_TONE[item.status] ?? 'warn'}
               />
+            </td>
+            <td>
+              {item.status === '已驳回'
+                ? item.rejectReason || item.remark || '—'
+                : item.remark || '—'}
             </td>
             <td>
               <div className="row-acts">

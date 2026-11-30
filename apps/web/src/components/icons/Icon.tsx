@@ -176,7 +176,10 @@ export interface IconProps {
 export function Icon({ name, size = 18, className }: IconProps) {
   return (
     <svg
-      className={className}
+      // 稿子所有图标都带 `class="ic"`（`design/v3.0/index.html` 的 `.ic{width:18px;height:18px;…}`），
+      // 我们此前只挂调用方传的 className → 稿子 `.ic` 的尺寸/描边规则一条都没生效，
+      // 结构关也因此在每页报 5 处「期望 ic / 实际空」。固定带上 `ic`，调用方的类照旧追加。
+      className={className ? `ic ${className}` : 'ic'}
       width={size}
       height={size}
       viewBox="0 0 24 24"

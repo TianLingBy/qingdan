@@ -431,16 +431,15 @@ export const RETURN_STATUS_TONE: Readonly<
 /**
  * 盘点三态 → `.st` 语义档。
  *
- * `待审批` 用 `bad`（红）也是照稿：它不是出错，是「等财务批」，红一点才有人管；
- * `已驳回` 稿子给的是 `warn`（黄）而不是 `cancel`（灰），因为驳回后还要人改单重报，
- * 不是废单。两者都不是终态灰，别按「失败就该灰」的习惯改。
+ * 稿子口径：`待审批` = `warn`（黄）、`已批准` = `ok`（绿）、
+ * `已驳回` = `bad`（红）。驳回是明确失败态，不能沿用「待处理 = 红」的旧口径。
  */
 export const STOCKTAKE_STATUS_TONE: Readonly<
   Record<StocktakeStatus, 'bad' | 'ok' | 'warn'>
 > = {
-  待审批: 'bad',
+  待审批: 'warn',
   已批准: 'ok',
-  已驳回: 'warn',
+  已驳回: 'bad',
 };
 
 /** 盘点可审批原因的文案；`null` 表示可批。只渲染服务端结论，前端不重算（D21 同款）。 */
