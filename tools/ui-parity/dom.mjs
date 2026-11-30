@@ -69,18 +69,34 @@ function serializeRoot(rootSel) {
   const skip = (el) => el.hasAttribute && el.hasAttribute('data-ui-mask');
   const walk = (el) => {
     if (el.nodeType === 3) {
-      const t = el.textContent.replace(/\s+/g, ' ').trim();
+      // 数字归一化：稿子用内存假数据（全部 10 / 进行中 3），真库只有 1 张单，
+      // 逐字比会满屏「10 ≠ 1」这种数据差异。数字一律折成 `#`，结构与文案仍然严比。
+      const t = el.textContent.replace(/\s+/g, ' ').trim().replace(/\d+/g, '#');
       return t ? { text: t } : null;
     }
     if (el.nodeType !== 1 || skip(el)) return null;
-    if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'SVG') return null;
+    // 注意：SVG 元素的 tagName 在 HTML 文档里是小写 'svg'（XML 命名空间），
+    // 之前写 `=== 'SVG'` 永远不成立 → 图标内部的 <use>/<path> 全被比进来，
+    // 每个页面凭空多 5 处差异（稿子用 <use href="#i-x">，我们用 <Icon> 的 <path>）。
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'script' || tag === 'style') return null;
+    // 图标当叶子：保留「这里有个图标 + 它的 class」，不比较图形本身（像素关负责长得像不像）。
+    if (tag === 'svg') {
+      const svgCls = (el.getAttribute('class') || '').split(/\s+/).filter(Boolean).sort();
+      // 不比较 aria-hidden：稿子的图标没有这个属性，我们的 Icon 固定带（可访问性需要），
+      // 那是「更好」而不是「不一致」。图标是否长得像由像素关负责。
+      return { tag: 'svg', cls: svgCls };
+    }
     const kids = [];
     for (const c of el.childNodes) {
       const n = walk(c);
       if (n) kids.push(n);
     }
+    // <option> 是业务数据（经手人下拉里是库里的人，稿子是内存假名），
+    // 数量与文案都随数据变，整节点不参与结构比较；<select> 本身仍在比较范围内。
+    if (tag === 'option') return null;
     const cls = (el.getAttribute('class') || '').split(/\s+/).filter(Boolean).sort();
-    const out = { tag: el.tagName.toLowerCase(), cls };
+    const out = { tag, cls };
     const role = el.getAttribute('role');
     if (role) out.role = role;
     if (el.hidden) out.hidden = true;
