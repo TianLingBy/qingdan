@@ -137,9 +137,12 @@ describe('加工单 B 页面', () => {
     expect(html).toContain('宁波精工加工厂');
     // outputProductId 只有 id：成品名靠主数据映射
     expect(html).toContain('不锈钢合页 4寸');
-    expect(html).toContain('¥1,500.00');
+    // 列表口径照稿子 money()：整数加工费不补 .00（与采购单 D9 同口径）
+    expect(html).toContain('¥1,500');
+    expect(html).not.toContain('¥1,500.00');
     expect(html).toContain('进行中');
-    expect(html).toContain('+ 新建');
+    // 动作区照稿子 PageAction：图标 + 单节点文案，不再有手写的「+ 」前缀
+    expect(html).toContain('新建加工单');
   });
 
   it('损耗量还没验收时显示「待验收」，不拿投入量或 0 假装已知（D5 / F3）', () => {
@@ -173,7 +176,8 @@ describe('加工单 B 页面', () => {
     );
 
     expect(html).toContain('需要 processing.create');
-    expect(html).toContain('暂无加工单');
+    // 空态文案照稿子 EMPTY['processing-orders'] 的首句（原来自写成「暂无加工单」）
+    expect(html).toContain('还没有加工单');
   });
 
   it('行整行可点进详情（「完成 / 验收」入口改在详情面板里，不再写早已过期的 501 说明）', () => {

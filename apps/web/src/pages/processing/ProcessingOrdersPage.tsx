@@ -34,6 +34,8 @@ import { ApiError } from '../../api/client';
 import { fetchEmployees } from '../../api/platform';
 import { BatchPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
+import { Icon } from '../../components/icons/Icon';
+import { PageAction, PageHeader } from '../../components/PageHeader';
 import { SuggestHint } from '../../components/SuggestHint';
 import type { SuggestCandidate } from '../../components/masterdata-suggest-api';
 import {
@@ -62,6 +64,7 @@ import {
   cancelDisabledReason,
   compareDecimal,
   formatMoney,
+  formatMoneyCompact,
   formatQty,
   isPositiveDecimal,
   multiplyDecimal,
@@ -306,6 +309,24 @@ export function NewProcessorInlineForm({
             onChange={(event) => onChange({ contactName: event.target.value })}
           />
         </label>
+        {/*
+          开单联想（#431 必做点 7，与采购单同一处）：边打名字边问「是不是已经有这条档案」。
+
+          这个组件此前只有 `import` 而没挂上，于是「新建加工厂」这条路上打完名字没有任何提示，
+          很容易为一个已有档案再建一份（D99 防重就是为这个）。命中候选点一下即转回
+          「从已有加工厂里选」，`onPickExisting` 负责清草档、填 processorId、关新建。
+
+          `w` 是 `.fm > .w` 的通栏类；没有候选时 `SuggestHint` 自己返回 `null`，
+          包裹层高度为 0，不影响排版。
+        */}
+        <div className="w">
+          <SuggestHint
+            kind="processor"
+            name={fields.name}
+            companyId={companyId}
+            onPick={onPickExisting}
+          />
+        </div>
         {/* `.fm > .w` 横跨整行 */}
         <p className="detail-why w">
           保存单据时一起建档，不必先去主数据页。建档对你是透明的 —— 保存成功后只提示单据保存，
@@ -1295,6 +1316,13 @@ export function ProcessingOrdersPage() {
    * 比没有更糟：他会以为「全部」里应该有别人的单，只是自己点不动。
    */
   const [scopeFilter, setScopeFilter] = useState<'' | 'mine' | 'all'>('');
+  /**
+   * 经手人（`select.sel`，稿子 `orderTools()` 里 `m.dual` 的页面都有这一项）。
+   *
+   * 后端 `ProcessingOrderListQuerySchema` 没有 `handlerId` 参数，所以它筛的是
+   * **本页已加载的行** —— `title` 里写明了，不让人以为这是服务端全量筛选。
+   */
+  const [handlerFilter, setHandlerFilter] = useState('');
   const [keyword, setKeyword] = useState('');
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [pageIndex, setPageIndex] = useState(0);
@@ -1870,36 +1898,63 @@ export function ProcessingOrdersPage() {
 
   const serverIssues = save.error instanceof ApiError ? extractIssues(save.error.details) : [];
   const rows = list.data?.items ?? [];
+  /** 经手人筛的是「本页已加载的行」——后端没有该查询参数，别让人以为是服务端全量。 */
+  const visibleRows = handlerFilter ? rows.filter((row) => row.handlerId === handlerFilter) : rows;
   const nextCursor = list.data?.nextCursor ?? null;
   const detailOrder = detail.data;
   const listState = resolveListState({
     isPending: list.isPending,
     hasError: list.isError,
-    isEmpty: rows.length === 0,
+    // 判据用实际画出来的行：经手人筛到 0 行时要显示「没有符合条件的单据」，
+    // 用 rows.length 会渲染出「filled 但一行没有」的空白表。
+    isEmpty: visibleRows.length === 0,
   });
   /**
-   * 统计片只列「本页出现过」的状态 + 当前选中的那一档。
-   * 加工单列表走游标分页（`PageQuerySchema`），响应里没有 `total`、更没有分组计数，
-   * 所以这里不画条数（画本页的会被读成全量）。
+   * 统计片固定画契约里的四档（`ProcessingOrderStatusSchema`：进行中 / 在途 / 已完成 / 已取消）。
+   *
+   * 稿子 `orderTools()` 写的是「本批数据里出现过的状态」，但那是演示数据的副作用：
+   * 滤掉某一档后其余档会从界面上消失，用户再也点不回来。四档是契约全集，恒定画出来才对。
+   *
+   * `<b>` 里的数字是**本页**条数，不是全量 —— 加工单走游标分页（`PageQuerySchema`），
+   * 响应里没有 `total`、也没有分组计数（与采购单页同口径）。
    */
-  const statusesInPage = (['进行中', '在途', '已完成', '已取消'] as const).filter(
-    (value) => status === value || rows.some((row) => row.status === value),
-  );
+  const statusOptions = ['进行中', '在途', '已完成', '已取消'] as const;
+  const countOf = (value: '' | ProcessingOrderStatus) =>
+    value === '' ? rows.length : rows.filter((row) => row.status === value).length;
+
+  /** 经手人下拉的选项：本页出现过的经手人（去重、保序）。 */
+  const handlerOptions = [...new Set(rows.map((row) => row.handlerId).filter((id): id is string => Boolean(id)))];
+
+  /**
+   * 空态分两套（稿子 `orderTable()` 的 `emptyOpts`）：
+   * 筛过但没结果 → `filter` 图标 +「没有符合条件的单据」+ 清除筛选；
+   * 真没数据 → `inbox` + EMPTY 文案 + 新建。两种混成一句会让人以为单据丢了。
+   */
+  const hasFilter = keyword !== '' || status !== '' || scopeFilter === 'mine' || handlerFilter !== '';
+
+  const clearFilters = () => {
+    setKeyword('');
+    setStatus('');
+    setScopeFilter('');
+    setHandlerFilter('');
+    setCursors([null]);
+    setPageIndex(0);
+  };
 
   return (
     <section className="page-body">
-      {/* 页头照稿子 `.ph`：标题 + 一行原文说明，右侧只放「+ 新建加工单」。 */}
-      <div className="ph">
-        <div>
-          <h1>加工单 B</h1>
-          <p>{PAGE_DESCRIPTION}</p>
-        </div>
-        <div className="acts">
-          <button
-            type="button"
+      {/* 页头照稿子 `.ph`（`head()` L1556）：一行大标题 + 一行短说明，右侧动作区。
+          加工单没有 `exp: 1`，所以只有「新建加工单」一个主按钮，不画不存在的导出。 */}
+      <PageHeader
+        title="加工单 B"
+        subtitle={PAGE_DESCRIPTION}
+        actions={
+          <PageAction
+            label="新建加工单"
+            icon="plus"
+            primary
             onClick={beginCreate}
             disabled={!can('create') || companyIds.length === 0}
-            className="btn btn-p"
             title={
               !can('create')
                 ? '需要 processing.create 权限'
@@ -1907,84 +1962,121 @@ export function ProcessingOrdersPage() {
                   ? '当前账号没有可下单的公司，请联系管理员分配公司权限'
                   : '执行「新建加工单」· 需要 processing.create 权限'
             }
-          >
-            + 新建加工单
-          </button>
-        </div>
-      </div>
+          />
+        }
+      />
 
       {/*
-        工具栏照稿子的 `orderTools()` 顺序：搜索框 → 状态统计片 →（撑开）→ 范围控件。
-        状态改回统计片（上一版做成了 `.seg` 分段）；加工厂名走 keyword（后端就搜单号与加工厂名），
-        公司由顶栏切换器决定，所以不再各摆一个下拉 —— 三个下拉会把工具栏挤成两行。
+        「无看价权限」的提示放在 `.ph` 与四态块之间，**不进** `div[data-state]`：
+        稿子的 `#dyn` 里只有 `div.tools` + `div#tbl` 两个孩子，多塞一个节点会让
+        `ui:dom` 的块序列整体错位（采购单页同一条处理）。
       */}
-      <div className="tools">
-        <label className="field">
-          <input
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-            placeholder="搜索单号、加工厂、成品…"
-            aria-label="搜索单号、加工厂或成品"
-          />
-        </label>
-        <div className="chips" role="group" aria-label="按状态筛选">
-          <button
-            type="button"
-            className={status === '' ? 'chip on' : 'chip'}
-            aria-pressed={status === ''}
-            onClick={() => setStatus('')}
-          >
-            全部
-          </button>
-          {statusesInPage.map((value) => (
-            <button
-              key={value}
-              type="button"
-              className={status === value ? 'chip on' : 'chip'}
-              aria-pressed={status === value}
-              onClick={() => setStatus(value)}
-            >
-              {value}
-            </button>
-          ))}
-        </div>
-        <div className="grow" />
-        {can('read_all') ? (
-          <div className="seg" role="group" aria-label="看谁的单据">
+      {meData && !canViewPrice && (
+        <p className="note">
+          当前身份无「看价」权限，金额显示为 {MASKED_AMOUNT}（D79）
+        </p>
+      )}
+
+      {/*
+        工具栏照稿子 `orderTools()`（L1612–1620）逐节点搬：
+        `div#dyn[data-state]` → `div.tools`（`label.field` 搜索 → `div.chips` 统计片 →
+        `div.grow` 撑开 → `div.seg` 范围）→ `div#tbl` → `div.card.list-card`。
+
+        两层 wrapper 不是冗余：稿子拿它们当四态切块的宿主（`#dyn` / `#tbl`），
+        `ui:dom` 比的是块序列，少一层就整体错位一条。
+      */}
+      <div data-state={listState}>
+        <div className="tools">
+          <label className="field">
+            <Icon name="search" />
+            <input
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+              placeholder="搜索单号、加工厂、成品…"
+              aria-label="搜索单号、加工厂或成品"
+              autoComplete="off"
+            />
+          </label>
+          <div className="chips">
             <button
               type="button"
-              className={scopeFilter !== 'mine' ? 'on' : undefined}
-              aria-pressed={scopeFilter !== 'mine'}
+              className={status === '' ? 'chip on' : 'chip'}
+              aria-pressed={status === ''}
               onClick={() => {
-                setScopeFilter('all');
+                setStatus('');
                 setCursors([null]);
                 setPageIndex(0);
               }}
             >
-              全部单据
+              全部
+              <b>{countOf('')}</b>
             </button>
-            <button
-              type="button"
-              className={scopeFilter === 'mine' ? 'on' : undefined}
-              aria-pressed={scopeFilter === 'mine'}
-              onClick={() => {
-                setScopeFilter('mine');
-                setCursors([null]);
-                setPageIndex(0);
-              }}
-            >
-              只看我的
-            </button>
+            {statusOptions.map((value) => (
+              <button
+                key={value}
+                type="button"
+                className={status === value ? 'chip on' : 'chip'}
+                aria-pressed={status === value}
+                onClick={() => {
+                  setStatus(value);
+                  setCursors([null]);
+                  setPageIndex(0);
+                }}
+              >
+                {value}
+                <b>{countOf(value)}</b>
+              </button>
+            ))}
           </div>
-        ) : (
-          <span className="note">仅显示本人单据（无 read_all 权限）</span>
-        )}
-        {meData && !canViewPrice && (
-          <span className="note">
-            当前身份无「看价」权限，金额显示为 {MASKED_AMOUNT}（D79）
-          </span>
-        )}
-      </div>
+          <div className="grow" />
+          {can('read_all') ? (
+            <>
+              <div className="seg">
+                <button
+                  type="button"
+                  className={scopeFilter !== 'mine' ? 'on' : undefined}
+                  aria-pressed={scopeFilter !== 'mine'}
+                  onClick={() => {
+                    setScopeFilter('all');
+                    setCursors([null]);
+                    setPageIndex(0);
+                  }}
+                >
+                  全部单据
+                </button>
+                <button
+                  type="button"
+                  className={scopeFilter === 'mine' ? 'on' : undefined}
+                  aria-pressed={scopeFilter === 'mine'}
+                  onClick={() => {
+                    setScopeFilter('mine');
+                    setCursors([null]);
+                    setPageIndex(0);
+                  }}
+                >
+                  只看我的
+                </button>
+              </div>
+              <select
+                className="sel"
+                value={handlerFilter}
+                onChange={(event) => setHandlerFilter(event.target.value)}
+                disabled={scopeFilter === 'mine'}
+                title="handlerId：经手人（本页内筛选，服务端暂无该参数）"
+                aria-label="经手人"
+              >
+                <option value="">全部经手人</option>
+                {handlerOptions.map((id) => (
+                  <option key={id} value={id}>
+                    {employeeLabel(id)}
+                  </option>
+                ))}
+              </select>
+            </>
+          ) : (
+            <span className="note">仅显示本人单据（无 read_all 权限）</span>
+          )}
+        </div>
 
       {formOpen && (
         <OrderForm
@@ -2070,6 +2162,9 @@ export function ProcessingOrdersPage() {
       {actionError && <p className="alert alert-bad">{actionError}</p>}
       {notice && <p className="alert alert-warn">{notice}</p>}
 
+      {/* `div#tbl`：稿子用它包表格卡片，`ui:dom` 比块序列时这一层不能少。
+          这两层 wrapper 内部的缩进沿用原块，避免整段 300 行产生纯空白 diff。 */}
+      <div>
       {/*
         列表（v3.0 `list-card`）：容器与 tbody 挂同一个 data-state，数据行 `r-row`、
         三行状态行常驻且带 `st-tr st-*`，显隐交给 `app-v013.css`；
@@ -2096,26 +2191,7 @@ export function ProcessingOrdersPage() {
               </tr>
             </thead>
             <tbody data-state={listState}>
-              <tr className="st-tr st-loading">
-                <td colSpan={9}>
-                  <ListLoading label="正在加载加工单…" />
-                </td>
-              </tr>
-              <tr className="st-tr st-error">
-                <td colSpan={9}>
-                  <ListError
-                    title="加工单加载失败"
-                    error={list.error}
-                    onRetry={() => void list.refetch()}
-                  />
-                </td>
-              </tr>
-              <tr className="st-tr st-empty">
-                <td colSpan={9}>
-                  <ListEmpty title="暂无加工单。可调整筛选条件，或用右上角「+ 新建加工单」开第一张。" />
-                </td>
-              </tr>
-              {rows.map((order) => (
+              {visibleRows.map((order) => (
                 /*
                   整行点进详情（稿子 `tr.r-row.click`）：行内不再放「详情 / 编辑 / 取消」，
                   三个动作都在详情面板里，列表只负责「找到并打开」。键盘 Enter 同效。
@@ -2139,8 +2215,9 @@ export function ProcessingOrdersPage() {
                   <td>{productLabel(products, order.outputProductId)}</td>
                   <td className="r num">{formatQty(order.inputQty)}</td>
                   <td className="r num">
+                    {/* 列表口径照稿子 `money()`：整数加工费不补 .00（同采购单 D9 口径） */}
                     {canViewPrice
-                      ? formatMoney(sumDecimal(order.fees.map((fee) => fee.amount)))
+                      ? formatMoneyCompact(sumDecimal(order.fees.map((fee) => fee.amount)))
                       : MASKED_AMOUNT}
                   </td>
                   <td className="r num">
@@ -2157,6 +2234,47 @@ export function ProcessingOrdersPage() {
                   <td className="mono muted">{formatDateOnly(order.createdAt)}</td>
                 </tr>
               ))}
+              {/*
+                三行状态行照稿子 `stateRows()`：**数据行之后**，顺序「空 → 加载 → 错误」。
+                稿子 orderTable() 是 `pageRows.map(...) + stateRows(...)`；放在数据行之前时
+                `ui:dom` 会看到「第一行是 st-empty」而稿子是数据行，逐节点全部错位。
+              */}
+              <tr className="st-tr st-empty">
+                <td colSpan={9}>
+                  {hasFilter ? (
+                    <ListEmpty
+                      icon="filter"
+                      title="没有符合条件的单据"
+                      hint="换个关键词，或清除筛选条件。"
+                      actionLabel="清除筛选"
+                      actionIcon={null}
+                      actionPrimary={false}
+                      onAction={clearFilters}
+                    />
+                  ) : (
+                    <ListEmpty
+                      title="还没有加工单"
+                      hint="把原料送去外协加工后，加工单会显示在这里，料段与成品段各记一次在途。"
+                      actionLabel={can('create') && companyIds.length > 0 ? '新建加工单' : undefined}
+                      onAction={beginCreate}
+                    />
+                  )}
+                </td>
+              </tr>
+              <tr className="st-tr st-loading">
+                <td colSpan={9}>
+                  <ListLoading />
+                </td>
+              </tr>
+              <tr className="st-tr st-error">
+                <td colSpan={9}>
+                  <ListError
+                    title="加工单加载失败"
+                    error={list.error}
+                    onRetry={() => void list.refetch()}
+                  />
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -2178,6 +2296,8 @@ export function ProcessingOrdersPage() {
           />
         </div>
       </div>
+      </div>{/* #tbl */}
+      </div>{/* div[data-state]（#dyn） */}
 
       {detailId !== null && (
         <>
