@@ -58,6 +58,32 @@ export const PHONE_PATTERN = /^\d{11}$/;
 /** 验证码：非生产固定 6 位（`LOGIN_DEV_CODE` 默认 000000），兼容 4–6 位输入。 */
 export const CODE_PATTERN = /^\d{4,6}$/;
 
+/** 全角数字 `０-９`（U+FF10–FF19）与半角 `0-9` 相差固定码位。 */
+const FULL_WIDTH_DIGIT = /[０-９]/g;
+
+/**
+ * 把用户敲/粘进来的手机号归一成 11 位纯数字。
+ *
+ * 为什么要它：`<input maxLength={11}>` 是按**字符**截断的，而用户交给我们的一串里
+ * 常常夹着非数字——自动填充带进来的 `+86`、复制来的 `138 0000 0001`、
+ * 中文输入法给出的全角 `１３８…`。这些字符各占一个额度，于是「打到第 11 位打不进去」
+ * 就出现了：屏幕上看着只有 10 个数字，实际长度已经到 11。
+ *
+ * 归一化做三件事，顺序不能反：
+ * 1. 全角转半角（否则后面的 `\D` 会把它们一并删掉，看着像少输了一位）；
+ * 2. 删掉非数字（空格、`+`、`-`、括号、字母、IME 残留）；
+ * 3. 长度超 11 且以 `86` 开头时去掉国家码（国内手机号必以 1 开头，不会误伤）。
+ *
+ * 最后才截断到 11 位——先截断会把 `+86 138…` 截成 `+86 138` 再删成 `86138`，全错位。
+ */
+export function normalizePhoneInput(raw: string): string {
+  const digits = raw.replace(FULL_WIDTH_DIGIT, (ch) =>
+    String.fromCharCode(ch.charCodeAt(0) - 0xfee0),
+  ).replace(/\D/g, '');
+  const stripped = digits.length > 11 && digits.startsWith('86') ? digits.slice(2) : digits;
+  return stripped.slice(0, 11);
+}
+
 export type LoginField = 'phone' | 'code';
 
 export interface LoginFieldErrors {
