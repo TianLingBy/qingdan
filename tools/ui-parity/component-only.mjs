@@ -25,7 +25,17 @@
  */
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import ts from 'typescript';
+
+// typescript 是根 devDependency（pnpm install 后可用）。缺依赖时要给出人能看懂的提示，
+// 而不是 ERR_MODULE_NOT_FOUND 一屏栈——2026-11-30 CI 没装依赖，所有 PR 都红在这上面。
+let ts;
+try {
+  ts = (await import('typescript')).default;
+} catch {
+  console.error('✗ 缺少 typescript：本关用 TypeScript AST 扫源码，先在仓库根执行 `pnpm install`。');
+  console.error('  （CI 里由 .github/workflows/ui-parity.yml 的「安装依赖」步骤提供。）');
+  process.exit(1);
+}
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const SRC = path.join(ROOT, 'apps/web/src');
