@@ -1572,14 +1572,15 @@ PG.workbench = {
     const r = R(), E = rows('sales-orders', 1), td = todos();
     const sum = E.reduce((s, o) => s + (o.status === 'cancel' ? 0 : o.amount), 0), tr = E.filter(o => o.status === 'transit').length, av = INV.reduce((s, b) => s + b.avail, 0);
     const cnt = pg => rows(pg, 1).filter(o => o.status !== 'cancel').length;
+    const settled = rows('settlements', 1).filter(o => o.status === 'ok').length;
     const chain = [['A', 'purchase-orders', '采购单', '原料入库 · 锁批次价'], ['B', 'processing-orders', '加工单', '委外加工 · 记损耗'], ['E', 'sales-orders', '销售单', '批次出库 · 两步签收'], ['C', 'settlements', '结算单', '一单一成本 · 自动生成']];
     /* #435 拍板（负责人 2026-11-24）：KPI 与链路卡按权限「整块不渲染」，不留「—」「已脱敏」占位；
        这里的演示账号用 viewPrice 近似 view_price / profit_report.read 两个门限，其余两个域三个角色都有 read。 */
     const K = [];
-    if (r.viewPrice) K.push(`<button class="card kpi" data-go="sales-orders"><div class="kpi-l"><span>本月销售总额</span><span>E 单</span></div><div class="kpi-v" data-n="${sum}" data-pre="¥">${money(sum)}</div><div class="kpi-m">${r.readAll ? '<b>+14.2%</b> 较上月' : '仅统计本人单据'}</div></button>`);
-    K.push(`<button class="card kpi" data-go="sales-orders"><div class="kpi-l"><span>在途 / 待签收</span><span>D94</span></div><div class="kpi-v" data-n="${tr}">${tr}<small>笔</small></div><div class="kpi-m">需 sales.approve 签收认收入</div></button>`);
-    K.push(`<button class="card kpi" data-go="inventory"><div class="kpi-l"><span>可用库存</span><span>D38</span></div><div class="kpi-v" data-n="${av}">${av}<small>件</small></div><div class="kpi-m">可用量 = 入库 − 引用 − 在途 − 占用</div></button>`);
-    if (r.viewPrice) K.push(`<button class="card kpi" data-go="profit-report"><div class="kpi-l"><span>综合毛利率</span><span>C 单</span></div><div class="kpi-v">${sens('24.8%')}</div><div class="kpi-m">结算单确认后按快照算提成</div></button>`);
+    if (r.viewPrice) K.push(`<button class="card kpi" data-go="sales-orders"><div class="kpi-l"><span>本月毛利</span><span>C 单</span></div><div class="kpi-v" data-n="42600" data-pre="¥">${money(42600)}</div><div class="kpi-m">已结算 C 单毛利合计（演示值；无 view_price 则整卡不渲染）</div></button>`);
+    K.push(`<button class="card kpi" data-go="sales-orders"><div class="kpi-l"><span>在途待签收</span><span>D94</span></div><div class="kpi-v" data-n="${tr}">${tr}<small>笔</small></div><div class="kpi-m">销售单 status = 已发货，待客户签收</div></button>`);
+    K.push(`<button class="card kpi" data-go="inventory"><div class="kpi-l"><span>批次可用量</span><span>D38</span></div><div class="kpi-v" data-n="${av}">${av}<small>件</small></div><div class="kpi-m">按批次可用量 availableQty 合计（前 200 个批次）</div></button>`);
+    if (r.viewPrice) K.push(`<button class="card kpi" data-go="profit-report"><div class="kpi-l"><span>已结算单数</span><span>C 单</span></div><div class="kpi-v" data-n="${settled}">${settled}<small>单</small></div><div class="kpi-m">参与毛利汇总的已结算 C 单</div></button>`);
     const kpiRow = K.length ? `<div class="kpis">${K.join('')}</div>` : '';
     return kpiRow + `<div class="g2">
       <div class="card"><div class="card-h"><h3>待办事项 <span class="muted num">${td.length}</span></h3><small>按权限逐条过滤 · 看不到不等于没有</small></div>
