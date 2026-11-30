@@ -42,6 +42,7 @@ import {
 import { allows, type ScopeAction } from '../../lib/access';
 import { resolveListState, type ListState } from '../../lib/list-state';
 import { useCompanyLabel } from '../../lib/company-directory';
+import { detailIdFromLocation } from '../../lib/detail-route';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { orderEditBlockedText } from '../../lib/order-edit-guard';
 import {
@@ -1393,7 +1394,9 @@ export function SalesOrdersPage() {
   const [notice, setNotice] = useState<string | null>(null);
   /** 版本冲突后已把最新 version 接上时的提示（与红色报错互斥）。 */
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(
+    detailIdFromLocation,
+  );
   const printUrlRef = useRef<string | null>(null);
 
   const productsQuery = useQuery({

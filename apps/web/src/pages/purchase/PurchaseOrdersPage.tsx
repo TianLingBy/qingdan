@@ -40,6 +40,7 @@ import { SuggestHint } from '../../components/SuggestHint';
 import type { SuggestCandidate } from '../../components/masterdata-suggest-api';
 import { allows, type ScopeAction } from '../../lib/access';
 import { useCompanyLabel } from '../../lib/company-directory';
+import { detailIdFromLocation } from '../../lib/detail-route';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState } from '../../lib/list-state';
 import { orderEditBlockedText } from '../../lib/order-edit-guard';
@@ -1079,7 +1080,9 @@ export function PurchaseOrdersPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   /** 版本冲突后已把最新 version 接上时的提示（与红色报错互斥）。 */
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(
+    detailIdFromLocation,
+  );
 
   /* -------------------------- D94 在途：发货 / 撤销 / 到货 -------------------------- */
   /** 发货弹层所在的单（点「发货」时重新取的最详情，version 与 lines 都是最新的）。 */

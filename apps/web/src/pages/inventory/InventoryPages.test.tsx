@@ -17,9 +17,14 @@ import { isImplementedPage } from '../../router/implemented';
 import { authKeys } from '../auth/auth-api';
 import { reversalsQueryKeys } from '../reversals/reversals-api';
 import {
+  flowDeltaText,
   flowDirection,
   flowMatchesKeyword,
   InventoryFlowsPage,
+  InventoryFlowsPageView,
+  inventoryFlowsCsv,
+  sourceDocHref,
+  sourceDocLabel,
 } from './InventoryFlowsPage';
 import {
   batchAgeDays,
@@ -380,7 +385,7 @@ describe('库存数量页（#143）', () => {
 });
 
 describe('库存流水页（#143）', () => {
-  it('只展示冻结契约字段，并按 delta 正负与来源类型如实标向', () => {
+  it('只展示冻结契约字段，并按 delta 正负派生入库、出库', () => {
     const html = render(<InventoryFlowsPage />, (client) => {
       client.setQueryData(authKeys.me, ME);
       client.setQueryData(
@@ -396,20 +401,23 @@ describe('库存流水页（#143）', () => {
     });
 
     expect(html).toContain('库存流水');
-    expect(html).toContain('-3');
+    expect(html).toContain('−3');
     expect(html).toContain('+5');
-    expect(html).toContain('负变动');
-    expect(html).toContain('正变动');
+    expect(html).toContain('出库');
+    expect(html).toContain('入库');
     expect(html).toContain('E');
     expect(html).toContain('SALE-0007');
     expect(html).toContain('PURCHASE-0003');
-    expect(html).toContain('当前返回 2 条');
-    expect(html).not.toContain('金额');
+    expect(html).toContain('共 2 条');
+    expect(html).not.toContain('<th>金额</th>');
     expect(html).not.toContain('锁定 / 调整');
-    expect(html).not.toContain('导出');
+    expect(html).toContain('导出');
+    expect(html).toContain(
+      '需要 inventory_flow.export 权限',
+    );
   });
 
-  it('方向 chip、来源筛选和当前筛选条件按设计稿常驻', () => {
+  it('搜索、全部/入库/出库与只追加提示按设计稿常驻', () => {
     const html = render(<InventoryFlowsPage />, (client) => {
       client.setQueryData(authKeys.me, ME);
       client.setQueryData(
@@ -424,15 +432,113 @@ describe('库存流水页（#143）', () => {
       );
     });
 
-    expect(html).toContain('方向');
-    expect(html).toContain('正变动');
-    expect(html).toContain('负变动');
-    expect(html).toContain('零变动');
-    expect(html).toContain('来源类型');
-    expect(html).toContain('来源单据号');
-    expect(html).toContain('批次追溯');
-    expect(html).toContain('当前筛选：');
+    expect(html).toContain('class="field"');
+    expect(html).toContain('class="chips"');
+    expect(html).toContain('全部<b>2</b>');
+    expect(html).toContain('入库<b>1</b>');
+    expect(html).toContain('出库<b>1</b>');
+    expect(html).toContain('ftype in');
+    expect(html).toContain('ftype out');
     expect(html).toContain('只追加，不允许改历史流水');
+    expect(html).not.toContain('当前筛选：');
+  });
+
+  it('来源单据按类型接到原单深链，未知类型不伪造链接', () => {
+    expect(sourceDocHref('E', 'SALE-0007')).toBe(
+      '/sales-orders?id=SALE-0007',
+    );
+    expect(sourceDocHref('A', 'PURCHASE-0003')).toBe(
+      '/purchase-orders?id=PURCHASE-0003',
+    );
+    expect(sourceDocHref('B', 'PROCESS-0001')).toBe(
+      '/processing-orders?id=PROCESS-0001',
+    );
+    expect(sourceDocHref('N', 'INTERNAL-0001')).toBe(
+      '/internal-trades?id=INTERNAL-0001',
+    );
+    expect(sourceDocHref('unknown', 'external')).toBeNull();
+    expect(
+      sourceDocLabel(
+        'E',
+        '20000000-0000-4000-8000-000000000002',
+        undefined,
+        '2026-11-20T02:00:00.000Z',
+      ),
+    ).toBe('E-2611-0002');
+    expect(
+      sourceDocLabel(
+        'stocktake',
+        '20000000-0000-4000-8000-000000000004',
+        'I-0001-20261130-0004',
+      ),
+    ).toBe('I-2611-0004');
+    expect(
+      sourceDocLabel(
+        'E',
+        '20000000-0000-4000-8000-000000000002',
+        'E-0001-20261120-0002',
+      ),
+    ).toBe('E-2611-0002');
+  });
+
+  it('变动量按商品单位展示，整数去尾零并保留正负号', () => {
+    expect(flowDeltaText('3.000000', '件')).toBe('+3 件');
+    expect(flowDeltaText('-60.000000', '箱')).toBe('−60 箱');
+    expect(flowDeltaText('0.000000', '')).toBe('0');
+  });
+
+  it('优先上屏真实来源单号和商品单位，原 ID 保留在链接提示中', () => {
+    const html = renderToStaticMarkup(
+      <InventoryFlowsPageView
+        state="filled"
+        rows={[FLOW]}
+        batchNoById={new Map([[BATCH_ID, 'P-0001']])}
+        unitByBatchId={new Map([[BATCH_ID, '箱']])}
+        sourceDocNoById={
+          new Map([[`E:${FLOW.sourceDocId}`, 'E-2611-0007']])
+        }
+        employeeLabel={() => '仓管'}
+        keyword=""
+        direction="all"
+        counts={{ all: 1, in: 0, out: 1 }}
+        canExport
+        pageIndex={0}
+        hasNext={false}
+        onKeywordChange={() => {}}
+        onDirectionChange={() => {}}
+        onExport={() => {}}
+        onPrevious={() => {}}
+        onNext={() => {}}
+        onClearFilters={() => {}}
+        onRetry={() => {}}
+      />,
+    );
+
+    expect(html).toContain('E-2611-0007');
+    expect(html).toContain('−3 箱');
+    expect(html).toContain(
+      'title="打开来源单据 · E · SALE-0007"',
+    );
+    expect(html).toContain(
+      'href="/sales-orders?id=SALE-0007"',
+    );
+  });
+
+  it('CSV 使用当前行列与单位，来源单据保持设计稿格式', () => {
+    const csv = inventoryFlowsCsv(
+      [FLOW],
+      new Map([[BATCH_ID, 'P-0001']]),
+      new Map([[BATCH_ID, '箱']]),
+      new Map([[`E:${FLOW.sourceDocId}`, 'E-2611-0007']]),
+      () => '仓管',
+    );
+
+    expect(csv).toContain(
+      '"发生时间","批次","类型","变动量","来源单据","经手人"',
+    );
+    expect(csv).toContain(
+      '"2026-11-10 09:30:00","P-0001","出库","−3 箱","E-2611-0007","仓管"',
+    );
   });
 
   it('四态行常驻 DOM，空流水保留表头', () => {
@@ -454,13 +560,13 @@ describe('库存流水页（#143）', () => {
     expect(html).toContain('st-empty');
     expect(html).toContain('st-loading');
     expect(html).toContain('st-error');
-    expect(html).toContain('批次 ID');
-    expect(html).toContain('没有符合条件的库存流水');
+    expect(html).toContain('<th>批次</th>');
+    expect(html).toContain('还没有库存流水');
   });
 
   it('方向与关键字只过滤当前批返回结果', () => {
-    expect(flowDirection('-3')).toBe('negative');
-    expect(flowDirection('5')).toBe('positive');
+    expect(flowDirection('-3')).toBe('out');
+    expect(flowDirection('5')).toBe('in');
     expect(flowDirection('0.000000')).toBe('zero');
     expect(flowMatchesKeyword(FLOW, 'SALE-0007', null, '仓管')).toBe(true);
     expect(flowMatchesKeyword(FLOW, '仓管', null, '仓管')).toBe(true);
