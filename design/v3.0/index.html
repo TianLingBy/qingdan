@@ -1706,7 +1706,7 @@ PG.inventory = {
 };
 PG['inventory-flows'] = {
   list: 1,
-  head: () => head('库存流水', '解释「可用量为什么变」。只追加、不修改（D2）：类型 / 变动量 / 金额 / 来源单据 / 经手人。',
+  head: () => head('库存流水', '解释「可用量为什么变」。只追加、不修改（D2）：类型 / 变动量 / 来源单据 / 经手人（流水本身不带金额）。',
     `<button class="btn" data-act="flow-export" title="导出库存流水 · 需要 inventory_qty.export 权限">${ic('dl')}导出</button>`),
   tools: () => {
     const f = FV('flw');
