@@ -25,7 +25,9 @@ import { useMemo } from 'react';
 import { Icon } from '../../components/icons/Icon';
 import { platformAdminApi } from '../../api/platform-admin';
 import { allows } from '../../lib/access';
+import { sumDecimal } from '../../lib/decimal';
 import { authApi, authKeys } from '../auth/auth-api';
+import { inventoryApi, inventoryQueryKeys } from '../inventory/inventory-api';
 import { profitReportApi, profitReportQueryKeys } from '../report/profit-report-api';
 import { salesApi, salesQueryKeys } from '../sales/sales-api';
 import { workbenchApi, workbenchKeys } from './workbench-api';
@@ -226,6 +228,8 @@ export interface WorkbenchViewProps {
   readonly todosLoading: boolean;
   /** 已发货待签收的销售单笔数；null = 无权限/未取数。 */
   readonly transitCount: number | null;
+  /** 批次可用量合计（decimal 字符串，前 200 个批次）；null = 无权限/未取数。 */
+  readonly availableQty: string | null;
   /** 本月利润报表；null = 无权限或未就绪。 */
   readonly profit: ProfitReport | null;
   /** 近 6 个月毛利（金额可能为 null = 该月无看价权限）。 */
@@ -248,6 +252,7 @@ export function WorkbenchView({
   todos,
   todosLoading,
   transitCount,
+  availableQty,
   profit,
   trends,
   feed,
@@ -257,31 +262,52 @@ export function WorkbenchView({
   const canSales = allows(scope, 'sales', 'read');
   const canProfit = allows(scope, 'profit_report', 'read');
   const canAudit = allows(scope, 'audit', 'read');
+  const canInventory = allows(scope, 'inventory_qty', 'read');
   const canWorkbench = allows(scope, 'workbench', 'read');
   const canViewPrice = allows(scope, 'sales', 'view_price') || allows(scope, 'profit_report', 'view_price');
 
   const todoCount = todos.reduce((sum, todo) => sum + todo.count, 0);
 
-  /* 1. KPI 四卡：每张都要「有权限 + 有真数据」，缺任一就不出这张卡 */
+  /**
+   * 1. KPI 四卡（负责人 2026-11-30 拍板 A）：
+   *    本月毛利 / 在途待签收 / 批次可用量 / 已结算单数 —— 名字照稿子、数据全部落在冻结后的后端字段上。
+   *    每张都要「有权限 + 有真数据」，缺任一就不出这张卡；四张全无则整行不渲染。
+   */
   const kpis: KpiCard[] = [];
-  if (canWorkbench) {
-    kpis.push({ key: 'todos', label: '待我处理', value: todosLoading ? '…' : String(todoCount), unit: '笔' });
+  if (canProfit && canViewPrice && profit && profit.grossProfit !== null) {
+    kpis.push({
+      key: 'gross',
+      label: '本月毛利',
+      value: moneyText(profit.grossProfit),
+      hint: '已结算 C 单毛利合计',
+    });
   }
   if (canSales && transitCount !== null) {
-    kpis.push({ key: 'transit', label: '待签收', value: String(transitCount), unit: '笔', hint: '已发货待客户签收' });
+    kpis.push({
+      key: 'transit',
+      label: '在途待签收',
+      value: String(transitCount),
+      unit: '笔',
+      hint: '销售单 status = 已发货，待客户签收',
+    });
+  }
+  if (canInventory && availableQty !== null) {
+    kpis.push({
+      key: 'stock',
+      label: '批次可用量',
+      value: availableQty,
+      unit: '件',
+      hint: '按批次 availableQty 合计（前 200 个批次）',
+    });
   }
   if (canProfit && profit) {
     kpis.push({
       key: 'settled',
-      label: '本月已结算',
+      label: '已结算单数',
       value: String(profit.settledOrderCount),
       unit: '单',
-      hint: '参与毛利汇总的 C 单',
+      hint: '参与毛利汇总的已结算 C 单',
     });
-    // 无 view_price 时后端把金额置 null，按拍板整张卡不渲染（不是显示「—」）
-    if (canViewPrice && profit.grossProfit !== null) {
-      kpis.push({ key: 'gross', label: '本月毛利', value: moneyText(profit.grossProfit), hint: '已结算 C 单毛利合计' });
-    }
   }
 
   /* 3. 链路：只渲染有 read 的域 */
@@ -440,6 +466,7 @@ export function WorkbenchPage() {
   const canSales = allows(scope, 'sales', 'read');
   const canProfit = allows(scope, 'profit_report', 'read');
   const canAudit = allows(scope, 'audit', 'read');
+  const canInventory = allows(scope, 'inventory_qty', 'read');
 
   // 待办：`GET /api/v1/todos`（workbench.read）。
   const todos = useQuery({
@@ -453,6 +480,13 @@ export function WorkbenchPage() {
     queryKey: salesQueryKeys.list({ status: '已发货', page: 1, pageSize: 1 }),
     queryFn: () => salesApi.list({ status: '已发货', page: 1, pageSize: 1 }),
     enabled: ready && canSales,
+  });
+
+  // 批次可用量：没有聚合端点，取前 200 个批次求和（decimal 字符串用 sumDecimal，不经 Number）
+  const batches = useQuery({
+    queryKey: inventoryQueryKeys.batches({ limit: 200 }),
+    queryFn: () => inventoryApi.listBatches({ limit: 200 }),
+    enabled: ready && canInventory,
   });
 
   const months = useMemo(() => lastMonths(new Date()), []);
@@ -494,6 +528,11 @@ export function WorkbenchPage() {
       todos={todos.data?.items ?? []}
       todosLoading={loading}
       transitCount={canSales && transit.data ? transit.data.total : null}
+      availableQty={
+        canInventory && batches.data
+          ? sumDecimal(batches.data.items.map((batch) => batch.availableQty))
+          : null
+      }
       profit={canProfit ? (profit.data ?? null) : null}
       trends={canProfit ? trends : []}
       feed={feed.data?.items ?? []}

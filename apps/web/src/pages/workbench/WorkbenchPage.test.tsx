@@ -81,6 +81,7 @@ function view(scope: ScopeMatrix, overrides: Partial<Parameters<typeof Workbench
       todos={[]}
       todosLoading={false}
       transitCount={2}
+      availableQty="1028"
       profit={null}
       trends={[]}
       feed={[]}
@@ -164,8 +165,8 @@ describe('KPI 按权限整块不渲染', () => {
   it('无 profit_report 权限 → 不出现本月毛利 / 已结算卡', () => {
     const html = view(OWNER_SCOPE, { profit: PROFIT_FIXTURE });
     expect(html).not.toContain('本月毛利');
-    expect(html).not.toContain('本月已结算');
-    expect(html).toContain('待签收');
+    expect(html).not.toContain('已结算单数');
+    expect(html).toContain('在途待签收');
   });
 
   it('有 profit_report.read + view_price → 出现本月毛利', () => {
@@ -174,8 +175,8 @@ describe('KPI 按权限整块不渲染', () => {
       { domain: 'profit_report', actions: ['read', 'view_price'] },
     ];
     const html = view(scope, { profit: PROFIT_FIXTURE });
-    expect(html).toContain('本月已结算');
     expect(html).toContain('本月毛利');
+    expect(html).toContain('已结算单数');
     expect(html).toContain('¥42600.000000');
   });
 
@@ -185,7 +186,7 @@ describe('KPI 按权限整块不渲染', () => {
       { domain: 'profit_report', actions: ['read'] },
     ];
     const html = view(scope, { profit: { ...PROFIT_FIXTURE, grossProfit: null } });
-    expect(html).toContain('本月已结算');
+    expect(html).toContain('已结算单数');
     expect(html).not.toContain('本月毛利');
     expect(html).not.toContain('已脱敏');
   });
@@ -195,8 +196,9 @@ describe('KPI 按权限整块不渲染', () => {
       { domain: 'workbench', actions: ['read'] },
     ];
     const html = view(scope, { transitCount: 2 });
-    expect(html).not.toContain('待签收');
-    expect(html).toContain('待我处理');
+    expect(html).not.toContain('在途待签收');
+    expect(html).not.toContain('批次可用量');
+    expect(html).toContain('待办事项');
   });
 
   it('链路卡按域 read 过滤：销售岗看不到采购 / 加工', () => {
