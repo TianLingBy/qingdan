@@ -7,6 +7,7 @@ import {
   authApi,
   authKeys,
   describeLoginError,
+  normalizePhoneInput,
   PHONE_PATTERN,
   validateLoginForm,
   type LoginErrorView,
@@ -221,15 +222,29 @@ export function LoginForm({ onLogin, onSendCode, onSucceeded }: LoginFormProps) 
           type="tel"
           inputMode="numeric"
           autoComplete="tel"
-          maxLength={11}
           placeholder="11 位手机号"
           value={phone}
           disabled={busy}
           aria-invalid={Boolean(fieldErrors.phone)}
           className={fieldClass(Boolean(fieldErrors.phone))}
           onChange={(event) => {
-            setPhone(event.target.value);
+            // 输入法合成期间不管：中文/日文输入法会把数字当候选词，这时改写 value
+            // 会把合成打断，反而导致「最后一位打不进去」。合成结束在 onCompositionEnd 收口。
+            // React 把 nativeEvent 标成 Event，`isComposing` 只在 InputEvent 上有。
+            const composing = (event.nativeEvent as unknown as { isComposing?: boolean }).isComposing;
+            if (composing) {
+              setPhone(event.target.value);
+            } else {
+              setPhone(normalizePhoneInput(event.target.value));
+            }
             clearFieldError('phone');
+          }}
+          onCompositionEnd={(event) => {
+            setPhone(normalizePhoneInput(event.currentTarget.value));
+          }}
+          onBlur={(event) => {
+            // 粘贴/自动填充可能绕过 onChange 的归一，失焦再收一次口（幂等）。
+            setPhone(normalizePhoneInput(event.target.value));
           }}
         />
       </div>

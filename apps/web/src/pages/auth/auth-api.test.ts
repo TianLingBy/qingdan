@@ -4,6 +4,7 @@ import {
   authKeys,
   createAuthApi,
   describeLoginError,
+  normalizePhoneInput,
   validateLoginForm,
 } from './auth-api';
 
@@ -93,6 +94,41 @@ describe('登录表单校验', () => {
       '验证码需为 4–6 位数字',
     );
     expect(validateLoginForm({ phone: '10000000001', code: '0000' })).toEqual({});
+  });
+});
+
+describe('手机号归一化', () => {
+  it('纯数字原样保留，最多 11 位', () => {
+    expect(normalizePhoneInput('10000000001')).toBe('10000000001');
+    expect(normalizePhoneInput('10000000001234')).toBe('10000000001');
+  });
+
+  it('夹空格 / 短横 / 括号 / 加号都能收成 11 位（这是「第 11 位打不进去」的元凶）', () => {
+    // `maxLength` 按字符算，这些字符各占一个额度，导致看着只输了 10 位就到头
+    expect(normalizePhoneInput('100 0000 0001')).toBe('10000000001');
+    expect(normalizePhoneInput('100-0000-0001')).toBe('10000000001');
+    expect(normalizePhoneInput('+86 100 0000 0001')).toBe('10000000001');
+    expect(normalizePhoneInput('(+86)10000000001')).toBe('10000000001');
+  });
+
+  it('全角数字转半角', () => {
+    expect(normalizePhoneInput('１０００００００００１')).toBe('10000000001');
+  });
+
+  it('字母与其它符号直接丢弃', () => {
+    expect(normalizePhoneInput('1000000000a1')).toBe('10000000001');
+    expect(normalizePhoneInput('手机 10000000001')).toBe('10000000001');
+  });
+
+  it('归一化结果必须能通过校验（闭环）', () => {
+    for (const raw of ['+86 100 0000 0001', '１０００００００００１', ' 10000000001 ']) {
+      expect(validateLoginForm({ phone: normalizePhoneInput(raw), code: '000000' })).toEqual({});
+    }
+  });
+
+  it('空输入不报错，稳定返回空串', () => {
+    expect(normalizePhoneInput('')).toBe('');
+    expect(normalizePhoneInput('   ')).toBe('');
   });
 });
 

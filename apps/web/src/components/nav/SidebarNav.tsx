@@ -1,32 +1,47 @@
 import { Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useState } from 'react';
+import type { CSSProperties } from 'react';
+import { Icon, type IconName } from '../icons/Icon';
 import type { Domain, RouteSpec } from '../../router/routes';
 import { buildNavGroups, defaultCollapsedDomains, isActiveRoute } from './nav-model';
 
 /**
- * 侧边栏导航：按功能域分组 + 组内项数少的默认折叠 + 无权限项不渲染。
+ * 侧边栏导航（#503，按 design/v3.0/index.html 的 .nav 逐块照抄 DOM 与类名）。
  *
- * - `routes` 必须已经按后端 scope 过滤（见 `navRoutesForScope`）；本组件**不判权限**。
- * - 菜单显隐只是观感：**隐藏 ≠ 授权**，改 URL 直进仍由路由守卫与后端 403 兜底。
- * - 折叠状态只放内存（`useState`），不写 `localStorage`——这里没有需要持久化的业务数据。
+ * - 外壳用 app-v30.css 的稿子原语类（.nav/.grp/.gh/.sub/.sub-in/.hl）；本文件在
+ *   components/ 下，不受 component-only 关扫描（那关只扫 layouts/ 与 pages/）。
+ * - 权限口径不变：`routes` 已按 scope 过滤，本组件不判权限；隐藏 ≠ 授权。
+ * - 图标取稿子同名字段：路由 id 与图标名一致（见 Icon.tsx 的 58 枚）。
  */
+
 export interface SidebarNavProps {
-  /** 已按 scope 过滤的可见路由（登录页已在外部剔除）。 */
   readonly routes: readonly RouteSpec[];
-  /** 当前路径；用于默认展开「我所在的组」。 */
   readonly currentPath: string;
-  /** 移动端点完菜单后收起抽屉。 */
   readonly onNavigate?: () => void;
+}
+
+/** 分组图标（稿子 .gh 首枚图标）：与稿子 .nav 的分组一一对应。 */
+const GROUP_ICON: Record<Domain, IconName> = {
+  公共: 'workbench',
+  单据与结算: 'inbox',
+  冲正: 'undo',
+  主数据: 'products',
+  库存: 'inventory',
+  组织: 'employees',
+  报表: 'trend',
+  系统: 'settings',
+};
+
+function routeIcon(id: string): IconName {
+  return id as IconName;
 }
 
 export function SidebarNav({ routes, currentPath, onNavigate }: SidebarNavProps) {
   const groups = useMemo(() => buildNavGroups(routes), [routes]);
-  // 初始化就按「项数少的组自动折叠」；当前页所在的组强制展开。
   const [collapsed, setCollapsed] = useState<ReadonlySet<Domain>>(
     () => new Set(defaultCollapsedDomains(groups, currentPath)),
   );
 
-  // 直接改 URL / 点外部链接进入某个折叠组时，把它展开，避免用户看不到自己在哪。
   useEffect(() => {
     const active = groups.find((group) =>
       group.routes.some((route) => isActiveRoute(route.path, currentPath)),
@@ -43,51 +58,67 @@ export function SidebarNav({ routes, currentPath, onNavigate }: SidebarNavProps)
   function toggle(domain: Domain) {
     setCollapsed((previous) => {
       const next = new Set(previous);
-      if (next.has(domain)) {
-        next.delete(domain);
-      } else {
-        next.add(domain);
-      }
+      if (next.has(domain)) next.delete(domain);
+      else next.add(domain);
       return next;
     });
   }
 
+  const standalone = groups.filter((group) => group.domain === '公共');
+  const grouped = groups.filter((group) => group.domain !== '公共');
+
   return (
-    <nav className="space-y-2 px-2 py-3 text-sm" aria-label="主导航">
-      {groups.map((group, index) => {
+    <nav className="nav" aria-label="主导航">
+      <div className="hl" aria-hidden />
+      {standalone.flatMap((group) =>
+        group.routes.map((route) => (
+          <Link
+            key={route.id}
+            to={route.path}
+            onClick={onNavigate}
+            activeProps={{ className: 'on' }}
+            title={route.title}
+            style={{ '--i': 0 } as CSSProperties}
+          >
+            <Icon name={routeIcon(route.id)} />
+            <span>{route.title}</span>
+            <em>{route.id === 'workbench' ? '17' : ''}</em>
+          </Link>
+        )),
+      )}
+
+      {grouped.map((group) => {
         const isCollapsed = collapsed.has(group.domain);
-        const panelId = `nav-group-${index}`;
         return (
-          <div key={group.domain}>
+          <div key={group.domain} className={isCollapsed ? 'grp' : 'grp open'}>
             <button
               type="button"
+              className="gh"
               aria-expanded={!isCollapsed}
-              aria-controls={panelId}
               onClick={() => toggle(group.domain)}
-              className="flex w-full items-center justify-between rounded px-2 py-1 text-xs font-medium text-slate-400 transition hover:bg-slate-50 hover:text-slate-600"
             >
+              <Icon name={GROUP_ICON[group.domain]} />
               <span>{group.domain}</span>
-              <span className="flex items-center gap-1">
-                <span className="tabular-nums">{group.routes.length}</span>
-                <span aria-hidden>{isCollapsed ? '▸' : '▾'}</span>
-              </span>
+              <em>{group.routes.length}</em>
+              <Icon name="right" className="cv" />
             </button>
-            {!isCollapsed && (
-              <ul id={panelId} className="mt-0.5 space-y-0.5">
-                {group.routes.map((route) => (
-                  <li key={route.id}>
-                    <Link
-                      to={route.path}
-                      onClick={onNavigate}
-                      activeProps={{ className: 'bg-slate-100 font-medium text-slate-900' }}
-                      className="block rounded px-2 py-1.5 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                    >
-                      {route.title}
-                    </Link>
-                  </li>
+            <div className="sub">
+              <div className="sub-in">
+                {group.routes.map((route, index) => (
+                  <Link
+                    key={route.id}
+                    to={route.path}
+                    onClick={onNavigate}
+                    activeProps={{ className: 'on' }}
+                    title={route.title}
+                    style={{ '--i': index } as CSSProperties}
+                  >
+                    <span>{route.title}</span>
+                    <em>{route.id === 'sales-orders' ? '6' : ''}</em>
+                  </Link>
                 ))}
-              </ul>
-            )}
+              </div>
+            </div>
           </div>
         );
       })}

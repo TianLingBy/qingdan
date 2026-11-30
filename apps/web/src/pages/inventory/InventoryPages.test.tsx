@@ -7,6 +7,12 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../api/query';
+import {
+  formatStocktakeDifference,
+  stocktakeKind,
+  StocktakesPageView,
+} from '../../components/stocktakes/StocktakesPageView';
+import { ActiveCompanyProvider } from '../../layouts/company-switcher';
 import { isImplementedPage } from '../../router/implemented';
 import { authKeys } from '../auth/auth-api';
 import { reversalsQueryKeys } from '../reversals/reversals-api';
@@ -21,7 +27,10 @@ import {
   quickFilterMatches,
 } from './InventoryPage';
 import { inventoryQueryKeys } from './inventory-api';
-import { StocktakesPage } from './StocktakesPage';
+import {
+  StocktakesPage,
+  stocktakeCountsQueryKey,
+} from './StocktakesPage';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const BATCH_ID = '00000000-0000-4000-8000-000000000002';
@@ -115,7 +124,9 @@ function render(
   const client = createQueryClient();
   seed(client);
   return renderToStaticMarkup(
-    <QueryClientProvider client={client}>{page}</QueryClientProvider>,
+    <QueryClientProvider client={client}>
+      <ActiveCompanyProvider>{page}</ActiveCompanyProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -407,31 +418,125 @@ describe('库存流水页（#143）', () => {
 });
 
 describe('盘点页（#143）', () => {
-  it('复用盘点面板并渲染待审批记录', () => {
+  it('按 v3.0 稿子渲染页头、工具条、8 列表头和待审批记录', () => {
     const html = render(<StocktakesPage />, (client) => {
       client.setQueryData(authKeys.me, ME);
-      client.setQueryData(reversalsQueryKeys.batches(COMPANY_ID), {
+      client.setQueryData(reversalsQueryKeys.batches(''), {
         items: [BATCH],
+        nextCursor: null,
+      });
+      client.setQueryData(reversalsQueryKeys.products, {
+        items: [
+          {
+            id: PRODUCT_ID,
+            tenantId: 't1',
+            companyId: COMPANY_ID,
+            productNo: 'P-001',
+            name: '烘焙坚果礼盒',
+            aliases: [],
+            specification: '500g',
+            unit: '盒',
+            defaultSalePrice: null,
+            version: 1,
+            createdAt: '2026-11-01T00:00:00.000Z',
+            updatedAt: '2026-11-01T00:00:00.000Z',
+          },
+        ],
         nextCursor: null,
       });
       client.setQueryData(
         reversalsQueryKeys.stocktakes({
-          companyId: COMPANY_ID,
+          companyId: undefined,
           status: undefined,
           keyword: undefined,
           cursor: null,
+          limit: 10,
         }),
         { items: [STOCKTAKE], nextCursor: null },
       );
+      client.setQueryData(stocktakeCountsQueryKey(''), {
+        items: [STOCKTAKE],
+        nextCursor: null,
+      });
     });
 
+    expect(html).toContain('class="ph"');
+    expect(html).toContain('<h1>盘点</h1>');
+    expect(html).toContain('盘盈单');
+    expect(html).toContain('盘亏单');
+    expect(html).toContain('class="field"');
+    expect(html).toContain('class="chips"');
     expect(html).toContain('盘点');
     expect(html).toContain(STOCKTAKE.stocktakeNo);
     expect(html).toContain('待审批');
-    expect(html).toContain('强版本校验');
-    expect(html).toContain('当前筛选');
-    // 列表行内动作按钮在 v0.13 版式里统一叫「详情」（#337）
-    expect(html).toContain('详情');
-    expect(html).toContain('唯一能直接改批次数量');
+    expect(html).toContain('<span class="st warn">待审批</span>');
+    expect(html).toContain('烘焙坚果礼盒');
+    expect(html).toContain('−2 盒');
+    for (const heading of [
+      '盘点单',
+      '类型',
+      '公司',
+      '商品',
+      '差异',
+      '状态',
+      '说明',
+      '操作',
+    ]) {
+      const align = heading === '差异' || heading === '操作' ? ' class="r"' : '';
+      expect(html).toContain(`<th${align}>${heading}</th>`);
+    }
+    expect(html).toContain('驳回');
+    expect(html).toContain('批准');
+    expect(html).not.toContain('当前筛选');
+    expect(html).not.toContain('全部状态');
+  });
+
+  it('差异展示使用 U+2212，类型只按 diffQty 正负派生', () => {
+    expect(formatStocktakeDifference('-2.5')).toBe('−2.5');
+    expect(formatStocktakeDifference('2.5')).toBe('+2.5');
+    expect(formatStocktakeDifference('0.000000')).toBe('0');
+    expect(stocktakeKind('-2')).toBe('decrease');
+    expect(stocktakeKind('2')).toBe('increase');
+    expect(stocktakeKind('0.000000')).toBe('none');
+  });
+
+  it('盘盈、盘亏、批准三个权限点分别控制按钮状态', () => {
+    const html = renderToStaticMarkup(
+      <StocktakesPageView
+        state="filled"
+        items={[STOCKTAKE]}
+        counts={{ '': 1, 待审批: 1, 已批准: 0, 已驳回: 0 }}
+        status=""
+        keyword=""
+        companyLabel={() => '演示公司'}
+        productNameByBatchId={new Map([[BATCH_ID, '烘焙坚果礼盒']])}
+        unitByBatchId={new Map([[BATCH_ID, '盒']])}
+        canIncrease={false}
+        canDecrease={false}
+        canApprove={false}
+        batch={1}
+        pageSize={10}
+        hasPreviousBatch={false}
+        hasNextBatch={false}
+        busyId={null}
+        actionError={null}
+        onKeywordChange={() => {}}
+        onStatusChange={() => {}}
+        onFirstBatch={() => {}}
+        onPreviousBatch={() => {}}
+        onNextBatch={() => {}}
+        onPageSizeChange={() => {}}
+        onClearFilters={() => {}}
+        onRetry={() => {}}
+        onCreate={() => {}}
+        onApprove={() => {}}
+        onReject={() => {}}
+      />,
+    );
+
+    expect(html).toContain('需要 stocktake.create 权限');
+    expect(html).toContain('需要 stocktake.delete 权限');
+    expect(html).toContain('需要 stocktake.approve 权限');
+    expect(html.match(/disabled=""/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
   });
 });
