@@ -8,7 +8,12 @@ import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState } from '../../lib/list-state';
 import { authApi, authKeys } from '../auth/auth-api';
 import { inventoryApi, inventoryQueryKeys } from './inventory-api';
-import { errorText, formatDateTime, shortId } from './inventory-ui';
+import {
+  displayBatchNo,
+  errorText,
+  formatDateTime,
+  shortId,
+} from './inventory-ui';
 
 const SOURCE_TYPES = ['A', 'B', 'E', 'N', 'I', 'R', 'S'] as const;
 
@@ -74,6 +79,18 @@ export function flowMatchesKeyword(
     .join(' ')
     .toLocaleLowerCase()
     .includes(needle);
+}
+
+function batchFilterFromLocation(): {
+  readonly batchId?: string;
+  readonly batchNo?: string;
+} {
+  if (typeof window === 'undefined') return {};
+  const search = new URLSearchParams(window.location.search);
+  return {
+    batchId: search.get('batchId') || undefined,
+    batchNo: search.get('batchNo') || undefined,
+  };
 }
 
 function filterText(input: {
@@ -145,12 +162,19 @@ function FlowPager({
 }
 
 export function InventoryFlowsPage() {
+  const initialBatch = useMemo(() => batchFilterFromLocation(), []);
   const [keyword, setKeyword] = useState('');
   const [direction, setDirection] = useState<FlowDirectionFilter>('all');
   const [companyId, setCompanyId] = useState('');
-  const [batchNoInput, setBatchNoInput] = useState('');
-  const [batchId, setBatchId] = useState<string | undefined>();
-  const [resolvedBatchNo, setResolvedBatchNo] = useState<string | null>(null);
+  const [batchNoInput, setBatchNoInput] = useState(
+    initialBatch.batchNo ?? '',
+  );
+  const [batchId, setBatchId] = useState<string | undefined>(
+    initialBatch.batchId,
+  );
+  const [resolvedBatchNo, setResolvedBatchNo] = useState<string | null>(
+    initialBatch.batchNo ?? null,
+  );
   const [sourceDocType, setSourceDocType] = useState('');
   const [sourceDocId, setSourceDocId] = useState('');
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
@@ -183,6 +207,19 @@ export function InventoryFlowsPage() {
     queryKey: inventoryQueryKeys.flows(filters),
     queryFn: () => inventoryApi.listFlows(filters),
   });
+  const batchDirectory = useQuery({
+    queryKey: inventoryQueryKeys.batches({
+      companyId: companyId || undefined,
+      cursor: null,
+      limit: 200,
+    }),
+    queryFn: () =>
+      inventoryApi.listBatches({
+        companyId: companyId || undefined,
+        cursor: null,
+        limit: 200,
+      }),
+  });
   const resolveBatch = useMutation({
     mutationFn: () =>
       inventoryApi.resolveBatchByNumber(batchNoInput, companyId || undefined),
@@ -195,8 +232,8 @@ export function InventoryFlowsPage() {
       }
       setTraceError(null);
       setBatchId(batch.id);
-      setResolvedBatchNo(batch.batchNo);
-      setBatchNoInput(batch.batchNo);
+      setResolvedBatchNo(displayBatchNo(batch.batchNo));
+      setBatchNoInput(displayBatchNo(batch.batchNo));
     },
     onError: (error) => setTraceError(errorText(error, '批次追溯失败')),
   });
@@ -207,6 +244,16 @@ export function InventoryFlowsPage() {
   }, [companyId, batchId, sourceDocType, sourceDocId]);
 
   const returnedRows = flows.data?.items ?? [];
+  const batchNoById = useMemo(
+    () =>
+      new Map(
+        (batchDirectory.data?.items ?? []).map((batch) => [
+          batch.id,
+          displayBatchNo(batch.batchNo),
+        ]),
+      ),
+    [batchDirectory.data],
+  );
   const searchedRows = returnedRows.filter((flow) =>
     flowMatchesKeyword(
       flow,
@@ -435,7 +482,8 @@ export function InventoryFlowsPage() {
                       <b>
                         {flow.batchId === batchId && resolvedBatchNo
                           ? resolvedBatchNo
-                          : shortId(flow.batchId)}
+                          : (batchNoById.get(flow.batchId) ??
+                            shortId(flow.batchId))}
                       </b>
                     </td>
                     <td>
