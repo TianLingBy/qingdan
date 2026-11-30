@@ -160,6 +160,7 @@ export {
   MASKED_AMOUNT,
   cancelDisabledReason,
   formatMoney,
+  formatMoneyCompact,
   formatQty,
   isNegativeDecimal,
   isPositiveDecimal,

@@ -62,6 +62,7 @@ import {
   buildSupplierDraft,
   cancelDisabledReason,
   formatMoney,
+  formatMoneyCompact,
   formatQty,
   isPositiveDecimal,
   multiplyDecimal,
@@ -1964,7 +1965,7 @@ export function PurchaseOrdersPage() {
                   <td>{order.supplierName}</td>
                   <td>{lineSummary(order, products)}</td>
                   <td className="r num">{qtySummary(order)}</td>
-                  <td className="r num">{formatMoney(order.goodsAmount)}</td>
+                  <td className="r num">{formatMoneyCompact(order.goodsAmount)}</td>
                   <td>
                     <StatusBadge status={order.status} />
                   </td>
@@ -2032,7 +2033,7 @@ export function PurchaseOrdersPage() {
                 「· 合计」好几个文本节点，`ui:dom` 比文本叶子时逐条对不上。
               */}
               {`共 ${total ?? rows.length} 条${goodsSum !== null ? ' · 合计 ' : ''}`}
-              {goodsSum !== null ? <b className="num">{formatMoney(goodsSum)}</b> : null}
+              {goodsSum !== null ? <b className="num">{formatMoneyCompact(goodsSum)}</b> : null}
             </span>
             {totalPages !== null && (
               <ListPager

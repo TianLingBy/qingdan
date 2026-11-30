@@ -174,7 +174,9 @@ describe('采购单 A 页面', () => {
     expect(html).toContain('宁波塑料厂');
     // 明细只有 productId：商品名靠主数据映射，映射不到才降级成短 id
     expect(html).toContain('不锈钢合页 4寸');
-    expect(html).toContain('¥4,300.00');
+    // 列表口径照稿子 money()：整数金额不补 .00（稿子写 ¥8,600）
+    expect(html).toContain('¥4,300');
+    expect(html).not.toContain('¥4,300.00');
     expect(html).toContain('进行中');
     // 稿子列表是 8 列：单号 / 供应商 / 物料 / 数量 / 金额 / 状态 / 负责人 / 日期。
     // 经手人在列表里以「负责人」列出现（以前塞在详情里，少了这一列）。
@@ -450,7 +452,8 @@ describe('v3.0 版式（#431）', () => {
     // 1 张、total 也是 1 → 全部都在这一页，合计可信
     const single = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER], total: 1 }));
     expect(single).toContain('合计');
-    expect(single).toContain('¥4,300.00');
+    // 合计同样是列表口径（稿子 `money(total)`），整数不带 .00
+    expect(single).toContain('¥4,300');
 
     // 45 张但只拿到 1 行 → 后端没有「全量货款汇总」，宁可不写
     const paged = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER], total: 45 }));
