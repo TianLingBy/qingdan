@@ -26,6 +26,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useMemo } from 'react';
 import { platformAdminApi } from '../../api/platform-admin';
+import { Icon } from '../../components/icons/Icon';
 import { allows } from '../../lib/access';
 import { sumDecimal } from '../../lib/decimal';
 import { authApi, authKeys } from '../auth/auth-api';
@@ -249,6 +250,8 @@ export interface WorkbenchViewProps {
   /** 链路右侧笔数（各页列表 total）；null = 无权限/未取数。 */
   readonly counts?: WorkbenchCounts;
   readonly onOpen: (path: string) => void;
+  /** 页面四态（与稿子一致：四个分支常驻 DOM，只靠 data-state 切换） */
+  readonly state?: 'filled' | 'empty' | 'loading' | 'error';
   /** 测试注入固定时间，避免问候语随跑测时段变化。 */
   readonly now?: Date;
 }
@@ -282,6 +285,7 @@ export function WorkbenchView({
   feed,
   counts,
   onOpen,
+  state = 'filled',
   now = new Date(),
 }: WorkbenchViewProps) {
   const canSales = allows(scope, 'sales', 'read');
@@ -378,7 +382,8 @@ export function WorkbenchView({
         </div>
       </div>
 
-      {/* 页面主体：与稿子一致挂在 `.st-block.st-filled` 里 */}
+      {/* 页面主体：与稿子一致——四个状态分支常驻 DOM，只由 data-state 切换谁可见 */}
+      <div data-state={state}>
       <div className="st-block st-filled">
         {kpis.length > 0 && (
           <div className="kpis">
@@ -551,6 +556,46 @@ export function WorkbenchView({
               )}
             </div>
           )}
+        </div>
+      </div>
+
+        {/* 空 / 加载 / 错误：常驻 DOM（稿子 `blockStates()`），切状态只改 data-state */}
+        <div className="st-block st-empty">
+          <div className="st-center st-wrap">
+            <div className="st-ico" aria-hidden="true">
+              <Icon name="filter" size={96} />
+            </div>
+            <div className="st-title">还没有可展示的内容</div>
+            <p className="st-desc">当前权限范围内没有待办、单据或动态；换个账号或让管理员分配权限后再看。</p>
+            <div className="st-actions">
+              <button type="button" className="btn" onClick={() => onOpen('/workbench')}>
+                刷新
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="st-block st-loading">
+          <div className="st-wrap st-skel">
+            {[70, 92, 84, 55].map((width, index) => (
+              <div key={index} className="sk" style={{ height: 14, margin: '13px 0', width: `${width}%` }} />
+            ))}
+          </div>
+        </div>
+
+        <div className="st-block st-error">
+          <div className="st-center st-wrap st-error">
+            <div className="st-ico" aria-hidden="true">
+              <Icon name="refresh" size={96} />
+            </div>
+            <div className="st-title">数据加载失败</div>
+            <p className="st-desc">网络波动或服务暂不可用，已保留你的筛选条件。</p>
+            <div className="st-actions">
+              <button type="button" className="btn pri" onClick={() => onOpen('/workbench')}>
+                重试
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
