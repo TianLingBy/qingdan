@@ -94,15 +94,15 @@ describe('公司管理页（#144）', () => {
 });
 
 describe('权限设置页（#144）', () => {
-  it('渲染岗位与权限摘要，声明看价不进模板（D4）', () => {
+  it('渲染岗位矩阵：seg 岗位名 + 域/动作 + 11 动作表头', () => {
     const html = render(<PermissionsPage />, (client) => {
       client.setQueryData(['admin', 'positions'], { items: [POSITION], nextCursor: null });
     });
     expect(html).toContain('权限设置');
-    expect(html).toContain('纯仓管');
-    expect(html).toContain('预设 · 仓管');
-    expect(html).toContain('D4');
-    expect(html).toContain('新建岗位');
+    expect(html).toContain('仓库岗');
+    expect(html).toContain('域 / 动作');
+    expect(html).toContain('查read');
+    expect(html).toContain('导export');
   });
 });
 
