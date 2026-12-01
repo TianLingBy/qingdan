@@ -1,0 +1,144 @@
+import type { ReactNode } from 'react';
+import { Card, CardHeader, PageHeader, Pager, Table, TableFooter, type ActionSpec, type Column } from '../layout';
+import { Chip, ChipGroup, Search, Seg } from '../primitive';
+import { StateBlock, EmptyState, ErrorState } from '../state';
+
+/**
+ * ui/page/ListPage（#511）：列表页骨架。
+ *
+ * 一个列表页 = 这张单填三块：
+ *   1. 页头（title / subtitle / actions）
+ *   2. 工具栏（search / chips / seg / extra）
+ *   3. 表格（columns / rows） + 页脚（统计 / 分页）
+ * 四态由 state 驱动，四分支常驻 DOM。
+ *
+ * 硬规矩（#511 不许做的事）：
+ * - 骨架里不写业务字段（出现「采购单」三字即违规）；
+ * - 不写死列宽与文案（全部由 props 传）；
+ * - 权限由 ActionSpec.need 传进来，骨架调 allows() 判显隐/置灰。
+ */
+
+export interface ListChipSpec {
+  readonly key: string;
+  readonly label: string;
+  readonly count?: number | string;
+}
+
+export interface ListPageProps<T> {
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly actions?: readonly ActionSpec[];
+  /** 权限判定注入（页面向骨架提供，骨架不 import access）。 */
+  readonly allows?: (scope: string) => boolean;
+
+  readonly search?: {
+    readonly placeholder: string;
+    readonly value: string;
+    readonly onChange: (value: string) => void;
+    readonly kbd?: string;
+  };
+  readonly chips?: readonly ListChipSpec[];
+  readonly chipValue?: string;
+  readonly onChipChange?: (key: string) => void;
+  readonly seg?: {
+    readonly options: readonly { readonly value: string; readonly label: string }[];
+    readonly value: string;
+    readonly onChange: (value: string) => void;
+  };
+  /** 工具栏右侧附加筛选（下拉/图例），按页面传入。 */
+  readonly extra?: ReactNode;
+
+  readonly columns: readonly Column<T>[];
+  readonly rows: readonly T[];
+  readonly rowKey: (row: T) => string;
+  readonly onRowClick?: (row: T) => void;
+
+  readonly state?: 'filled' | 'empty' | 'loading' | 'error';
+  readonly empty?: ReactNode;
+  readonly onRetry?: () => void;
+
+  readonly footerLeft?: ReactNode;
+  readonly pager?: {
+    readonly page: number;
+    readonly pageCount: number;
+    readonly onChange: (page: number) => void;
+  };
+  /** 表格卡片标题（稿子 card-h h3）；省略则不画 card-h。 */
+  readonly cardTitle?: ReactNode;
+  readonly cardHint?: ReactNode;
+}
+
+export function ListPage<T>({
+  title,
+  subtitle,
+  actions,
+  allows,
+  search,
+  chips,
+  chipValue,
+  onChipChange,
+  seg,
+  extra,
+  columns,
+  rows,
+  rowKey,
+  onRowClick,
+  state = 'filled',
+  empty,
+  onRetry,
+  footerLeft,
+  pager,
+  cardTitle,
+  cardHint,
+}: ListPageProps<T>) {
+  return (
+    <div className="wrap">
+      <PageHeader title={title} subtitle={subtitle} actions={actions} allows={allows} />
+
+      {(search || (chips && chips.length > 0) || seg || extra) && (
+        <div className="tools">
+          {search && (
+            <Search placeholder={search.placeholder} value={search.value} onChange={search.onChange} kbd={search.kbd} />
+          )}
+          {chips && chips.length > 0 && (
+            <ChipGroup>
+              {chips.map((chip) => (
+                <Chip
+                  key={chip.key}
+                  on={chip.key === chipValue}
+                  count={chip.count}
+                  onClick={onChipChange ? () => onChipChange(chip.key) : undefined}
+                >
+                  {chip.label}
+                </Chip>
+              ))}
+            </ChipGroup>
+          )}
+          <div className="grow" />
+          {seg && <Seg options={seg.options} value={seg.value} onChange={seg.onChange} />}
+          {extra}
+        </div>
+      )}
+
+      <Card>
+        {(cardTitle || cardHint) && <CardHeader title={cardTitle} hint={cardHint} />}
+        <StateBlock
+          state={state}
+          filled={
+            <>
+              <Table columns={columns} rows={rows} rowKey={rowKey} onRowClick={onRowClick} />
+              {(footerLeft || pager) && (
+                <TableFooter
+                  left={footerLeft}
+                  right={pager ? <Pager page={pager.page} pageCount={pager.pageCount} onChange={pager.onChange} /> : undefined}
+                />
+              )}
+            </>
+          }
+          empty={empty ?? <EmptyState />}
+          error={<ErrorState onRetry={onRetry} />}
+        />
+      </Card>
+    </div>
+  );
+}
