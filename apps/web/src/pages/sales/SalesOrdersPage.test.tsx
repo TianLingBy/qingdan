@@ -116,14 +116,73 @@ describe('销售单 E 页面', () => {
     expect(html).toContain('销售单 E');
     expect(html).toContain('E-0001-20261108-0001');
     expect(html).toContain('王记五金');
-    expect(html).toContain('¥225.00');
+    // 列表口径照稿子 money()：整数金额不补 .00（D9，与采购单 / 加工单同口径）
+    expect(html).toContain('¥225');
+    expect(html).not.toContain('¥225.00');
     expect(html).toContain('进行中');
-    expect(html).toContain('+ 新建销售单');
+    // 页头按钮照稿子 PageAction：图标 + 单节点文案，不再有手写的「+ 」前缀
+    expect(html).toContain('新建销售单');
+    expect(html).not.toContain('+ 新建销售单');
     // 数量合计来自明细行，不是单头字段
     expect(html).toContain('>10<');
     // 日期列照稿子到天、分隔符也是连字符（`2026-11-08`）：带时分会让 8 列挤爆卡片。
     expect(html).toContain('2026-11-08');
     expect(html).not.toContain('11/08 10:00');
+  });
+
+  it('状态统计片恒列契约四档（D10）—— 筛过一档也不能让其余档从界面消失', () => {
+    const html = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER] }));
+    const chips = /<div class="chips"[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? '';
+    for (const label of ['全部', '进行中', '已发货', '已完成', '已取消']) {
+      expect(chips).toContain(label);
+    }
+    // 「待审批」是稿子的 `bad`：本仓破下限在保存时就被 422 挡回（D20 本批无审批端点），
+    // 库里不存在这个状态，画出来只会是一条永远为 0 的片（D8 waiver）。
+    expect(chips).not.toContain('待审批');
+  });
+
+  it('条数只在能算准时画（D10）；翻页态下不画，免得把本页当成全量', () => {
+    const single = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER] }));
+    expect(/<div class="chips"[^>]*>([\s\S]*?)<\/div>/.exec(single)?.[1]).toContain('<b>1</b>');
+
+    const paged = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER], total: 45 }));
+    const chips = /<div class="chips"[^>]*>([\s\S]*?)<\/div>/.exec(paged)?.[1] ?? '';
+    expect(chips).not.toContain('<b>');
+    expect(chips).toContain('已完成');
+  });
+
+  it('空列表不写「合计 ¥0」（0 >= 0 也成立，会把「没有单据」读成「金额是零」）', () => {
+    const html = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [], total: 0 }));
+    expect(html).not.toContain('· 合计');
+    expect(html).not.toContain('¥0');
+  });
+
+  it('经手人下拉照稿子的 `select.sel`；「只看我的」时禁用', () => {
+    // 稿子 `.sel` 只画在 `m.dual = 1` 的页上，且整块受 `read_all` 控制 —— 没有该权限时
+    // 画一个切不动的框比没有更糟（D106），所以这里要用带 `read_all` 的账号。
+    const html = renderPage(
+      seedClient({
+        me: {
+          ...ME_WITH_PRICE,
+          scope: [
+            {
+              domain: 'sales',
+              actions: ['read', 'read_all', 'create', 'update', 'delete', 'export', 'view_price'],
+            },
+          ],
+        },
+        orders: [ORDER],
+      }),
+    );
+    expect(html).toContain('class="sel"');
+    expect(html).toContain('全部经手人');
+    // 后端没有 handlerId 参数：控件必须自己说清是本页内筛，否则会被当成服务端全量。
+    expect(html).toContain('本页内筛选');
+
+    // 无 read_all：不画开关也不画下拉，直接说明「仅显示本人单据」。
+    const restricted = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER] }));
+    expect(restricted).not.toContain('class="sel"');
+    expect(restricted).toContain('仅显示本人单据');
   });
 
   it('列表「商品」列：单商品写名字，多商品补「等 N 种」', () => {
@@ -184,7 +243,8 @@ describe('销售单 E 页面', () => {
     );
 
     expect(html).toContain('需要 sales.create');
-    expect(html).toContain('暂无销售单');
+    // 空态照稿子 EMPTY['sales-orders']：一句「还没有销售单」+ 下一步说明
+    expect(html).toContain('还没有销售单');
   });
 
   it('页头照稿子写清「发货与签收两个动作」，签收后才认收入（D94）', () => {
@@ -293,7 +353,8 @@ function renderDetailPanel(
 
 /** 取出某个按钮自己的标签，避免被旁边的提示文案干扰。 */
 function buttonTag(html: string, label: string): string {
-  const match = new RegExp(`<button[^>]*>${label}</button>`).exec(html);
+  // 页头按钮照稿子先画图标（`<svg class="ic">`）再写文案，正则要允许中间隔一个 svg。
+  const match = new RegExp(`<button[^>]*>(?:<svg[\\s\\S]*?</svg>)?${label}</button>`).exec(html);
   expect(match, `找不到按钮「${label}」`).not.toBeNull();
   return match![0];
 }
@@ -490,7 +551,7 @@ describe('v3.0 列表版式（#431）', () => {
   it('合计只在「一页装得下全部」时给，翻页态不拿本页和冒充全量', () => {
     const single = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER] }));
     expect(single).toContain('· 合计');
-    expect(single).toContain('¥225.00');
+    expect(single).toContain('¥225');
 
     const paged = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER], total: 45 }));
     expect(paged).not.toContain('· 合计');
