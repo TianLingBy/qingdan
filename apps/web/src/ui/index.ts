@@ -6,3 +6,4 @@ export * from './state';
 export * from './chart';
 export * from './nav';
 export * from './decor';
+export * from './page';
