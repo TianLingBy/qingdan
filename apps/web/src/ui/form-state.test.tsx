@@ -8,13 +8,13 @@ const html = (node: React.ReactElement) => renderToStaticMarkup(node);
 describe('ui/form（#510 PR-2）', () => {
   it('Input 错误态加 err 类，不写内联颜色', () => {
     const out = html(<Input value="x" onChange={() => {}} error />);
-    expect(out).toContain('ipt err');
+    expect(out).toContain('class="err"');
     expect(out).not.toContain('style=');
   });
 
   it('Field 必填星号 + 错误提示', () => {
     const out = html(<Field label="原因" required error="必填"><Input value="" onChange={() => {}} /></Field>);
-    expect(out).toContain('fm-label');
+    expect(out).toContain('<label');
     expect(out).toContain('必填');
   });
 
@@ -24,9 +24,9 @@ describe('ui/form（#510 PR-2）', () => {
     expect(out).toContain('选项 A');
   });
 
-  it('FormGrid 两列 fm / 三列 fm c3', () => {
+  it('FormGrid 输出稿子 .fm，宽字段加 .w 跨列', () => {
     expect(html(<FormGrid>x</FormGrid>)).toContain('class="fm"');
-    expect(html(<FormGrid cols={3}>x</FormGrid>)).toContain('fm c3');
+    expect(html(<Field label="原因" wide><Input value="" onChange={() => {}} /></Field>)).toContain('class="w"');
   });
 
   it('Alert 角色 alert', () => {
