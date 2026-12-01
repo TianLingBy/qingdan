@@ -1493,7 +1493,12 @@ export function InternalTradeOrdersPage() {
           `.tf` 页脚在非 filled 态自动收起翻页，只留条数汇总。
         */}
         <div className="tf">
-          <span>共 {rows.length} 条</span>
+          {/*
+            稿子写成**一整串模板串**「共 N 条 · 合计 」后面跟 `<b class="num">`。
+            写成 `共 {n} 条` 的话 JSX 会切成「共」「N」「条」三个文本节点，`ui:dom` 比文本叶子时
+            逐条对不上（A / E 两页就是这么改的）。N 单不给合计：游标分页没有 `total`。
+          */}
+          <span>{`共 ${rows.length} 条`}</span>
           {/*
             分页条**始终画**（照稿子）：原来只有「还有上一批 / 下一批」时才渲染，
             一页装得下的时候页脚右边就空着，跟稿子对不上；而且「这页是不是最后一批」
