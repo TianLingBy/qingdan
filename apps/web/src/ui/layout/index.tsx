@@ -1,0 +1,171 @@
+import type { ReactNode } from 'react';
+import { Icon, type IconName } from '../../components/icons/Icon';
+import { Button, type ButtonProps } from '../primitive';
+
+/**
+ * ui/layout（#510 PR-1）：稿子的页面骨架零件（.ph/.card/.card-h/table/.tf/.pager）。
+ * 只负责摆位与语义，不内置业务字段、不写死颜色尺寸。
+ */
+
+export interface ActionSpec extends Omit<ButtonProps, 'children'> {
+  readonly label: string;
+  /** 权限点，如 purchase.export；由组件内部 allows() 判显隐/置灰（#511 规则）。 */
+  readonly need?: string;
+}
+
+export interface PageHeaderProps {
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly actions?: readonly ActionSpec[];
+  /** 注入权限判定，避免组件层直接 import access（保持纯展示）。 */
+  readonly allows?: (scope: string) => boolean;
+}
+
+export function PageHeader({ title, subtitle, actions = [], allows }: PageHeaderProps) {
+  return (
+    <div className="ph">
+      <div>
+        <h1>{title}</h1>
+        {subtitle && <p>{subtitle}</p>}
+      </div>
+      <div className="acts">
+        {actions.map((action) => {
+          const { label, need, ...rest } = action;
+          const permitted = need ? (allows ? allows(need) : true) : true;
+          return (
+            <Button key={label} {...rest} disabled={!permitted || rest.disabled} title={rest.title ?? (permitted ? undefined : `需要 ${need} 权限`)}>
+              {label}
+            </Button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function Card({ children }: { readonly children: ReactNode }) {
+  return <div className="card">{children}</div>;
+}
+
+export interface CardHeaderProps {
+  readonly title: ReactNode;
+  readonly hint?: ReactNode;
+}
+
+export function CardHeader({ title, hint }: CardHeaderProps) {
+  return (
+    <div className="card-h">
+      <h3>{title}</h3>
+      {hint !== undefined && <small>{hint}</small>}
+    </div>
+  );
+}
+
+export interface Column<T> {
+  readonly key: string;
+  readonly title: string;
+  readonly align?: 'left' | 'right';
+  readonly mono?: boolean;
+  readonly render: (row: T) => ReactNode;
+}
+
+export interface TableProps<T> {
+  readonly columns: readonly Column<T>[];
+  readonly rows: readonly T[];
+  readonly rowKey: (row: T) => string;
+  readonly onRowClick?: (row: T) => void;
+  readonly state?: 'filled' | 'empty' | 'loading' | 'error';
+}
+
+export function Table<T>({ columns, rows, rowKey, onRowClick, state = 'filled' }: TableProps<T>) {
+  return (
+    <div className="tw">
+      <table data-state={state}>
+        <thead>
+          <tr>
+            {columns.map((column) => (
+              <th key={column.key} className={column.align === 'right' ? 'r' : undefined}>
+                {column.title}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {state === 'filled' &&
+            rows.map((row) => (
+              <tr key={rowKey(row)} className={onRowClick ? 'r-row' : undefined} onClick={onRowClick ? () => onRowClick(row) : undefined}>
+                {columns.map((column) => (
+                  <td key={column.key} className={[column.align === 'right' ? 'r' : '', column.mono ? 'mono' : ''].filter(Boolean).join(' ') || undefined}>
+                    {column.render(row)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export interface TableFooterProps {
+  readonly left: ReactNode;
+  readonly right?: ReactNode;
+}
+
+export function TableFooter({ left, right }: TableFooterProps) {
+  return (
+    <div className="tf">
+      <span>{left}</span>
+      {right !== undefined && <span>{right}</span>}
+    </div>
+  );
+}
+
+export interface PagerProps {
+  readonly page: number;
+  readonly pageCount: number;
+  readonly onChange: (page: number) => void;
+}
+
+export function Pager({ page, pageCount, onChange }: PagerProps) {
+  const go = (target: number) => onChange(Math.min(Math.max(1, target), Math.max(1, pageCount)));
+  return (
+    <div className="pager">
+      <button type="button" title="首页" onClick={() => go(1)}>«</button>
+      <button type="button" title="上一页" onClick={() => go(page - 1)}>‹</button>
+      <button type="button" className="on" aria-current="page">{page}</button>
+      <button type="button" title="下一页" onClick={() => go(page + 1)}>›</button>
+      <button type="button" title="末页" onClick={() => go(pageCount)}>»</button>
+    </div>
+  );
+}
+
+export function Grid({ children, cols = 'g2' }: { readonly children: ReactNode; readonly cols?: 'g2' | 'bars' | 'cols3' }) {
+  return <div className={cols}>{children}</div>;
+}
+
+export function Legend({ items }: { readonly items: readonly { readonly label: string; readonly colorVar: string }[] }) {
+  return (
+    <div className="legend">
+      {items.map((item) => (
+        <span key={item.label}>
+          <i style={{ ['--c' as string]: item.colorVar }} />
+          {item.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export function SubActions({ children }: { readonly children: ReactNode }) {
+  return <div className="rowacts">{children}</div>;
+}
+
+export function Section({ title, children }: { readonly title: string; readonly children: ReactNode }) {
+  return (
+    <div className="sec">
+      <h4>{title}</h4>
+      {children}
+    </div>
+  );
+}

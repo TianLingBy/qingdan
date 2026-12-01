@@ -16,6 +16,7 @@ import { LoginPage } from '../pages/auth/LoginPage';
 import { PlaceholderPage } from '../pages/PlaceholderPage';
 import { SettingsPage } from '../pages/settings/SettingsPage';
 import { WorkbenchPage } from '../pages/workbench/WorkbenchPage';
+import { UiKitPage } from '../ui-kit/UiKitPage';
 import type { ImplementedPageId } from './implemented';
 import { DEFAULT_ROUTE_PATH, ROUTE_TABLE, SETTINGS_ROUTE, type RouteEntry } from './routes';
 import { readSession } from './session-guard';
@@ -260,9 +261,20 @@ const settingsRoute = createRoute({
   component: SettingsPage,
 });
 
+/**
+ * /ui-kit（#510）：组件验收现场，隐藏路由（不进 ROUTE_TABLE / 侧栏 / entries）。
+ * 挂 root 下、无 AppLayout 外壳限制，便于单独看组件；开发用，不影响 22 页 IA。
+ */
+const uiKitRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/ui-kit',
+  component: UiKitPage,
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
+  uiKitRoute,
   appLayoutRoute.addChildren([...regularPageRoutes, settingsRoute]),
   v30InventoryLayoutRoute.addChildren(inventoryPageRoutes),
 ]);
