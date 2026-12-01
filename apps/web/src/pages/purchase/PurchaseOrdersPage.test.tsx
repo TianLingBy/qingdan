@@ -262,6 +262,27 @@ describe('采购单 A 页面', () => {
     expect(html).toContain('--i:0');
     expect(html).toContain('--i:1');
   });
+
+  it('状态统计片恒列四档（D10）—— 筛过一档也不能让其余档从界面消失', () => {
+    // 稿子按「数据里出现过哪些状态」裁剪，是因为它拿的是未筛选的整份数据；
+    // 我们的 rows 是「当前查询结果的一页」，照搬裁剪会把别的档抹掉。
+    const html = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER] }));
+    const chips = /<div class="chips"[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? '';
+    for (const label of ['全部', '进行中', '在途', '已完成', '已取消']) {
+      expect(chips).toContain(label);
+    }
+  });
+
+  it('一页装下全部时才画条数（D10）；翻页态下不画，免得把本页当成全量', () => {
+    const single = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER], total: 1 }));
+    expect(/<div class="chips"[^>]*>([\s\S]*?)<\/div>/.exec(single)?.[1]).toContain('<b>1</b>');
+
+    // total 40 > 本页 1 行：还有别的页，任何「N 张」写法都会被读成全量。
+    const paged = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER], total: 40 }));
+    const chips = /<div class="chips"[^>]*>([\s\S]*?)<\/div>/.exec(paged)?.[1] ?? '';
+    expect(chips).not.toContain('<b>');
+    expect(chips).toContain('已完成');
+  });
 });
 
 describe('采购单详情「完成」入口（D94 起权限是 purchase.approve）', () => {
