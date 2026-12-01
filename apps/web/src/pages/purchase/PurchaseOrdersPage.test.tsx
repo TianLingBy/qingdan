@@ -479,6 +479,12 @@ describe('v3.0 版式（#431）', () => {
     // 45 张但只拿到 1 行 → 后端没有「全量货款汇总」，宁可不写
     const paged = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER], total: 45 }));
     expect(paged).not.toContain('· 合计');
+
+    // 一张都没有：`0 >= 0` 也成立，少了 `rows.length > 0` 就会写出「共 0 条 · 合计 ¥0」
+    // —— 库是空的却说合计是零，读起来像金额算错了
+    const empty = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [], total: 0 }));
+    expect(empty).not.toContain('· 合计');
+    expect(empty).not.toContain('¥0');
   });
 
   it('无看价权限时页脚不给合计（金额是 null，不是 0）', () => {

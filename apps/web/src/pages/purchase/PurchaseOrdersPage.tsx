@@ -1560,11 +1560,20 @@ export function PurchaseOrdersPage() {
    * 折中：只有「一页装得下全部」（`rows.length >= total`）时合计才等于全量，
    * 这时给合计；翻页态只写条数。无看价权限时金额是 `null`，同样不画
    * （除了看 `null` 再按 `canViewPrice` 兜一道：遮罩页面里冒出「合计 ¥…」比不显示更糟）。
+   *
+   * 三点别改：
+   * 1. `rows.length > 0` 不能省——空列表时 `0 >= 0` 也成立，会算出一个
+   *    「共 0 条 · 合计 ¥0」。库是空的却说合计是零，读起来像金额算错了。
+   * 2. 合计算 `rows` 而不是 `visibleRows`：经手人下拉是「本页内筛选」（`title` 里写着），
+   *    只换表里显示哪些行，不换页脚说的是哪一批。页脚「共 N 条」的 N 是 `total`，
+   *    合计要是只算筛出来的那几行，同一句话里两个数说的就不是一批货了。
+   * 3. 分母永远是 `total`，不是 `rows.length`：`rows.length >= total` 才成立，
+   *    少一行都说明还有没装下的，这时给「合计」等于把部分和当全量。
    */
   const amounts = rows.map((row) => row.goodsAmount);
   const allAmountsVisible = amounts.every((value) => value !== null);
   const goodsSum =
-    canViewPrice && total !== null && rows.length >= total && allAmountsVisible
+    canViewPrice && total !== null && rows.length > 0 && rows.length >= total && allAmountsVisible
       ? sumDecimal(amounts.filter((value): value is string => value !== null))
       : null;
   const detailOrder = detail.data;
