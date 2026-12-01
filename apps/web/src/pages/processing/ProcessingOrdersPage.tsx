@@ -1913,12 +1913,16 @@ export function ProcessingOrdersPage() {
    * 统计片固定画契约里的四档（`ProcessingOrderStatusSchema`：进行中 / 在途 / 已完成 / 已取消）。
    *
    * 稿子 `orderTools()` 写的是「本批数据里出现过的状态」，但那是演示数据的副作用：
-   * 滤掉某一档后其余档会从界面上消失，用户再也点不回来。四档是契约全集，恒定画出来才对。
+   * 滤掉某一档后其余档会从界面上消失，用户只能先点回「全部」才能切。
+   * 四档是契约全集，恒定画出来才对。
    *
-   * `<b>` 里的数字是**本页**条数，不是全量 —— 加工单走游标分页（`PageQuerySchema`），
-   * 响应里没有 `total`、也没有分组计数（与采购单页同口径）。
+   * `<b>` 里的数字**只在能算准时画**（D10）：加工单走游标分页（`PageQuerySchema`），
+   * 响应没有 `total`、也没有分组计数，但「第一页 + `nextCursor === null`」
+   * 等价于「一次装下了全部」，此时本页数就是全量数。
+   * 按状态筛过之后同样不画 —— 计数只剩那一档、其余恒为 0，读起来像「一张都没有」。
    */
   const statusOptions = ['进行中', '在途', '已完成', '已取消'] as const;
+  const showCounts = status === '' && pageIndex === 0 && nextCursor === null;
   const countOf = (value: '' | ProcessingOrderStatus) =>
     value === '' ? rows.length : rows.filter((row) => row.status === value).length;
 
@@ -1997,7 +2001,14 @@ export function ProcessingOrdersPage() {
               autoComplete="off"
             />
           </label>
-          <div className="chips">
+          <div
+            className="chips"
+            title={
+              showCounts
+                ? '状态统计：一次装下了全部单据'
+                : '条数未显示 —— 后端无分组计数，仅在「未按状态筛选且一页装下全部」时才画'
+            }
+          >
             <button
               type="button"
               className={status === '' ? 'chip on' : 'chip'}
@@ -2009,7 +2020,7 @@ export function ProcessingOrdersPage() {
               }}
             >
               全部
-              <b>{countOf('')}</b>
+              {showCounts ? <b>{countOf('')}</b> : null}
             </button>
             {statusOptions.map((value) => (
               <button
@@ -2024,7 +2035,7 @@ export function ProcessingOrdersPage() {
                 }}
               >
                 {value}
-                <b>{countOf(value)}</b>
+                {showCounts ? <b>{countOf(value)}</b> : null}
               </button>
             ))}
           </div>
