@@ -18,7 +18,7 @@
     "apps/web/src/pages/permissions/PermissionsPage.tsx": 7,
     "apps/web/src/pages/processing/ProcessingOrdersPage.tsx": 52,
     "apps/web/src/pages/processing/ShipDialog.tsx": 4,
-    "apps/web/src/pages/purchase/PurchaseOrdersPage.tsx": 43,
+    "apps/web/src/pages/purchase/PurchaseOrdersPage.tsx": 41,
     "apps/web/src/pages/purchase/ShipDialog.tsx": 4,
     "apps/web/src/pages/report/ProfitReportPage.tsx": 15,
     "apps/web/src/pages/reversals/CustomerReturnsPanel.tsx": 14,

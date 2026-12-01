@@ -174,14 +174,18 @@ describe('采购单 A 页面', () => {
     expect(html).toContain('宁波塑料厂');
     // 明细只有 productId：商品名靠主数据映射，映射不到才降级成短 id
     expect(html).toContain('不锈钢合页 4寸');
-    expect(html).toContain('¥4,300.00');
+    // 列表口径照稿子 money()：整数金额不补 .00（稿子写 ¥8,600）
+    expect(html).toContain('¥4,300');
+    expect(html).not.toContain('¥4,300.00');
     expect(html).toContain('进行中');
     // 稿子列表是 8 列：单号 / 供应商 / 物料 / 数量 / 金额 / 状态 / 负责人 / 日期。
     // 经手人在列表里以「负责人」列出现（以前塞在详情里，少了这一列）。
     expect(html).toContain('<th>负责人</th>');
     expect(html).toContain('>日期</th>');
-    // 页头主按钮按稿子是「+ 新建采购单」（`design/v3.0/index.html` L1637）
-    expect(html).toContain('+ 新建采购单');
+    // 页头两个按钮按稿子 `head()`（`design/v3.0/index.html` L1637）：导出在前、新建在后，
+    // 新建是 `btn pri`，图标走 `<Icon />`（稿子是 `<svg class="ic"><use href="#i-plus">`）
+    expect(html).toContain('导出 CSV');
+    expect(html).toMatch(/class="btn pri"[\s\S]*?新建采购单/);
   });
 
   it('无看价权限时金额全遮罩，且不把 null 当 0（D79）', () => {
@@ -219,13 +223,65 @@ describe('采购单 A 页面', () => {
     );
 
     expect(html).toContain('需要 purchase.create');
-    expect(html).toContain('暂无采购单');
+    expect(html).toContain('还没有采购单');
   });
 
-  it('空列表给出明确空态与下一步', () => {
+  it('空列表给出明确空态与下一步（文案取自稿子 EMPTY[\'purchase-orders\']）', () => {
     const html = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [] }));
-    expect(html).toContain('暂无采购单');
-    expect(html).toContain('+ 新建采购单');
+    expect(html).toContain('还没有采购单');
+    expect(html).toContain('到货确认时自动建批次并锁价');
+    // 空态的主行动照稿子 `emptyAction()`：`btn pri` + 「新建采购单」
+    expect(html).toMatch(/class="btn pri"[\s\S]*?新建采购单/);
+  });
+
+  it('负责人是自己时缀「（我）」，别人的单不缀（稿子 who()）', () => {
+    // 稿子 `who = h => h + (h === R().name ? '（我）' : '')`（design/v3.0/index.html L1018）。
+    // 一张表里三个人名，不标「我」就得靠记 id 才知道哪张是自己的。
+    // 种子没带员工目录，姓名回退成短 id（`shortIdLabel`），所以这里断言 id 形态。
+    const mine = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER] }));
+    expect(mine).toMatch(/e1（我）/);
+
+    const others = renderPage(
+      seedClient({ me: ME_WITH_PRICE, orders: [{ ...ORDER, handlerId: 'e9' }] }),
+    );
+    expect(others).not.toContain('（我）');
+  });
+
+  it('数据行带 `--i` 递增索引（稿子的逐行淡入延迟）', () => {
+    // `tbody tr { animation-delay: calc(var(--i, 0) * 28ms) }` 读的就是这个变量。
+    // 少了它十行同时出现，入场是「整片闪一下」而不是稿子的阶梯淡入。
+    const html = renderPage(
+      seedClient({
+        me: ME_WITH_PRICE,
+        orders: [
+          { ...ORDER, id: 'o1', orderNo: 'A-0001' },
+          { ...ORDER, id: 'o2', orderNo: 'A-0002' },
+        ],
+      }),
+    );
+    expect(html).toContain('--i:0');
+    expect(html).toContain('--i:1');
+  });
+
+  it('状态统计片恒列四档（D10）—— 筛过一档也不能让其余档从界面消失', () => {
+    // 稿子按「数据里出现过哪些状态」裁剪，是因为它拿的是未筛选的整份数据；
+    // 我们的 rows 是「当前查询结果的一页」，照搬裁剪会把别的档抹掉。
+    const html = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER] }));
+    const chips = /<div class="chips"[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? '';
+    for (const label of ['全部', '进行中', '在途', '已完成', '已取消']) {
+      expect(chips).toContain(label);
+    }
+  });
+
+  it('一页装下全部时才画条数（D10）；翻页态下不画，免得把本页当成全量', () => {
+    const single = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER], total: 1 }));
+    expect(/<div class="chips"[^>]*>([\s\S]*?)<\/div>/.exec(single)?.[1]).toContain('<b>1</b>');
+
+    // total 40 > 本页 1 行：还有别的页，任何「N 张」写法都会被读成全量。
+    const paged = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER], total: 40 }));
+    const chips = /<div class="chips"[^>]*>([\s\S]*?)<\/div>/.exec(paged)?.[1] ?? '';
+    expect(chips).not.toContain('<b>');
+    expect(chips).toContain('已完成');
   });
 });
 
@@ -417,11 +473,18 @@ describe('v3.0 版式（#431）', () => {
     // 1 张、total 也是 1 → 全部都在这一页，合计可信
     const single = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER], total: 1 }));
     expect(single).toContain('合计');
-    expect(single).toContain('¥4,300.00');
+    // 合计同样是列表口径（稿子 `money(total)`），整数不带 .00
+    expect(single).toContain('¥4,300');
 
     // 45 张但只拿到 1 行 → 后端没有「全量货款汇总」，宁可不写
     const paged = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER], total: 45 }));
     expect(paged).not.toContain('· 合计');
+
+    // 一张都没有：`0 >= 0` 也成立，少了 `rows.length > 0` 就会写出「共 0 条 · 合计 ¥0」
+    // —— 库是空的却说合计是零，读起来像金额算错了
+    const empty = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [], total: 0 }));
+    expect(empty).not.toContain('· 合计');
+    expect(empty).not.toContain('¥0');
   });
 
   it('无看价权限时页脚不给合计（金额是 null，不是 0）', () => {
@@ -502,6 +565,33 @@ describe('开单现场建档（D100）', () => {
     expect(html).not.toContain('已建档');
     expect(html).not.toContain('待审核');
     expect(html).toContain('value="宏发五金"');
+  });
+
+  it('名称框下面挂了建档防重联想：命中已有档案可点回下拉（#431 必做点 7）', () => {
+    // 组件与请求层早就有（`components/SuggestHint.tsx` + `masterdata-suggest-api.ts`），
+    // 但页面一直只 import 没挂上 —— 打完名字什么提示也没有，用户很容易为一个已有档案
+    // 再建一份（D99 防重就是为这个）。这条守「接上了」这件事本身。
+    const companyId = '01900000-0000-7000-8000-000000000002';
+    const client = createQueryClient();
+    client.setQueryData(['masterdata', 'suggest', 'supplier', companyId, '宏发五金'], {
+      candidates: [
+        { id: 's1', name: '宏发五金制品厂', score: 0.92, reason: '名称高度相似' },
+      ],
+    });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <NewSupplierInlineForm
+          fields={{ name: '宏发五金', contactName: '', contactPhone: '' }}
+          onChange={() => undefined}
+          companyId={companyId}
+          onPickExisting={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('已有相似档案');
+    expect(html).toContain('宏发五金制品厂');
+    // 提示条要通栏：` .fm > .w { grid-column: 1/-1 } `
+    expect(html).toContain('class="w"');
   });
 });
 

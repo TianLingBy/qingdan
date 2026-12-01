@@ -20,10 +20,12 @@ import type {
   Product,
 } from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react';
 import { ApiError } from '../../api/client';
 import { BatchPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
+import { Icon } from '../../components/icons/Icon';
+import { PageAction, PageHeader } from '../../components/PageHeader';
 import {
   DetailHead,
   DetailTrack,
@@ -33,6 +35,7 @@ import {
   LinesFooter,
 } from '../../components/OrderDetailUI';
 import { allows, type ScopeAction } from '../../lib/access';
+import { detailIdFromLocation } from '../../lib/detail-route';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState, type ListState } from '../../lib/list-state';
 import {
@@ -45,6 +48,7 @@ import {
 } from '../../lib/write-error';
 import {
   formatMoney,
+  formatMoneyCompact,
   formatQty,
   cancelDisabledReason,
   sumDecimal,
@@ -717,6 +721,14 @@ export function InternalTradeOrdersPage() {
    */
   const [scopeFilter, setScopeFilter] = useState<'' | 'mine' | 'all'>('');
   const [keyword, setKeyword] = useState('');
+  /**
+   * 经手人（稿子工具栏那个 `select.sel`，`title="handlerId：经手人"`）。
+   *
+   * `InternalTradeOrderListQuerySchema` 没有 `handlerId` 参数，所以它筛的是**本页已加载的行**，
+   * 与采购单 A / 加工单 B / 销售单 E 同一口径（`title` 里写明「本页内筛选」）。
+   * 存在理由是稿子有：不画的话工具栏右侧就只剩分段开关，看着像少了一半。
+   */
+  const [handlerFilter, setHandlerFilter] = useState('');
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [pageIndex, setPageIndex] = useState(0);
 
@@ -730,7 +742,9 @@ export function InternalTradeOrdersPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   /** 版本冲突后已把最新 version 接上时的提示（与红色报错互斥）。 */
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(
+    detailIdFromLocation,
+  );
   /** 撤销发货的原因草稿：点「撤销发货」只展开输入区，确认为空时不发请求。 */
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [revokeReason, setRevokeReason] = useState('');
@@ -1080,23 +1094,58 @@ export function InternalTradeOrdersPage() {
   const serverIssues = save.error instanceof ApiError ? extractIssues(save.error.details) : [];
   const rows = list.data?.items ?? [];
   const nextCursor = list.data?.nextCursor ?? null;
-  /** 列表四态（v0.13 `data-state`）：算一个字符串交给 DOM，渲染分支由 CSS 决定。 */
+  /** 经手人筛的是「本页已加载的行」——后端没有该查询参数，别让人以为是服务端全量。 */
+  const visibleRows = handlerFilter ? rows.filter((row) => row.handlerId === handlerFilter) : rows;
+  /**
+   * 列表四态（v0.13 `data-state`）：算一个字符串交给 DOM，渲染分支由 CSS 决定。
+   * 判据用**实际画出来的行**：经手人筛到 0 行时要显示「没有符合条件的单据」，
+   * 只看 `rows.length` 会渲染出「filled 但一行没有」的空白表。
+   */
   const listState: ListState = resolveListState({
     isPending: list.isPending,
     hasError: list.error !== null,
-    isEmpty: rows.length === 0,
+    isEmpty: visibleRows.length === 0,
   });
   const detailOrder = detail.data;
   const meData = me.data;
 
   /**
-   * 状态统计片（稿子 `.chip > b`）。**不画条数**：N 单走游标分页（`PageQuerySchema`
-   * 只有 cursor/limit，没有 `total`，也没分组计数），这一批只有 N 条不等于全量 N 条。
-   * 只列这一批里出现过的状态，空态不画一排 0。
+   * 状态统计片（稿子 `orderTools()` L1612–1614 的 `div.chips`）。
+   *
+   * 片**恒列契约四档**（`INTERNAL_TRADE_STATES`：进行中 / 在途 / 已完成 / 已取消）+「全部」。
+   * 稿子写的是「本批数据里出现过的状态」，但那是演示数据的副作用：滤掉某一档后其余档会从
+   * 界面上消失，用户只能先点回「全部」才能切（D10）。
+   *
+   * `<b>` 里的数字**只在能算准时画**：N 单走游标分页（`PageQuerySchema` 只有 cursor/limit，
+   * 响应没有 `total`、也没有分组计数），但「第一页 + `nextCursor === null`」等价于
+   * 「一次装下了全部」，此时本页数就是全量数；按状态筛过之后也不画——计数只剩那一档、
+   * 其余恒为 0，读起来像「一张都没有」。
    */
-  const statusesInPage = INTERNAL_TRADE_STATES.filter(
-    (item) => status === item || rows.some((row) => row.status === item),
-  );
+  const showCounts = status === '' && pageIndex === 0 && nextCursor === null;
+  const countOf = (value: '' | InternalTradeOrderStatus) =>
+    value === '' ? rows.length : rows.filter((row) => row.status === value).length;
+
+  /** 经手人下拉的选项：本页出现过的经手人（去重、保序）。 */
+  const handlerOptions = [
+    ...new Set(rows.map((row) => row.handlerId).filter((id): id is string => Boolean(id))),
+  ];
+
+  /**
+   * 空态分两套（稿子 `orderTable()` 的 `emptyOpts`）：
+   * 筛过但没结果 → `filter` 图标 +「没有符合条件的单据」+ 清除筛选；
+   * 真没数据 → `inbox` + 稿子 EMPTY 文案（`design/v3.0/index.html` L1150）。
+   * 两种混成一句会让人以为单据丢了。
+   */
+  const hasFilter = keyword !== '' || status !== '' || scopeFilter === 'mine' || handlerFilter !== '';
+
+  const clearFilters = () => {
+    setKeyword('');
+    setStatus('');
+    setScopeFilter('');
+    setHandlerFilter('');
+    setCursors([null]);
+    setPageIndex(0);
+  };
 
   /** 整单金额 = 行金额合计。任一行为 null（无 `internal_trade.view_price`，D79）就整体遮罩。 */
   const amountOf = (order: InternalTradeOrder): string | null => {
@@ -1108,19 +1157,19 @@ export function InternalTradeOrdersPage() {
 
   return (
     <section className="page-body">
-      {/* 页头照稿子 `.ph`：一行大标题 + 一行原文说明，右侧只放「+ 新建内部交易单」。
-          自写的 eyebrow、长说明、两条权限告示都不在稿子里，已删；缺权限改走按钮 title。 */}
-      <div className="ph">
-        <div>
-          <h1>内部交易单 N</h1>
-          <p>{PAGE_DESCRIPTION}</p>
-        </div>
-        <div className="acts">
-          <button
-            type="button"
+      {/* 页头照稿子 `head()`（L1556）：`div.ph` 一行大标题 + 一行说明 + `div.acts`。
+          组装交给 `PageHeader`（与 A / B / E 同一份 DOM），按钮用 `PageAction` 带 `svg.ic`：
+          稿子的「＋」是图标不是文本节点，手写 `" + 新建…"` 会多出一段文字、`ui:dom` 对不上。 */}
+      <PageHeader
+        title="内部交易单 N"
+        subtitle={PAGE_DESCRIPTION}
+        actions={
+          <PageAction
+            label="新建内部交易单"
+            icon="plus"
+            primary
             onClick={beginCreate}
             disabled={!can('create') || myCompanyIds.length === 0}
-            className="btn btn-p"
             title={
               !can('create')
                 ? '需要 internal_trade.create 权限'
@@ -1128,51 +1177,71 @@ export function InternalTradeOrdersPage() {
                   ? '当前账号没有可调拨的公司，请联系管理员分配公司权限'
                   : '执行「新建内部交易单」· 需要 internal_trade.create 权限'
             }
-          >
-            + 新建内部交易单
-          </button>
-        </div>
-      </div>
+          />
+        }
+      />
 
       {/*
-        工具栏照稿子 `orderTools()` 的顺序：搜索框 → 状态统计片 →（撑开）→ 范围控件。
-        - 状态从 `.seg` 分段改成 `.chips` 统计片（稿子就是统计片，带条数）；
-        - 范围从三档下拉改成稿子的两档分段；
-        - 发出 / 接收公司两个下拉删掉（见 PR「需要拍板」）：稿子没有，且顶栏切换器
-          要接线也是全站一次性做，本页不单独留一对下拉占位；
-        - 「全部经手人」不画：`InternalTradeOrderListQuerySchema` 没有 `handlerId`。
+        工具栏照稿子 `orderTools()`（`design/v3.0/index.html` L1612–1620）**逐节点搬**：
+        `div#dyn[data-state]` → `div.tools`（`label.field` 搜索 → `div.chips` 统计片 →
+        `div.grow` 撑开 → `div.seg` 范围 → `select.sel` 经手人）→ `div#tbl` → `div.card.list-card`。
+
+        两层 wrapper 不是冗余：稿子拿它们当四态切块的宿主（`#dyn` / `#tbl`），
+        `ui:dom` 比的是块序列，少一层就整体错位一条（A / B / E 三页都补过这一层）。
+
+        发出 / 接收公司两个下拉仍然删掉（D4）：稿子工具栏里没有它们，公司归顶栏切换器。
       */}
-      <div className="tools">
-        <label className="field">
-          <input
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-            placeholder="搜索单号…"
-            aria-label="搜索单号"
-          />
-        </label>
-        <div className="chips" role="group" aria-label="按状态筛选">
-          <button
-            type="button"
-            className={status === '' ? 'chip on' : 'chip'}
-            aria-pressed={status === ''}
-            onClick={() => setStatus('')}
+      <div data-state={listState}>
+        <div className="tools">
+          <label className="field">
+            <Icon name="search" />
+            <input
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+              placeholder="搜索单号、对接公司、商品…"
+              aria-label="搜索单号、对接公司或商品"
+              autoComplete="off"
+            />
+          </label>
+          <div
+            className="chips"
+            title={
+              showCounts
+                ? '状态统计：一次装下了全部单据'
+                : '条数未显示 —— 后端无分组计数，仅在「未按状态筛选且一页装下全部」时才画'
+            }
           >
-            全部
-          </button>
-          {statusesInPage.map((item) => (
             <button
-              key={item}
               type="button"
-              className={status === item ? 'chip on' : 'chip'}
-              aria-pressed={status === item}
-              title={INTERNAL_TRADE_STATE_HINT[item]}
-              onClick={() => setStatus(item)}
+              className={status === '' ? 'chip on' : 'chip'}
+              aria-pressed={status === ''}
+              onClick={() => {
+                setStatus('');
+                setCursors([null]);
+                setPageIndex(0);
+              }}
             >
-              {item}
+              全部
+              {showCounts ? <b>{countOf('')}</b> : null}
             </button>
-          ))}
-        </div>
+            {INTERNAL_TRADE_STATES.map((item) => (
+              <button
+                key={item}
+                type="button"
+                className={status === item ? 'chip on' : 'chip'}
+                aria-pressed={status === item}
+                title={INTERNAL_TRADE_STATE_HINT[item]}
+                onClick={() => {
+                  setStatus(item);
+                  setCursors([null]);
+                  setPageIndex(0);
+                }}
+              >
+                {item}
+                {showCounts ? <b>{countOf(item)}</b> : null}
+              </button>
+            ))}
+          </div>
         <div className="grow" />
         {/*
           看谁的（D106）：有 `internal_trade.read_all` 才给开关；没有就直说「仅显示本人单据」，
@@ -1180,33 +1249,52 @@ export function InternalTradeOrdersPage() {
           不传 scope 时由服务端按权限定，所以「全部单据」是默认亮着的那一档。
         */}
         {can('read_all') ? (
-          <div className="seg" role="group" aria-label="看谁的单据">
-            <button
-              type="button"
-              className={scopeFilter !== 'mine' ? 'on' : undefined}
-              aria-pressed={scopeFilter !== 'mine'}
-              onClick={() => {
-                setScopeFilter('all');
-                setCursors([null]);
-                setPageIndex(0);
-              }}
+          <>
+            <div className="seg">
+              <button
+                type="button"
+                className={scopeFilter !== 'mine' ? 'on' : undefined}
+                aria-pressed={scopeFilter !== 'mine'}
+                onClick={() => {
+                  setScopeFilter('all');
+                  setCursors([null]);
+                  setPageIndex(0);
+                }}
+              >
+                全部单据
+              </button>
+              <button
+                type="button"
+                className={scopeFilter === 'mine' ? 'on' : undefined}
+                aria-pressed={scopeFilter === 'mine'}
+                onClick={() => {
+                  setScopeFilter('mine');
+                  // 换「看谁的」等于换了一组数据，旧游标指向的位置在新集合里没有意义。
+                  setCursors([null]);
+                  setPageIndex(0);
+                  // 「只看我的」时下拉跟着禁用，留着上次选的人会让人以为筛的是别人。
+                  setHandlerFilter('');
+                }}
+              >
+                只看我的
+              </button>
+            </div>
+            <select
+              className="sel"
+              value={handlerFilter}
+              onChange={(event) => setHandlerFilter(event.target.value)}
+              disabled={scopeFilter === 'mine'}
+              title="handlerId：经手人（本页内筛选，服务端暂无该参数）"
+              aria-label="经手人"
             >
-              全部单据
-            </button>
-            <button
-              type="button"
-              className={scopeFilter === 'mine' ? 'on' : undefined}
-              aria-pressed={scopeFilter === 'mine'}
-              onClick={() => {
-                setScopeFilter('mine');
-                // 换「看谁的」等于换了一组数据，旧游标指向的位置在新集合里没有意义。
-                setCursors([null]);
-                setPageIndex(0);
-              }}
-            >
-              只看我的
-            </button>
-          </div>
+              <option value="">全部经手人</option>
+              {handlerOptions.map((id) => (
+                <option key={id} value={id}>
+                  {employeeLabel(id)}
+                </option>
+              ))}
+            </select>
+          </>
         ) : (
           <span className="note">仅显示本人单据（无 read_all 权限）</span>
         )}
@@ -1280,6 +1368,8 @@ export function InternalTradeOrdersPage() {
         **表头不可排序**：`InternalTradeOrderListQuerySchema` 只有 cursor/limit，没有 sort 参数
         （D95 的页码 + 排序还没铺到本模块），不画一个点了没反应的箭头。
       */}
+      {/* `div#tbl`：稿子用它包表格卡片，`ui:dom` 比块序列时这一层不能少。 */}
+      <div>
       <div className="card list-card" data-state={listState}>
         <div className="tw">
           <table>
@@ -1297,27 +1387,7 @@ export function InternalTradeOrdersPage() {
               </tr>
             </thead>
             <tbody data-state={listState}>
-              {/* 三个状态行常驻：CSS 按 data-state 只显示其中一个，colSpan 必须等于表头列数 */}
-              <tr className="st-tr st-loading">
-                <td colSpan={9}>
-                  <ListLoading label="正在加载内部交易单…" />
-                </td>
-              </tr>
-              <tr className="st-tr st-error">
-                <td colSpan={9}>
-                  <ListError
-                    title="内部交易单加载失败"
-                    error={list.error}
-                    onRetry={() => void list.refetch()}
-                  />
-                </td>
-              </tr>
-              <tr className="st-tr st-empty">
-                <td colSpan={9}>
-                  <ListEmpty title="暂无内部交易单。可调整筛选条件，或用右上角「+ 新建内部交易单」开第一张。" />
-                </td>
-              </tr>
-              {rows.map((order: InternalTradeOrder) => (
+              {visibleRows.map((order: InternalTradeOrder, rowIndex) => (
                 /*
                   整行可点进详情（稿子 `tr.r-row.click`）：编辑 / 取消 / 发货 / 到货确认都在
                   详情面板里，列表只负责「找到并打开」。键盘用户 Enter / 空格同效。
@@ -1325,6 +1395,12 @@ export function InternalTradeOrdersPage() {
                 <tr
                   key={order.id}
                   className="r-row click"
+                  /*
+                    稿子给每行 `style="--i:${i}"`（`orderTable()` L1631），配合
+                    `tbody tr { animation-delay: calc(var(--i, 0) * 28ms) }` 做逐行淡入；
+                    不给的话整片一起淡进来。
+                  */
+                  style={{ '--i': rowIndex } as CSSProperties}
                   tabIndex={0}
                   onClick={() => setDetailId(order.id)}
                   onKeyDown={(event) => {
@@ -1346,7 +1422,8 @@ export function InternalTradeOrdersPage() {
                     <ProductCell products={products.data?.items ?? []} lines={order.lines} />
                   </td>
                   <td className="r num">{formatQty(totalLineQty(order.lines))}</td>
-                  <td className="r num">{formatMoney(amountOf(order))}</td>
+                  {/* 列表口径照稿子 `money()`（D9 选项 B）：整数不补 .00，与合计行同一套 */}
+                  <td className="r num">{formatMoneyCompact(amountOf(order))}</td>
                   {/*
                     稿子的「计价」列每行都是「内部价」：N 单只有这一种计价方式，系统不按成本价 /
                     加成算，内部价由制单人手填（D68①）。常量列的意义在口径，不在数值，
@@ -1364,6 +1441,50 @@ export function InternalTradeOrdersPage() {
                   <td className="mono muted">{formatDateOnly(order.createdAt)}</td>
                 </tr>
               ))}
+              {/*
+                三行状态行照稿子 `stateRows()`：**数据行之后**，顺序「空 → 加载 → 错误」。
+                稿子 `orderTable()` 是 `pageRows.map(...) + stateRows(...)`；放在数据行之前时
+                `ui:dom` 看到的第一行是 `st-empty`，而稿子那边是数据行，逐节点全部错位。
+                三行常驻、靠 `data-state` 让 CSS 只显示其中一个，colSpan 必须等于表头列数。
+              */}
+              <tr className="st-tr st-empty">
+                <td colSpan={9}>
+                  {hasFilter ? (
+                    <ListEmpty
+                      icon="filter"
+                      title="没有符合条件的单据"
+                      hint="换个关键词，或清除筛选条件。"
+                      actionLabel="清除筛选"
+                      actionIcon={null}
+                      actionPrimary={false}
+                      onAction={clearFilters}
+                    />
+                  ) : (
+                    <ListEmpty
+                      title="还没有内部交易单"
+                      hint="兄弟公司之间调货时，内部交易单会显示在这里，签收后才转司。"
+                      actionLabel={
+                        can('create') && myCompanyIds.length > 0 ? '新建内部交易单' : undefined
+                      }
+                      onAction={beginCreate}
+                    />
+                  )}
+                </td>
+              </tr>
+              <tr className="st-tr st-loading">
+                <td colSpan={9}>
+                  <ListLoading label="正在加载内部交易单…" />
+                </td>
+              </tr>
+              <tr className="st-tr st-error">
+                <td colSpan={9}>
+                  <ListError
+                    title="内部交易单加载失败"
+                    error={list.error}
+                    onRetry={() => void list.refetch()}
+                  />
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -1375,7 +1496,12 @@ export function InternalTradeOrdersPage() {
           `.tf` 页脚在非 filled 态自动收起翻页，只留条数汇总。
         */}
         <div className="tf">
-          <span>共 {rows.length} 条</span>
+          {/*
+            稿子写成**一整串模板串**「共 N 条 · 合计 」后面跟 `<b class="num">`。
+            写成 `共 {n} 条` 的话 JSX 会切成「共」「N」「条」三个文本节点，`ui:dom` 比文本叶子时
+            逐条对不上（A / E 两页就是这么改的）。N 单不给合计：游标分页没有 `total`。
+          */}
+          <span>{`共 ${rows.length} 条`}</span>
           {/*
             分页条**始终画**（照稿子）：原来只有「还有上一批 / 下一批」时才渲染，
             一页装得下的时候页脚右边就空着，跟稿子对不上；而且「这页是不是最后一批」
@@ -1395,6 +1521,8 @@ export function InternalTradeOrdersPage() {
           />
         </div>
       </div>
+      </div>{/* #tbl */}
+      </div>{/* div[data-state]（#dyn） */}
 
       {detailId !== null ? (
         <>

@@ -37,6 +37,7 @@ const ALL_DOMAINS = [
 
 const ALL_ACTIONS = [
   'read',
+  'read_all',
   'create',
   'update',
   'approve',
@@ -44,6 +45,7 @@ const ALL_ACTIONS = [
   'delete',
   'merge',
   'view_price',
+  'view_handler',
   'export',
 ] as const satisfies readonly ScopeMatrix[number]['actions'][number][];
 

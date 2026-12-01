@@ -102,6 +102,8 @@ const ME_WITH_PRICE = {
 function seedClient(input: {
   readonly me: typeof ME_WITH_PRICE;
   readonly orders: readonly ProcessingOrder[];
+  /** 游标分页：非 null 表示后面还有一批（D10 的条数就靠它判断「是不是全部」）。 */
+  readonly nextCursor?: string | null;
 }): ReturnType<typeof createQueryClient> {
   const client = createQueryClient();
   client.setQueryData(authKeys.me, input.me);
@@ -115,7 +117,7 @@ function seedClient(input: {
       keyword: undefined,
       cursor: null,
     }),
-    { items: [...input.orders], nextCursor: null },
+    { items: [...input.orders], nextCursor: input.nextCursor ?? null },
   );
   return client;
 }
@@ -137,9 +139,33 @@ describe('加工单 B 页面', () => {
     expect(html).toContain('宁波精工加工厂');
     // outputProductId 只有 id：成品名靠主数据映射
     expect(html).toContain('不锈钢合页 4寸');
-    expect(html).toContain('¥1,500.00');
+    // 列表口径照稿子 money()：整数加工费不补 .00（与采购单 D9 同口径）
+    expect(html).toContain('¥1,500');
+    expect(html).not.toContain('¥1,500.00');
     expect(html).toContain('进行中');
-    expect(html).toContain('+ 新建');
+    // 动作区照稿子 PageAction：图标 + 单节点文案，不再有手写的「+ 」前缀
+    expect(html).toContain('新建加工单');
+  });
+
+  it('状态统计片恒列四档（D10）—— 筛过一档也不能让其余档从界面消失', () => {
+    const html = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER] }));
+    const chips = /<div class="chips"[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1] ?? '';
+    for (const label of ['全部', '进行中', '在途', '已完成', '已取消']) {
+      expect(chips).toContain(label);
+    }
+  });
+
+  it('一次装下全部时才画条数（D10）；还有下一批时收起来，免得把本页当成全量', () => {
+    const all = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER] }));
+    expect(/<div class="chips"[^>]*>([\s\S]*?)<\/div>/.exec(all)?.[1]).toContain('<b>1</b>');
+
+    // nextCursor 非 null = 后面还有一批，`countOf('')` 只是本页数。
+    const paged = renderPage(
+      seedClient({ me: ME_WITH_PRICE, orders: [ORDER], nextCursor: 'cursor-2' }),
+    );
+    const chips = /<div class="chips"[^>]*>([\s\S]*?)<\/div>/.exec(paged)?.[1] ?? '';
+    expect(chips).not.toContain('<b>');
+    expect(chips).toContain('已完成');
   });
 
   it('损耗量还没验收时显示「待验收」，不拿投入量或 0 假装已知（D5 / F3）', () => {
@@ -173,7 +199,8 @@ describe('加工单 B 页面', () => {
     );
 
     expect(html).toContain('需要 processing.create');
-    expect(html).toContain('暂无加工单');
+    // 空态文案照稿子 EMPTY['processing-orders'] 的首句（原来自写成「暂无加工单」）
+    expect(html).toContain('还没有加工单');
   });
 
   it('行整行可点进详情（「完成 / 验收」入口改在详情面板里，不再写早已过期的 501 说明）', () => {
