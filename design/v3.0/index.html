@@ -1775,7 +1775,7 @@ PG.employees = {
     { l: '操作', r: 1, f: d => !R().approve ? `<button class="btn sm" disabled title="需要 employee.delete 权限">${ic('lock')}停用</button>` : d.name === R().name ? '<span class="muted">当前账号</span>' : `<button class="btn sm${d.on ? ' danger' : ''}" data-act="emp" data-id="${d.id}" title="${d.on ? '停用后立即断权（employee.update）' : '恢复该员工权限'}">${ic(d.on ? 'trash' : 'refresh')}${d.on ? '停用' : '恢复'}</button>` }], EMP)
 };
 PG.permissions = {
-  head: () => head('权限设置', '24 域 × 11 动作（`packages/contracts/src/domains.ts`）。每格三态：允许 / 拒绝 / 继承公司默认。权限由服务端判定（D27），这里只是配置视图，改完立即写审计。',
+  head: () => head('权限设置', '25 域 × 11 动作（`packages/contracts/src/domains.ts`）。每格三态：允许 / 拒绝 / 继承公司默认。权限由服务端判定（D27），这里只是配置视图，改完立即写审计。',
     `<div class="seg" title="选择要查看的岗位">${Object.entries(ROLES).map(([k, r]) => `<button class="${k === S.role ? 'on' : ''}" data-pick="role|${k}">${r.title}</button>`).join('')}</div>`),
   dyn: () => {
     const role = S.role, me = role === S.role, canEdit = !!R().approve;
