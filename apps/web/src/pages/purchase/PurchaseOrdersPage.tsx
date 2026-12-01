@@ -1570,13 +1570,21 @@ export function PurchaseOrdersPage() {
   const detailOrder = detail.data;
 
   /**
-   * 状态统计片的条数（稿子 `.chip > b`）。后端列表只回 `total`、不回分组计数，
-   * 所以**只有一页装得下全部时**计数才等于全量；翻页态下不画数字，
-   * 免得用户把「本页 7 张进行中」当成「全部 7 张」。
+   * 状态统计片（稿子 `orderTools()` 的 `div.chips`）。
+   *
+   * **片恒列四档**：稿子按「数据里出现过哪些状态」裁剪，是因为它 `base = rows(pg, 1)`
+   * 拿的是**未筛选的整份演示数据**。我们的 `rows` 是「当前查询结果的一页」，
+   * 一旦按状态筛过，返回里只剩那一档 —— 照搬裁剪就会把其余三档从界面抹掉，
+   * 用户只能先点回「全部」才能切，且看起来像「这类单据一张都没有」。
+   *
+   * **数字只在能算准的时候画**（`showCounts`）：后端只回 `total`、不回分组计数，
+   * 所以两个前提都不成立时 `<b>` 里的数会骗人 ——
+   *   · 按状态筛过：`countOf('已完成')` 恒为 0，读起来像「一张都没有」；
+   *   · 翻过页：`countOf('')` 是 20，读起来像「一共 20 张」。
+   * 详见 `docs/ui/v3.0-redo/decisions.md` 的 D10。
    */
-  const statusesInPage = (['进行中', '在途', '已完成', '已取消'] as const).filter(
-    (value) => status === value || rows.some((row) => row.status === value),
-  );
+  const statusOptions = ['进行中', '在途', '已完成', '已取消'] as const;
+  const showCounts = status === '' && total !== null && rows.length >= total;
   const countOf = (value: '' | PurchaseOrderStatus) =>
     value === '' ? rows.length : rows.filter((row) => row.status === value).length;
 
@@ -1732,7 +1740,14 @@ export function PurchaseOrdersPage() {
               autoComplete="off"
             />
           </label>
-          <div className="chips">
+          <div
+            className="chips"
+            title={
+              showCounts
+                ? '状态统计：本页即全部单据'
+                : '条数未显示 —— 后端无分组计数，仅在「未按状态筛选且一页装下全部」时才画'
+            }
+          >
             <button
               type="button"
               className={status === '' ? 'chip on' : 'chip'}
@@ -1743,9 +1758,9 @@ export function PurchaseOrdersPage() {
               }}
             >
               全部
-              <b>{countOf('')}</b>
+              {showCounts ? <b>{countOf('')}</b> : null}
             </button>
-            {statusesInPage.map((value) => (
+            {statusOptions.map((value) => (
               <button
                 key={value}
                 type="button"
@@ -1757,7 +1772,7 @@ export function PurchaseOrdersPage() {
                 }}
               >
                 {value}
-                <b>{countOf(value)}</b>
+                {showCounts ? <b>{countOf(value)}</b> : null}
               </button>
             ))}
           </div>
