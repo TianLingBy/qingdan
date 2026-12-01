@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { ACTIONS, DOCUMENT_TYPES, DOMAINS, type SettingsOverview } from '@qingdan/contracts';
 import { ApiError } from '../../api/client';
- import { SessionsBlock } from './SessionsBlock';
+import { applyTheme, readStoredMode, type ThemeMode } from '../../lib/theme';
+import { SessionsBlock } from './SessionsBlock';
 import { settingsApi } from './settings-api';
 
 /**
@@ -37,17 +39,82 @@ export function SettingsPage() {
   });
 
   const state = query.isPending ? 'loading' : query.isError ? 'error' : 'filled';
+  const [themeMode, setThemeMode] = useState<ThemeMode>(readStoredMode);
+
+  const themeOptions: ReadonlyArray<readonly [ThemeMode, string]> = [
+    ['system', '跟随系统'],
+    ['light', '亮色'],
+    ['dark', '暗色'],
+  ];
 
   return (
-    <section className="mx-auto max-w-4xl">
-      <div className="flex flex-wrap items-baseline gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">设置中心</h1>
-        {query.data && (
-          <span className="text-sm text-slate-500">{query.data.companies[0]?.name ?? '—'}</span>
-        )}
+    <section className="space-y-4">
+      <div className="ph">
+        <div>
+          <h1>设置中心</h1>
+          <p>管理「这份界面本身」。改动即时生效并保存在本机浏览器。</p>
+        </div>
       </div>
 
-      <div data-state={state} className="mt-5 flex flex-col gap-5">
+      <div className="sets-wrap">
+        <div className="sets">
+          <div className="card">
+            <div className="card-h">
+              <h3>外观</h3>
+            </div>
+            <div className="set">
+              <div>
+                <b>主题</b>
+                <small>跟随系统，或固定亮 / 暗</small>
+              </div>
+              <div className="seg">
+                {themeOptions.map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={themeMode === value ? 'on' : undefined}
+                    onClick={() => {
+                      setThemeMode(value);
+                      applyTheme(value);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="set">
+              <div>
+                <b>强调色</b>
+                <small>用于选中态、徽标与焦点</small>
+              </div>
+              <div className="sw">
+                {['#dc4a26', '#2f5bd8', '#12805c', '#6d4fd1'].map((color) => (
+                  <button key={color} type="button" style={{ ['--c' as string]: color }} title={color} aria-label={color} />
+                ))}
+              </div>
+            </div>
+            <div className="set">
+              <div>
+                <b>恢复默认设置</b>
+                <small>清除本机保存的外观偏好</small>
+              </div>
+              <button
+                type="button"
+                className="btn danger"
+                onClick={() => {
+                  setThemeMode('system');
+                  applyTheme('system');
+                }}
+              >
+                恢复默认
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div data-state={state} className="flex flex-col gap-5">
         <div className="st-block st-filled">
           {query.data && <OverviewBlocks overview={query.data} />}
         </div>
