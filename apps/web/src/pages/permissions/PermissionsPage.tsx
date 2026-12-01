@@ -1,41 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import type { Position } from '@qingdan/contracts';
 import { platformAdminApi } from '../../api/platform-admin';
 import { ApiError } from '../../api/client';
-import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
+import { Icon } from '../../components/icons/Icon';
 import { ACTION_WORDS, DOMAIN_WORDS } from '../employees/domain-words';
 import { authApi, authKeys } from '../auth/auth-api';
-import { allows, type ScopeAction } from '../../lib/access';
-import { actionSupport } from './action-support';
-import { resolveListState, type ListState } from '../../lib/list-state';
+import { allows } from '../../lib/access';
 
 /**
- * 权限设置页（22 页之第 17 页，#144）——岗位模板（D44「权限设置」= 岗位 + 个人覆盖）。
+ * 权限设置页（22 页之第 17 页，#144；v3.0 重做 #434）。
  *
- * - 列表：`GET /api/v1/positions`；行内「编辑模板」打开 24 域 × 7 动作矩阵；
- * - 模板动作 = 8 动作去掉 `view_price`（D4：看价是数据可见性开关，不进操作勾选表）；
- * - 新建：`POST /positions`（presetKey 不传 = 自定义岗位；预设标识只能服务端定，D60②）；
- * - 改模板：`PATCH /positions/{id}`，If-Match 强 ETag，改完即时生效（computeAuthz 每请求现算）；
- * - 停用：`DELETE /positions/{id}`（软删除；被员工占用 → 409 STATE_CONFLICT，人话提示）；
- * - 个人级覆盖在员工页（#6），本页只管岗位模板。
+ * 照 `design/v3.0/index.html` PG.permissions（1776-1792）逐字搬 DOM：一张 25 域 × 11 动作矩阵
+ * （`div.mtx > div.mtx-wrap > table.mtx`，单元格 `td.cellp > button.cell`，三态 `yes/no/inh`），
+ * 顶部 `.seg` 切换岗位（岗位 = 一组默认授予的 scope 的预设，不是角色，D44）。
  *
- * 词表复用 `employees/domain-words.ts`（唯一真源 contracts/domains.ts，有防漂移抽查）。
+ * - 数据源：`GET /api/v1/positions`，切换岗位 = 切矩阵数据源（该岗位 `position.actions`）。
+ * - 保存：`PATCH /api/v1/positions/{id}`，强 ETag `If-Match: "<version>"`（D60③）。
+ * - 权限：`permission.update` 才可点格；无权限只读。
  */
-
-/** 岗位模板可用动作 = 8 动作去掉看价（D4）。 */
-const TEMPLATE_ACTIONS = ACTION_WORDS.filter((a) => a.key !== 'view_price');
-
-const PRESET_LABELS: Readonly<Record<string, string>> = {
-  owner: '老板',
-  manager: '经理',
-  finance: '财务',
-  sales: '销售',
-  purchase: '采购',
-  quality: '质检',
-  picking: '拣货',
-  warehouse: '仓管',
-};
 
 type MatrixSelection = Readonly<Record<string, ReadonlySet<string>>>;
 
@@ -53,434 +36,236 @@ function actionsFromSelection(selection: MatrixSelection): { domain: string; act
     .map(([domain, actions]) => ({ domain, actions: [...actions] }));
 }
 
+/** 岗位显示名：presetKey 映射成稿子里的「经理 / 销售 / 仓库岗」等；自定义岗位用 name。 */
+function positionTitle(position: Position): string {
+  const PRESET_TITLES: Record<string, string> = {
+    owner: '老板',
+    manager: '经理',
+    finance: '财务',
+    sales: '销售',
+    purchase: '采购',
+    quality: '质检',
+    picking: '拣货',
+    warehouse: '仓库岗',
+  };
+  if (position.presetKey && PRESET_TITLES[position.presetKey]) {
+    return PRESET_TITLES[position.presetKey] ?? position.name;
+  }
+  return position.name;
+}
+
 export function PermissionsPage() {
   const queryClient = useQueryClient();
   const me = useQuery({ queryKey: authKeys.me, queryFn: () => authApi.me(), retry: false });
   const scope = me.data?.scope;
-  const can = (action: ScopeAction) => allows(scope, 'permission', action);
-  const canCreate = can('create');
-  const canUpdate = can('update');
-  const canDelete = can('delete');
+  const canUpdate = allows(scope, 'permission', 'update');
 
   const listQuery = useQuery({
     queryKey: ['admin', 'positions'],
     queryFn: platformAdminApi.listPositions,
   });
 
-  const [editor, setEditor] = useState<{
-    position: Position | null; // null = 新建
-    name: string;
-    selection: MatrixSelection;
-    version: number;
-  } | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 脏编辑（改了还没保存）；null = 没改过，直接显示岗位当前 actions。
+  const [selection, setSelection] = useState<MatrixSelection | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: ['admin', 'positions'] });
-    // 岗位模板变更影响员工页覆盖面板基线列。
-    void queryClient.invalidateQueries({ queryKey: ['positions'] });
-  };
+  const positions = listQuery.data?.items ?? [];
+  const selected = positions.find((p) => p.id === selectedId) ?? positions[0] ?? null;
+  const displaySelection = selection ?? (selected ? selectionFromPosition(selected) : {});
+  const dirty = selection !== null;
 
-  const createMutation = useMutation({
-    mutationFn: () =>
-      platformAdminApi.createPosition({
-        name: editor!.name.trim(),
-        actions: actionsFromSelection(editor!.selection),
-      }),
-    onSuccess: (position) => {
-      setEditor(null);
-      setError(null);
-      setNotice(`已创建岗位「${position.name}」，生效权限立即按新模板计算。`);
-      void invalidate();
-    },
-    onError: (e) => setError(describeError(e, '创建失败')),
-  });
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['admin', 'positions'] });
 
   const updateMutation = useMutation({
     mutationFn: () =>
       platformAdminApi.updatePosition(
-        editor!.position!.id,
-        { name: editor!.name.trim(), actions: actionsFromSelection(editor!.selection) },
-        editor!.version,
+        selected!.id,
+        { name: selected!.name, actions: actionsFromSelection(displaySelection) },
+        selected!.version,
       ),
-    onSuccess: (position) => {
-      setEditor(null);
+    onSuccess: () => {
+      setSelection(null);
       setError(null);
-      setNotice(`岗位「${position.name}」模板已更新，即时生效。`);
+      setNotice('岗位模板已保存，生效权限立即按新模板计算。');
       void invalidate();
     },
-    onError: (e) => setError(describeError(e, '模板保存失败')),
+    onError: (e) => setError(describeError(e, '保存失败')),
   });
-
-  const disableMutation = useMutation({
-    mutationFn: (position: Position) =>
-      platformAdminApi.disablePosition(position.id, position.version),
-    onSuccess: (position) => {
-      setError(null);
-      setNotice(`岗位「${position.name}」已停用（软删除，历史绑定与审计仍可追溯）。`);
-      void invalidate();
-    },
-    onError: (e) => {
-      // 409 有两种：别人的版本冲突（刷新重试即可）与本岗位被员工占用（要先改绑员工），
-      // 用 code + details.reason 区分，别把后者说成「版本冲突」。
-      if (
-        e instanceof ApiError &&
-        e.code === 'STATE_CONFLICT' &&
-        (e.details as { reason?: string } | null)?.reason === 'POSITION_IN_USE'
-      ) {
-        setError('停用失败：该岗位仍有员工占用。请先把员工改绑到其他岗位。');
-      } else {
-        setError(describeError(e, '停用失败'));
-      }
-    },
-  });
-
-  const positions = listQuery.data?.items ?? [];
-  const listState: ListState = resolveListState({
-    isPending: listQuery.isPending,
-    hasError: listQuery.error !== null,
-    isEmpty: positions.length === 0,
-  });
-
-  const openCreate = () =>
-    setEditor({ position: null, name: '', selection: {}, version: 0 });
-  const openEdit = (position: Position) =>
-    setEditor({
-      position,
-      name: position.name,
-      selection: selectionFromPosition(position),
-      version: position.version,
-    });
-
-  return (
-    <section className="mx-auto max-w-6xl">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-baseline gap-3">
-          <h1 className="text-2xl font-semibold tracking-tight">权限设置</h1>
-          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-700">
-            已接真实接口
-          </span>
-        </div>
-        <div className="flex flex-col items-end gap-1">
-          <button
-            type="button"
-            disabled={!canCreate}
-            onClick={openCreate}
-            className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
-            title={canCreate ? undefined : '当前身份没有 permission.create 权限'}
-          >
-            新建岗位
-          </button>
-          {!canCreate && (
-            <span className="text-xs text-slate-500">新建岗位需要 permission.create。</span>
-          )}
-        </div>
-      </div>
-
-      {notice && (
-        <p className="mt-3 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
-          {notice}
-        </p>
-      )}
-      {error && (
-        <p className="mt-3 rounded border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
-          {error}
-        </p>
-      )}
-
-      <div className="card" data-state={listState}>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left">
-            <thead>
-              <tr>
-                <th>岗位</th>
-                <th>类型</th>
-                <th>权限摘要</th>
-                <th>状态</th>
-                <th className="text-right">操作</th>
-              </tr>
-            </thead>
-            <tbody data-state={listState}>
-              <tr className="st-tr st-loading">
-                <td colSpan={5}>
-                  <ListLoading label="岗位列表加载中…" />
-                </td>
-              </tr>
-              <tr className="st-tr st-error">
-                <td colSpan={5}>
-                  <ListError
-                    title="岗位列表加载失败"
-                    error={listQuery.error ?? null}
-                    hint={
-                      listQuery.error instanceof ApiError && listQuery.error.status === 403
-                        ? '你没有权限设置权限（permission.read），请联系老板开通。'
-                        : '请确认本地 API 已启动后重试。'
-                    }
-                    onRetry={() => void listQuery.refetch()}
-                  />
-                </td>
-              </tr>
-              <tr className="st-tr st-empty">
-                <td colSpan={5}>
-                  <ListEmpty title="还没有岗位模板。点击右上角「新建岗位」创建。" />
-                </td>
-              </tr>
-              {positions.map((position) => (
-                <tr key={position.id} className="r-row">
-                  <td className="px-4 py-3">{position.name}</td>
-                  <td className="px-4 py-3 text-xs text-slate-600">
-                    {position.presetKey
-                      ? `预设 · ${PRESET_LABELS[position.presetKey] ?? position.presetKey}`
-                      : '自定义'}
-                  </td>
-                  <td className="px-4 py-3 text-xs text-slate-600">
-                    {position.actions
-                      .slice(0, 4)
-                      .map((entry) => `${labelOfDomain(entry.domain)}·${entry.actions.map(labelOfAction).join('')}`)
-                      .concat(position.actions.length > 4 ? [`…共 ${position.actions.length} 域`] : [])
-                      .join('、')}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={position.status === '启用' ? 'text-emerald-600' : 'text-slate-400'}>
-                      {position.status}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <span className="inline-flex gap-1.5">
-                      <button
-                        type="button"
-                        disabled={!canUpdate}
-                        onClick={() => openEdit(position)}
-                        className="btn btn-s"
-                        title={canUpdate ? undefined : '当前身份没有 permission.update 权限'}
-                      >
-                        编辑模板
-                      </button>
-                      {position.status === '启用' && (
-                        <button
-                          type="button"
-                          disabled={disableMutation.isPending || !canDelete}
-                          onClick={() => disableMutation.mutate(position)}
-                          className="btn btn-s"
-                          title={
-                            canDelete
-                              ? '软删除；被员工占用的岗位会被拒绝'
-                              : '当前身份没有 permission.delete 权限'
-                          }
-                        >
-                          停用
-                        </button>
-                      )}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <p className="mt-3 text-xs text-slate-400">
-        权限模板 = 功能域 × 动作（D4）；「看价」是数据可见性开关，不进模板表，个人级覆盖在员工页处理。
-        模板改动即时生效（服务端每请求现算，D52.1②）。
-      </p>
-
-      {editor && (
-        <PositionEditor
-          editor={editor}
-          saving={createMutation.isPending || updateMutation.isPending}
-          readOnly={editor.position ? !canUpdate : !canCreate}
-          onChange={(patch) => setEditor({ ...editor, ...patch })}
-          onSave={() => (editor.position ? updateMutation.mutate() : createMutation.mutate())}
-          onClose={() => setEditor(null)}
-        />
-      )}
-    </section>
-  );
-}
-
-/** 导出仅为 #255 测试能直接渲染矩阵本体（弹窗要点击才出现，静态渲染打不开）。 */
-export function PositionEditor({
-  editor,
-  saving,
-  readOnly,
-  onChange,
-  onSave,
-  onClose,
-}: {
-  editor: {
-    position: Position | null;
-    name: string;
-    selection: MatrixSelection;
-    version: number;
-  };
-  saving: boolean;
-  readOnly: boolean;
-  onChange: (patch: { name?: string; selection?: MatrixSelection }) => void;
-  onSave: () => void;
-  onClose: () => void;
-}) {
-  const selectionError = useMemo(() => {
-    if (editor.name.trim().length === 0) return '岗位名称不能为空。';
-    if (actionsFromSelection(editor.selection).length === 0) return '至少要给一个功能域勾选动作。';
-    return null;
-  }, [editor.name, editor.selection]);
 
   const toggle = (domain: string, action: string) => {
-    if (readOnly) return;
-    const current = editor.selection[domain] ?? new Set<string>();
+    if (!canUpdate) return;
+    const current = displaySelection[domain] ?? new Set<string>();
     const next = new Set(current);
-    if (next.has(action)) {
-      next.delete(action);
-    } else {
-      next.add(action);
-    }
-    const domainMap: Record<string, ReadonlySet<string>> = { ...editor.selection };
-    if (next.size === 0) {
-      delete domainMap[domain];
-    } else {
-      domainMap[domain] = next;
-    }
-    onChange({ selection: domainMap });
+    if (next.has(action)) next.delete(action);
+    else next.add(action);
+    const map: Record<string, ReadonlySet<string>> = { ...displaySelection };
+    if (next.size === 0) delete map[domain];
+    else map[domain] = next;
+    setSelection(map);
   };
 
-  const totalSelected = actionsFromSelection(editor.selection).reduce(
-    (sum, entry) => sum + entry.actions.length,
-    0,
-  );
+  const state = listQuery.isPending ? 'loading' : listQuery.isError ? 'error' : 'filled';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-6">
-      <div className="w-full max-w-5xl rounded-lg bg-white p-5 shadow-xl">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-800">
-              {editor.position ? `编辑岗位模板 · ${editor.position.name}` : '新建岗位'}
-            </h2>
-            {editor.position && (
-              <p className="mt-0.5 text-xs text-slate-400">
-                {editor.position.presetKey ? '预设岗位：角色标识（presetKey）不可改（D60②）' : '自定义岗位'}
-                {' · '}版本 {editor.position.version}
-              </p>
-            )}
-          </div>
-          <button type="button" onClick={onClose} className="rounded border border-slate-300 px-2.5 py-1 text-xs hover:bg-slate-50">
-            关闭
-          </button>
-        </div>
-
-        <div className="mt-3 flex items-center gap-2">
-          <input
-            value={editor.name}
-            onChange={(e) => onChange({ name: e.target.value })}
-            placeholder="岗位名称"
-            disabled={readOnly}
-            className="w-56 rounded border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-slate-400 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400"
-          />
-          <span className="text-xs text-slate-400">已勾选 {totalSelected} 个动作</span>
-        </div>
-
-        {readOnly && (
-          <p className="mt-3 rounded bg-amber-50 px-3 py-2 text-xs text-amber-900">
-            当前身份没有 {editor.position ? 'permission.update' : 'permission.create'}{' '}
-            权限，权限矩阵为只读，不能增删动作。
+    <section className="space-y-4">
+      <div className="ph">
+        <div>
+          <h1>权限设置</h1>
+          <p>
+            25 域 × 11 动作（packages/contracts/src/domains.ts）。每格三态：允许 / 拒绝 / 继承公司默认。权限由服务端判定（D27），这里只是配置视图，改完立即写审计。
           </p>
-        )}
-
-        <p className="mt-3 rounded bg-slate-50 px-3 py-2 text-xs text-slate-500">
-          部分动作当前没有端点支撑，勾了只是预授权，等功能上线才生效。悬停格子可看该动作在本域的说明。
-        </p>
-
-        <div className="mt-3 max-h-[50vh] overflow-y-auto rounded border border-slate-200">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="sticky top-0 border-b border-slate-200 bg-slate-50 text-xs text-slate-500">
-                <th className="px-3 py-2 text-left font-medium">功能域</th>
-                {TEMPLATE_ACTIONS.map((action) => (
-                  <th key={action.key} className="px-3 py-2 text-center font-medium" title={action.key}>
-                    {action.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {DOMAIN_WORDS.map((domain) => (
-                <tr key={domain.key} className="border-b border-slate-100 last:border-0">
-                  <td className="px-3 py-1.5 text-xs text-slate-600">{domain.label}</td>
-                  {TEMPLATE_ACTIONS.map((action) => {
-                    const checked = editor.selection[domain.key]?.has(action.key) ?? false;
-                    const support = actionSupport(domain.key, action.key);
-                    const preauthOnly = support === 'preauth-only';
-                    return (
-                      <td key={action.key} className="px-3 py-1.5 text-center">
-                        <button
-                          type="button"
-                          aria-pressed={checked}
-                          aria-label={`${domain.label}·${action.label}`}
-                          data-domain={domain.key}
-                          data-action={action.key}
-                          data-support={support}
-                          title={`${domain.label}·${action.label}：${
-                            preauthOnly
-                              ? '后端暂无该动作端点，勾选只是预授权，等功能上线才生效。'
-                              : '后端已有该动作端点，勾选后立即生效。'
-                          }`}
-                          disabled={readOnly}
-                          onClick={() => toggle(domain.key, action.key)}
-                          className={[
-                            'h-6 w-6 rounded text-xs',
-                            checked
-                              ? 'bg-slate-800 text-white hover:bg-slate-700'
-                              : 'text-slate-300 hover:border-slate-400',
-                            checked
-                              ? preauthOnly
-                                ? 'border border-dashed border-slate-400'
-                                : ''
-                              : preauthOnly
-                                ? 'border border-dashed border-slate-300'
-                                : 'border border-slate-200',
-                            preauthOnly ? 'opacity-70' : '',
-                            readOnly ? 'cursor-not-allowed opacity-60' : '',
-                          ].join(' ')}
-                        >
-                          {checked ? '✓' : ''}
-                        </button>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
         </div>
-
-        {selectionError && <p className="mt-2 text-xs text-rose-600">{selectionError}</p>}
-
-        <div className="mt-4 flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">
-            取消
-          </button>
-          <button
-            type="button"
-            disabled={selectionError !== null || saving || readOnly}
-            onClick={onSave}
-            className="rounded bg-slate-800 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {saving ? '保存中…' : '保存模板'}
-          </button>
+        <div className="acts">
+          <div className="seg" title="选择要查看的岗位">
+            {positions.map((position) => (
+              <button
+                key={position.id}
+                type="button"
+                className={position.id === selected?.id ? 'on' : undefined}
+                onClick={() => {
+                  setSelectedId(position.id);
+                  setSelection(null);
+                }}
+              >
+                {positionTitle(position)}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
-    </div>
+
+      {notice && <p className="rounded bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{notice}</p>}
+      {error && <p className="rounded bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+
+      <div data-state={state}>
+        <div className="st-block st-filled">
+          {selected && (
+            <div className="mtx">
+              <div className="mtx-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th className="dm">域 / 动作</th>
+                      <th className="onact" data-mxact="read" title="动作 read">查read</th>
+                      <th data-mxact="read_all" title="动作 read_all">看全部read_all</th>
+                      <th data-mxact="create" title="动作 create">建create</th>
+                      <th data-mxact="update" title="动作 update">编update</th>
+                      <th data-mxact="approve" title="动作 approve">审approve</th>
+                      <th data-mxact="ship" title="动作 ship">出ship</th>
+                      <th data-mxact="delete" title="动作 delete">删delete</th>
+                      <th data-mxact="merge" title="动作 merge">合并主数据merge</th>
+                      <th data-mxact="view_price" title="动作 view_price">看价view_price</th>
+                      <th data-mxact="view_handler" title="动作 view_handler">看经手人view_handler</th>
+                      <th data-mxact="export" title="动作 export">导export</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {DOMAIN_WORDS.map((domain) => (
+                      <tr key={domain.key}>
+                        <td className="dm">
+                          <b>{domain.label}</b>
+                          <small>{domain.key}</small>
+                        </td>
+                        {ACTION_WORDS.map((action) => {
+                          const granted = displaySelection[domain.key]?.has(action.key) ?? false;
+                          // yes=允许 / no=拒绝；inh=继承公司默认（岗位模板是默认层，无上层可继承，类名保留给员工覆盖矩阵）
+                          const cellState = granted ? 'yes' : 'no';
+                          return (
+                            <td key={action.key} className="cellp">
+                              <button
+                                type="button"
+                                className={`cell ${cellState}`}
+                                data-cell={`${domain.key}|${action.key}`}
+                                title={`${domain.key}.${action.key} · ${granted ? '允许' : '拒绝'}${
+                                  canUpdate ? '（点一下切换）' : ''
+                                }`}
+                                disabled={!canUpdate}
+                                onClick={() => toggle(domain.key, action.key)}
+                              >
+                                <Icon name={granted ? 'check' : 'x'} />
+                              </button>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="legend">
+                <span>
+                  <i style={{ background: 'var(--ok)' }} />
+                  允许
+                </span>
+                <span>
+                  <i style={{ background: 'var(--ink-3)' }} />
+                  拒绝
+                </span>
+                <span>
+                  <i
+                    style={{
+                      background:
+                        'repeating-linear-gradient(135deg,var(--transit) 0 3px,transparent 3px 6px)',
+                    }}
+                  />
+                  继承公司默认
+                </span>
+                <span className="grow" />
+                <span>
+                  当前查看：<b>{positionTitle(selected)}</b> · {DOMAIN_WORDS.length} 域 ×{' '}
+                  {ACTION_WORDS.length} 动作
+                </span>
+              </div>
+              {dirty && canUpdate && (
+                <div className="acts">
+                  <button
+                    type="button"
+                    className="btn pri"
+                    disabled={updateMutation.isPending}
+                    onClick={() => updateMutation.mutate()}
+                  >
+                    {updateMutation.isPending ? '保存中…' : '保存'}
+                  </button>
+                  <button type="button" className="btn" onClick={() => setSelection(null)}>
+                    撤销修改
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="st-block st-loading">
+          <div className="mtx">
+            <div className="mtx-wrap">
+              <div className="sk sk-line w80" />
+              <div className="sk sk-line w60" />
+              <div className="sk sk-line w40" />
+            </div>
+          </div>
+        </div>
+
+        <div className="st-block st-error">
+          <div className="panel">
+            <div className="st-ico">
+              <Icon name="refresh" />
+            </div>
+            <div className="st-title">岗位列表加载失败</div>
+            <p className="st-desc">
+              {listQuery.error instanceof ApiError && listQuery.error.status === 403
+                ? '你没有权限设置权限（permission.read），请联系老板开通。'
+                : '请确认本地 API 已启动后重试。'}
+            </p>
+            <button type="button" className="btn" onClick={() => void listQuery.refetch()}>
+              重试
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
   );
-}
-
-function labelOfDomain(key: string): string {
-  return DOMAIN_WORDS.find((d) => d.key === key)?.label ?? key;
-}
-
-function labelOfAction(key: string): string {
-  return ACTION_WORDS.find((a) => a.key === key)?.label ?? key;
 }
 
 function describeError(e: unknown, fallback: string): string {
