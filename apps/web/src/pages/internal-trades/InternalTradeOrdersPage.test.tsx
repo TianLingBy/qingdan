@@ -179,11 +179,15 @@ describe('内部交易单 N 页面', () => {
     // 「商品」列：明细只回 productId，靠商品簿换成名字（视觉稿也有这一列）。
     expect(html).toContain('不锈钢合页 4寸');
     // 「金额」= 行金额合计（10 × 12.5），不是内部价单价。
-    expect(html).toContain('¥125.00');
+    // 列表口径照稿子 `money()`（D9 选项 B）：整数不补 .00，所以是 ¥125 不是 ¥125.00。
+    expect(html).toContain('¥125');
+    expect(html).not.toContain('¥125.00');
     // 「计价」是常量列：N 单只有内部价一种口径（D68① 手填，系统不算）。
     expect(html).toContain('>内部价<');
     expect(html).toContain('在途');
-    expect(html).toContain('+ 新建内部交易单');
+    // 「+」是 `svg.ic` 图标不是文本，按钮文案本身不带加号（照稿子 `head()`）
+    expect(html).toContain('新建内部交易单');
+    expect(html).toContain('class="btn pri"');
   });
 
   it('列表「商品」列：同一商品拆两行仍是一种货，不写「等 2 种」', () => {
@@ -338,7 +342,7 @@ describe('内部交易单 N 页面', () => {
     );
 
     expect(html).toContain('需要 internal_trade.create');
-    expect(html).toContain('暂无内部交易单');
+    expect(html).toContain('还没有内部交易单');
   });
 
   it('「计价」列说明内部价是手填的，系统不自动算（D68①）', () => {
@@ -349,19 +353,16 @@ describe('内部交易单 N 页面', () => {
     expect(html).toContain('D68①');
   });
 
-  it('状态统计片按四态给选项，不混入单据三态里没有的值', () => {
-    // 四种状态各来一张单：统计片只列「这一批里出现过的」，所以得让它们都出现。
-    const orders = ['进行中', '在途', '已完成', '已取消'].map((status, index) => ({
-      ...ORDER,
-      id: `n${index}`,
-      orderNo: `N-0001-2026110${index}-0001`,
-      status: status as InternalTradeOrder['status'],
-    }));
-    const html = renderPage(seedClient({ me: OWNER, orders }));
+  it('状态统计片恒列四档（D10），一次装下全部时把条数画进 <b>', () => {
+    // 只来一张「在途」的单：片**不跟着数据裁剪**——滤掉某一档后其余档若从界面消失，
+    // 用户只能先点回「全部」才能切，而且看着像「这类单一张都没有」（D10）。
+    const html = renderPage(seedClient({ me: OWNER, orders: [ORDER] }));
 
-    for (const state of ['进行中', '在途', '已完成', '已取消']) {
-      expect(html).toContain(`>${state}<`);
+    expect(html).toContain('在途<b>1</b>');
+    for (const state of ['进行中', '已完成', '已取消']) {
+      expect(html).toContain(`${state}<b>0</b>`);
     }
+    expect(html).toContain('全部<b>1</b>');
     // N 单没有「已结算」这种单据框架里不存在的状态
     expect(html).not.toContain('已结算<');
   });
@@ -387,7 +388,7 @@ describe('内部交易单 N 页面', () => {
 
     expect(html).toContain('data-state="empty"');
     expect(html).toContain('colSpan="9"');
-    expect(html).toContain('暂无内部交易单');
+    expect(html).toContain('还没有内部交易单');
   });
 
   /** 游标分页没有总页数：只给「上一批 / 下一批」，不许画页码（D95 的例外情况）。 */

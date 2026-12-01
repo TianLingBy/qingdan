@@ -18,6 +18,19 @@ export function shortId(value: string): string {
   return value.length > 13 ? `${value.slice(0, 8)}…${value.slice(-4)}` : value;
 }
 
+/**
+ * 列表视觉按设计稿显示短批号 `P-####`；完整系统批号继续放在 `title`
+ * 和查询参数里，检索与追溯不受影响。
+ *
+ * 系统批号格式见 `apps/api/src/platform/numbering/service.ts`：
+ * `PB-公司码(4)-日期(8)-流水(4)`。UI 取最后四位流水，与稿子的 `P-2201` 同形。
+ */
+export function displayBatchNo(value: string): string {
+  const trimmed = value.trim();
+  const matched = /(?:^|[-_])(\d{4})$/.exec(trimmed);
+  return matched ? `P-${matched[1]}` : trimmed;
+}
+
 export function PageShell({
   title,
   description,

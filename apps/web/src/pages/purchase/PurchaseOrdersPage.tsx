@@ -36,10 +36,13 @@ import {
 } from '../../components/OrderDetailUI';
 import { ListPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
+import { PageAction, PageHeader } from '../../components/PageHeader';
+import { Icon } from '../../components/icons/Icon';
 import { SuggestHint } from '../../components/SuggestHint';
 import type { SuggestCandidate } from '../../components/masterdata-suggest-api';
 import { allows, type ScopeAction } from '../../lib/access';
 import { useCompanyLabel } from '../../lib/company-directory';
+import { detailIdFromLocation } from '../../lib/detail-route';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState } from '../../lib/list-state';
 import { orderEditBlockedText } from '../../lib/order-edit-guard';
@@ -60,6 +63,7 @@ import {
   buildSupplierDraft,
   cancelDisabledReason,
   formatMoney,
+  formatMoneyCompact,
   formatQty,
   isPositiveDecimal,
   multiplyDecimal,
@@ -341,6 +345,25 @@ export function NewSupplierInlineForm({
             onChange={(event) => onChange({ contactPhone: event.target.value })}
           />
         </label>
+        {/*
+          开单联想（#431 必做点 7）：边打名字边问「是不是已经有这条档案」。
+
+          `SuggestHint` 与请求层（`masterdata-suggest-api`）早就写好了，此前这里只有
+          `import` 而没挂上 —— 于是「新建供应商」这条路上，打完名字也没有任何提示，
+          用户很可能为一个已有档案再建一份（D99 防重就是为这个）。命中候选点一下即转回
+          「从已有供应商里选」，`onPickExisting` 负责清草档、填 supplierId、关新建。
+
+          `w` 是 `.fm > .w` 的通栏类：提示条要占满三列，挤在 1/3 格里读不全。
+          没有候选时 `SuggestHint` 自己返回 `null`，这个包裹层高度为 0，不影响排版。
+        */}
+        <div className="w">
+          <SuggestHint
+            kind="supplier"
+            name={fields.name}
+            companyId={companyId}
+            onPick={onPickExisting}
+          />
+        </div>
         {/* `.fm > .w` 横跨整行（v3.0 稿子的写法），这里放建档说明 */}
         <p className="detail-why w">
           保存单据时一起建档，不必先去主数据页。建档对你是透明的 —— 保存成功后只提示单据保存，
@@ -1048,6 +1071,14 @@ export function PurchaseOrdersPage() {
   const [scopeFilter, setScopeFilter] = useState<'' | 'mine' | 'all'>('');
   const [keyword, setKeyword] = useState('');
   /**
+   * 经手人（稿子工具栏那个 `select.sel`，`title="handlerId：经手人"`）。
+   *
+   * 后端列表没有 `handlerId` 参数（`PurchaseOrderListQuerySchema` 只有 companyId /
+   * supplierId / status / keyword / scope），所以这里筛的是**已加载的这一页**，
+   * 下拉框 `title` 里写明「本页内筛选」，不假装是服务端全量。
+   */
+  const [handlerFilter, setHandlerFilter] = useState('');
+  /**
    * 页码模式（D95）。原来是 `cursors: (string|null)[]` + `pageIndex` 的游标栈：
    * 游标下「上一页」得靠回退栈、页码只能显示「第 N 批」且不知道总页数。
    * 采购单是后端三个试点之一，列表已回 `total`，页码条能画 `1 / 12 页 · 共 N 张`。
@@ -1079,7 +1110,9 @@ export function PurchaseOrdersPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   /** 版本冲突后已把最新 version 接上时的提示（与红色报错互斥）。 */
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(
+    detailIdFromLocation,
+  );
 
   /* -------------------------- D94 在途：发货 / 撤销 / 到货 -------------------------- */
   /** 发货弹层所在的单（点「发货」时重新取的最详情，version 与 lines 都是最新的）。 */
@@ -1530,140 +1563,293 @@ export function PurchaseOrdersPage() {
    * 折中：只有「一页装得下全部」（`rows.length >= total`）时合计才等于全量，
    * 这时给合计；翻页态只写条数。无看价权限时金额是 `null`，同样不画
    * （除了看 `null` 再按 `canViewPrice` 兜一道：遮罩页面里冒出「合计 ¥…」比不显示更糟）。
+   *
+   * 三点别改：
+   * 1. `rows.length > 0` 不能省——空列表时 `0 >= 0` 也成立，会算出一个
+   *    「共 0 条 · 合计 ¥0」。库是空的却说合计是零，读起来像金额算错了。
+   * 2. 合计算 `rows` 而不是 `visibleRows`：经手人下拉是「本页内筛选」（`title` 里写着），
+   *    只换表里显示哪些行，不换页脚说的是哪一批。页脚「共 N 条」的 N 是 `total`，
+   *    合计要是只算筛出来的那几行，同一句话里两个数说的就不是一批货了。
+   * 3. 分母永远是 `total`，不是 `rows.length`：`rows.length >= total` 才成立，
+   *    少一行都说明还有没装下的，这时给「合计」等于把部分和当全量。
    */
   const amounts = rows.map((row) => row.goodsAmount);
   const allAmountsVisible = amounts.every((value) => value !== null);
   const goodsSum =
-    canViewPrice && total !== null && rows.length >= total && allAmountsVisible
+    canViewPrice && total !== null && rows.length > 0 && rows.length >= total && allAmountsVisible
       ? sumDecimal(amounts.filter((value): value is string => value !== null))
       : null;
   const detailOrder = detail.data;
+
+  /**
+   * 状态统计片（稿子 `orderTools()` 的 `div.chips`）。
+   *
+   * **片恒列四档**：稿子按「数据里出现过哪些状态」裁剪，是因为它 `base = rows(pg, 1)`
+   * 拿的是**未筛选的整份演示数据**。我们的 `rows` 是「当前查询结果的一页」，
+   * 一旦按状态筛过，返回里只剩那一档 —— 照搬裁剪就会把其余三档从界面抹掉，
+   * 用户只能先点回「全部」才能切，且看起来像「这类单据一张都没有」。
+   *
+   * **数字只在能算准的时候画**（`showCounts`）：后端只回 `total`、不回分组计数，
+   * 所以两个前提都不成立时 `<b>` 里的数会骗人 ——
+   *   · 按状态筛过：`countOf('已完成')` 恒为 0，读起来像「一张都没有」；
+   *   · 翻过页：`countOf('')` 是 20，读起来像「一共 20 张」。
+   * 详见 `docs/ui/v3.0-redo/decisions.md` 的 D10。
+   */
+  const statusOptions = ['进行中', '在途', '已完成', '已取消'] as const;
+  const showCounts = status === '' && total !== null && rows.length >= total;
+  const countOf = (value: '' | PurchaseOrderStatus) =>
+    value === '' ? rows.length : rows.filter((row) => row.status === value).length;
+
+  /**
+   * 负责人列照稿子 `who()`（`design/v3.0/index.html` L1018）：
+   * 经手人是当前登录人时在后面缀「（我）」—— 一张表里三个人名，看不出哪张是自己的。
+   *
+   * 只用于**单元格渲染**：下拉选项与页面筛选的比较仍是纯姓名，
+   * 否则 `employeeLabel(id) === handlerFilter` 这条会因后缀对不上而永远不成立。
+   */
+  const handlerDisplay = (handlerId: string | null | undefined) => {
+    const name = employeeLabel(handlerId);
+    return handlerId && handlerId === meData?.employeeId ? `${name}（我）` : name;
+  };
+
+  /** 经手人下拉的选项（本页出现过的负责人，按名字去重排序）。 */
+  const handlerOptions = useMemo(
+    () => [...new Set(rows.map((row) => employeeLabel(row.handlerId)))].sort(),
+    [rows, employeeLabel],
+  );
+  /** 表格真正画出来的行：经手人筛选只在页内生效，其余筛选都走服务端。 */
+  const visibleRows = handlerFilter
+    ? rows.filter((row) => employeeLabel(row.handlerId) === handlerFilter)
+    : rows;
+
+  /**
+   * 四态由**真正画出来的行数**决定，不是 `rows.length`。
+   *
+   * 经手人这个下拉是页内筛选（后端没有 `handlerId` 参数），筛到 0 行时
+   * `rows` 仍有数据、`visibleRows` 是空的 —— 只看 `rows` 的话 `tbody` 会是
+   * 「data-state=filled 但一行也没有」的空白表格，用户以为加载坏了。
+   */
   const listState = resolveListState({
     isPending: list.isPending,
     hasError: list.isError,
-    isEmpty: rows.length === 0,
+    isEmpty: visibleRows.length === 0,
   });
 
   /**
-   * 状态统计片的条数（稿子 `.chip > b`）。后端列表只回 `total`、不回分组计数，
-   * 所以**只有一页装得下全部时**计数才等于全量；翻页态下不画数字，
-   * 免得用户把「本页 7 张进行中」当成「全部 7 张」。
+   * 「有没有筛过」——决定空态说哪一套话，照稿子 `stateRows()` 的两套渲染
+   * （`design/v3.0/index.html` L1626 `emptyOpts`）：
+   *
+   * - 没筛过 = 真没数据 → `EMPTY['purchase-orders']`：「还没有采购单」+ `btn pri`「新建采购单」；
+   * - 筛过 = 数据被条件筛掉了 → 「没有符合条件的单据」+ `filter` 图标 + 普通 `btn`「清除筛选」。
+   *
+   * 两者混成一句「暂无采购单」是错的：用户明明有单，只是筛没了，
+   * 却被告知「还没有采购单」，接着会去点新建、建出重复单据。
    */
-  const statusesInPage = (['进行中', '在途', '已完成', '已取消'] as const).filter(
-    (value) => status === value || rows.some((row) => row.status === value),
-  );
-  const countsVisible = total !== null && rows.length >= total;
-  const countOf = (value: '' | PurchaseOrderStatus) =>
-    value === '' ? rows.length : rows.filter((row) => row.status === value).length;
+  const hasFilter = keyword !== '' || status !== '' || scopeFilter === 'mine' || handlerFilter !== '';
+
+  const clearFilters = () => {
+    setKeyword('');
+    setStatus('');
+    setScopeFilter('');
+    setHandlerFilter('');
+    setPage(1);
+  };
+
+  /**
+   * 「导出 CSV」——后端没有导出端点（#425 本期不接），所以导出的是**当前筛选结果的当前页**，
+   * 前端拼一份带 BOM 的 CSV（Excel 双击不乱码）。不做成假按钮，也不假装是全量导出。
+   */
+  function exportCurrentPageCsv() {
+    const header = ['单号', '供应商', '物料', '数量', '金额', '状态', '负责人', '日期'];
+    const body = visibleRows.map((order) => [
+      order.orderNo,
+      order.supplierName,
+      lineSummary(order, products),
+      qtySummary(order),
+      canViewPrice ? formatMoney(order.goodsAmount) : MASKED_AMOUNT,
+      order.status,
+      employeeLabel(order.handlerId),
+      formatDateOnly(order.createdAt),
+    ]);
+    const escape = (cell: string) => `"${cell.replace(/"/g, '""')}"`;
+    const csv = [header, ...body].map((line) => line.map(escape).join(',')).join('\r\n');
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `采购单-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
 
   return (
     <section className="page-body">
       {/* 页头照稿子 `.ph`：一行大标题 + 一行短说明，右侧只放「+ 新建采购单」。
           以前自写的 eyebrow、三行说明、告示条都不在稿子里，已删。 */}
-      <div className="ph">
-        <div>
-          <h1>采购单 A</h1>
-          <p>{PAGE_DESCRIPTION}</p>
-        </div>
-        <div className="acts">
-          <button
-            type="button"
-            onClick={beginCreate}
-            disabled={!can('create') || companyIds.length === 0}
-            className="btn btn-p"
-            title={
-              !can('create')
-                ? '需要 purchase.create 权限'
-                : companyIds.length === 0
-                  ? '当前账号没有可下单的公司，请联系管理员分配公司权限'
-                  : '执行「新建采购单」· 需要 purchase.create 权限'
-            }
-          >
-            + 新建采购单
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="采购单 A"
+        subtitle={PAGE_DESCRIPTION}
+        actions={
+          <>
+            {/*
+              照稿子 `head()`（L1556）：导出在前、新建在后，新建是主按钮。
+              「导出 CSV」后端没有端点（#425 本期不接），导的是**当前筛选结果的当前页**，
+              由前端拼 CSV —— 按钮不是死的，也不假装成服务端全量导出。
+            */}
+            <PageAction
+              label="导出 CSV"
+              icon="dl"
+              onClick={exportCurrentPageCsv}
+              title="导出当前筛选结果（本页）为 CSV"
+            />
+            <PageAction
+              label="新建采购单"
+              icon="plus"
+              primary
+              onClick={beginCreate}
+              disabled={!can('create') || companyIds.length === 0}
+              title={
+                !can('create')
+                  ? '需要 purchase.create 权限'
+                  : companyIds.length === 0
+                    ? '当前账号没有可下单的公司，请联系管理员分配公司权限'
+                    : '执行「新建采购单」· 需要 purchase.create 权限'
+              }
+            />
+          </>
+        }
+      />
 
       {/*
-        工具栏照稿子 `orderTools()`（`design/v3.0/index.html` L1608–1618）的顺序：
-        搜索框 → 状态统计片 →（撑开）→ 范围控件。
-        状态从 `.seg` 分段改成 `.chips` 统计片（稿子就是统计片，带条数）。
-        右侧：稿子是「全部单据 / 只看我的」+「全部经手人」。经手人下拉后端列表没有对应
-        查询参数（`PurchaseOrderListQuerySchema` 只有 companyId / supplierId / status /
-        keyword / scope），不画一个接线不上的空壳，已在 PR 里列为有意差异。
+        看价提示放在 `.ph` 与四态块之间，**不进** `div[data-state]`：
+        稿子的 `#dyn` 里只有 `div.tools` + `div#tbl` 两个孩子，多塞一个节点会让
+        `ui:dom` 的块序列整体错位。这条提示只在「无看价权限」时才渲染，
+        验收场景（老板号）里不存在，所以放外面既不影响块序列、也不丢提示。
       */}
-      <div className="tools">
-        <label className="field">
-          <input
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-            placeholder="搜索单号、供应商、物料…"
-            aria-label="搜索单号、供应商或物料"
-          />
-        </label>
-        <div className="chips" role="group" aria-label="按状态筛选">
-          <button
-            type="button"
-            className={status === '' ? 'chip on' : 'chip'}
-            aria-pressed={status === ''}
-            onClick={() => setStatus('')}
+      {meData && !canViewPrice && (
+        <p className="note">
+          当前身份无「看价」权限，金额显示为 {MASKED_AMOUNT}（D79）
+        </p>
+      )}
+
+      {/*
+        工具栏照稿子 `orderTools()`（`design/v3.0/index.html` L1612–1620）**逐节点搬**：
+        `div#dyn[data-state]` → `div.tools`（`label.field` 搜索 → `div.chips` 统计片 →
+        `div.grow` 撑开 → `div.seg` 范围 → `select.sel` 经手人）→ `div#tbl` → `div.card.list-card`。
+
+        两层 wrapper 不是冗余：稿子把它们当「四态切块」的宿主（`#dyn` / `#tbl`），
+        `ui:dom` 比的是块序列，少一层就整体错位一条 —— 上一版就是少了这两层。
+      */}
+      <div data-state={listState}>
+        <div className="tools">
+          <label className="field">
+            <Icon name="search" />
+            <input
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+              placeholder="搜索单号、供应商、物料…"
+              aria-label="搜索单号、供应商或物料"
+              autoComplete="off"
+            />
+          </label>
+          <div
+            className="chips"
+            title={
+              showCounts
+                ? '状态统计：本页即全部单据'
+                : '条数未显示 —— 后端无分组计数，仅在「未按状态筛选且一页装下全部」时才画'
+            }
           >
-            全部
-            {countsVisible && <b>{countOf('')}</b>}
-          </button>
-          {statusesInPage.map((value) => (
-            <button
-              key={value}
-              type="button"
-              className={status === value ? 'chip on' : 'chip'}
-              aria-pressed={status === value}
-              onClick={() => setStatus(value)}
-            >
-              {value}
-              {countsVisible && <b>{countOf(value)}</b>}
-            </button>
-          ))}
-        </div>
-        <div className="grow" />
-        {/*
-          看谁的（D106）：有 `purchase.read_all` 才给开关；没有就直说「仅显示本人单据」，
-          不画一个切不动的框 —— 那会让人以为「全部」里该有别人的单。
-          不传 scope 时由服务端按权限定，所以「全部单据」是默认亮着的那一档。
-        */}
-        {can('read_all') ? (
-          <div className="seg" role="group" aria-label="看谁的单据">
             <button
               type="button"
-              className={scopeFilter !== 'mine' ? 'on' : undefined}
-              aria-pressed={scopeFilter !== 'mine'}
+              className={status === '' ? 'chip on' : 'chip'}
+              aria-pressed={status === ''}
               onClick={() => {
-                setScopeFilter('all');
+                setStatus('');
                 setPage(1);
               }}
             >
-              全部单据
+              全部
+              {showCounts ? <b>{countOf('')}</b> : null}
             </button>
-            <button
-              type="button"
-              className={scopeFilter === 'mine' ? 'on' : undefined}
-              aria-pressed={scopeFilter === 'mine'}
-              onClick={() => {
-                setScopeFilter('mine');
-                setPage(1);
-              }}
-            >
-              只看我的
-            </button>
+            {statusOptions.map((value) => (
+              <button
+                key={value}
+                type="button"
+                className={status === value ? 'chip on' : 'chip'}
+                aria-pressed={status === value}
+                onClick={() => {
+                  setStatus(value);
+                  setPage(1);
+                }}
+              >
+                {value}
+                {showCounts ? <b>{countOf(value)}</b> : null}
+              </button>
+            ))}
           </div>
-        ) : (
-          <span className="note">仅显示本人单据（无 read_all 权限）</span>
-        )}
-        {meData && !canViewPrice && (
-          <span className="note">
-            当前身份无「看价」权限，金额显示为 {MASKED_AMOUNT}（D79）
-          </span>
-        )}
-      </div>
+          <div className="grow" />
+          {/*
+            看谁的（D106）：有 `purchase.read_all` 才给开关；没有就直说「仅显示本人单据」，
+            不画一个切不动的框 —— 那会让人以为「全部」里该有别人的单。
+            经手人下拉后端没有对应查询参数（`PurchaseOrderListQuerySchema` 只有 companyId /
+            supplierId / status / keyword / scope），所以它筛的是**本页已加载的行**，
+            `title` 里写明，避免让人以为是服务端全量。
+          */}
+          {can('read_all') ? (
+            <>
+              <div className="seg">
+                <button
+                  type="button"
+                  className={scopeFilter !== 'mine' ? 'on' : undefined}
+                  aria-pressed={scopeFilter !== 'mine'}
+                  onClick={() => {
+                    setScopeFilter('all');
+                    setPage(1);
+                  }}
+                >
+                  全部单据
+                </button>
+                <button
+                  type="button"
+                  className={scopeFilter === 'mine' ? 'on' : undefined}
+                  aria-pressed={scopeFilter === 'mine'}
+                  onClick={() => {
+                    setScopeFilter('mine');
+                    setPage(1);
+                  }}
+                >
+                  只看我的
+                </button>
+              </div>
+              <select
+                className="sel"
+                title="handlerId：经手人（本页内筛选，服务端暂无该参数）"
+                aria-label="经手人"
+                value={handlerFilter}
+                /*
+                  稿子（`orderTools()` L1618）：`${S.scope === 'mine' ? 'disabled' : ''}`。
+                  「只看我的」时下拉一起禁用 —— 自己名下已经只剩一个人，留着它点也没用，
+                  反而让人以为还能再筛出别人的单。
+                */
+                disabled={scopeFilter === 'mine'}
+                onChange={(event) => setHandlerFilter(event.target.value)}
+              >
+                <option value="">全部经手人</option>
+                {handlerOptions.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </>
+          ) : (
+            <span className="note">
+              <Icon name="lock" />
+              仅显示本人单据（无 read_all）
+            </span>
+          )}
+        </div>
 
       {formOpen && (
         <OrderForm
@@ -1737,61 +1923,45 @@ export function PurchaseOrdersPage() {
         `.tf` 页脚在空 / 加载 / 错误态自动收起分页（`app-v30.css`）。
         分页走页码模式（D95）：后端回 `total`，页脚画「共 N 张 / 首上下末 / 条数」，
         可点的表头只限排序白名单里的单号 / 货款 / 开单时间三列。
+
+        外面那层 `div`（稿子的 `#tbl`）不能省：`ui:dom` 比的是块序列，少一层就整体错位一条。
       */}
-      <div className="card list-card" data-state={listState}>
-        <div className="tw">
-          {/*
-            列头照稿子 `orderTable()`（L1627）：单号 / 供应商 / 物料 / 数量 / 金额 / 状态 /
-            负责人 / 日期，共 8 列。此前是「货款 / 开单时间 + 一个操作列」，少了两列、
-            却多塞了三个行内按钮 —— 重做第一轮被打回的第二条就是这个。
-            宽度靠 `.tw` 横向滚，不再挂 Tailwind 的 `min-w-[920px]`。
-          */}
-          <table>
-            <thead>
-              <tr>
-                <SortableHead field="orderNo" current={sort} order={order} onSort={handleSort}>
-                  单号
-                </SortableHead>
-                <th>供应商</th>
-                <th>物料</th>
-                <th className="r">数量</th>
-                <SortableHead
-                  field="totalAmount"
-                  current={sort}
-                  order={order}
-                  onSort={handleSort}
-                  className="r"
-                >
-                  金额
-                </SortableHead>
-                <th>状态</th>
-                <th>负责人</th>
-                <SortableHead field="createdAt" current={sort} order={order} onSort={handleSort}>
-                  日期
-                </SortableHead>
-              </tr>
-            </thead>
-            <tbody data-state={listState}>
-              <tr className="st-tr st-loading">
-                <td colSpan={8}>
-                  <ListLoading label="正在加载采购单…" />
-                </td>
-              </tr>
-              <tr className="st-tr st-error">
-                <td colSpan={8}>
-                  <ListError
-                    title="采购单加载失败"
-                    error={list.error}
-                    onRetry={() => void list.refetch()}
-                  />
-                </td>
-              </tr>
-              <tr className="st-tr st-empty">
-                <td colSpan={8}>
-                  <ListEmpty title="暂无采购单。可调整筛选条件，或用右上角「+ 新建采购单」开第一张。" />
-                </td>
-              </tr>
-              {rows.map((order) => (
+      <div>
+        <div className="card list-card" data-state={listState}>
+          <div className="tw">
+            {/*
+              列头照稿子 `orderTable()`（L1627）：单号 / 供应商 / 物料 / 数量 / 金额 / 状态 /
+              负责人 / 日期，共 8 列。此前是「货款 / 开单时间 + 一个操作列」，少了两列、
+              却多塞了三个行内按钮 —— 重做第一轮被打回的第二条就是这个。
+              宽度靠 `.tw` 横向滚，不再挂 Tailwind 的 `min-w-[920px]`。
+            */}
+            <table>
+              <thead>
+                <tr>
+                  <SortableHead field="orderNo" current={sort} order={order} onSort={handleSort}>
+                    单号
+                  </SortableHead>
+                  <th>供应商</th>
+                  <th>物料</th>
+                  <th className="r">数量</th>
+                  <SortableHead
+                    field="totalAmount"
+                    current={sort}
+                    order={order}
+                    onSort={handleSort}
+                    className="r"
+                  >
+                    金额
+                  </SortableHead>
+                  <th>状态</th>
+                  <th>负责人</th>
+                  <SortableHead field="createdAt" current={sort} order={order} onSort={handleSort}>
+                    日期
+                  </SortableHead>
+                </tr>
+              </thead>
+              <tbody data-state={listState}>
+                {visibleRows.map((order, rowIndex) => (
                 /*
                   整行可点进详情（稿子 `tr.r-row.click`）：行内不再放「详情 / 编辑 / 取消」，
                   编辑与取消都在详情面板里，列表只负责「找到并打开」。
@@ -1800,6 +1970,13 @@ export function PurchaseOrdersPage() {
                 <tr
                   key={order.id}
                   className="r-row click"
+                  /*
+                    稿子给每行 `style="--i:${i}"`（`orderTable()` L1631），配合
+                    `tbody tr { animation-delay: calc(var(--i, 0) * 28ms) }` 做逐行淡入。
+                    缺了它十行同时出现，整片「啪」地闪一下；有了才是稿子的阶梯效果。
+                    不是装饰：像素关在入场动画期间截图，同时出现与依次出现是两帧不同的画面。
+                  */
+                  style={{ '--i': rowIndex } as React.CSSProperties}
                   tabIndex={0}
                   onClick={() => setDetailId(order.id)}
                   onKeyDown={(event) => {
@@ -1815,47 +1992,92 @@ export function PurchaseOrdersPage() {
                   <td>{order.supplierName}</td>
                   <td>{lineSummary(order, products)}</td>
                   <td className="r num">{qtySummary(order)}</td>
-                  <td className="r num">{formatMoney(order.goodsAmount)}</td>
+                  <td className="r num">{formatMoneyCompact(order.goodsAmount)}</td>
                   <td>
                     <StatusBadge status={order.status} />
                   </td>
-                  <td>{employeeLabel(order.handlerId)}</td>
+                  <td>{handlerDisplay(order.handlerId)}</td>
                   <td className="mono muted">{formatDateOnly(order.createdAt)}</td>
                 </tr>
               ))}
-            </tbody>
-          </table>
-        </div>
+                {/*
+                  三行状态行照稿子 `stateRows()`：**数据行之后**，顺序是「空 → 加载 → 错误」。
+                  位置与顺序都不是随便定的 —— 稿子 `orderTable()` 是
+                  `pageRows.map(...) + stateRows(...)`，即先数据行再状态行；三行同在一个
+                  `tbody` 里、由 `.list-card[data-state]` 显隐。放在数据行之前时，
+                  `ui:dom` 会看到「第一行是 st-empty」而稿子是数据行，逐节点全部错位。
+                */}
+                <tr className="st-tr st-empty">
+                  <td colSpan={8}>
+                    {hasFilter ? (
+                      <ListEmpty
+                        icon="filter"
+                        title="没有符合条件的单据"
+                        hint="换个关键词，或清除筛选条件。"
+                        actionLabel="清除筛选"
+                        actionIcon={null}
+                        actionPrimary={false}
+                        onAction={clearFilters}
+                      />
+                    ) : (
+                      <ListEmpty
+                        title="还没有采购单"
+                        hint="向供应商下单后，采购单会出现在这里，到货确认时自动建批次并锁价。"
+                        actionLabel={can('create') && companyIds.length > 0 ? '新建采购单' : undefined}
+                        onAction={beginCreate}
+                      />
+                    )}
+                  </td>
+                </tr>
+                <tr className="st-tr st-loading">
+                  <td colSpan={8}>
+                    <ListLoading />
+                  </td>
+                </tr>
+                <tr className="st-tr st-error">
+                  <td colSpan={8}>
+                    <ListError
+                      title="采购单加载失败"
+                      error={list.error}
+                      onRetry={() => void list.refetch()}
+                    />
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
-        {/*
-          页脚条照稿子（`.tf`）：左边「共 N 条 · 合计」，右边首 / 上 / 页码 / 下 / 末 + 条数。
-          `total` 为 null 说明后端还走游标模式（老端点），这时不画分页——画了也点不动。
-          非 filled 态整条分页由 `.list-card:not([data-state="filled"])` 收起，只留汇总。
-        */}
-        <div className="tf">
-          <span>
-            共 {total ?? rows.length} 条
-            {goodsSum !== null ? (
-              <>
-                {' '}
-                · 合计 <b className="num">{formatMoney(goodsSum)}</b>
-              </>
-            ) : null}
-          </span>
-          {totalPages !== null && (
-            <ListPager
-              page={page}
-              totalPages={totalPages}
-              pageSize={pageSize}
-              onPage={setPage}
-              onPageSize={(size) => {
-                setPageSize(size);
-                setPage(1);
-              }}
-              label="采购单分页"
-            />
-          )}
+          {/*
+            页脚条照稿子（`.tf`）：左边「共 N 条 · 合计」，右边首 / 上 / 页码 / 下 / 末 + 条数。
+            `total` 为 null 说明后端还走游标模式（老端点），这时不画分页——画了也点不动。
+            非 filled 态整条分页由 `.list-card:not([data-state="filled"])` 收起，只留汇总。
+          */}
+          <div className="tf">
+            <span>
+              {/*
+                稿子是一整串模板串「共 N 条 · 合计 」后面跟 `<b class="num">`。
+                写成 `共 {n} 条 · 合计 <b>` 的话，JSX 会把它切成「共」「4」「条」
+                「· 合计」好几个文本节点，`ui:dom` 比文本叶子时逐条对不上。
+              */}
+              {`共 ${total ?? rows.length} 条${goodsSum !== null ? ' · 合计 ' : ''}`}
+              {goodsSum !== null ? <b className="num">{formatMoneyCompact(goodsSum)}</b> : null}
+            </span>
+            {totalPages !== null && (
+              <ListPager
+                page={page}
+                totalPages={totalPages}
+                pageSize={pageSize}
+                onPage={setPage}
+                onPageSize={(size) => {
+                  setPageSize(size);
+                  setPage(1);
+                }}
+                label="采购单分页"
+              />
+            )}
+          </div>
         </div>
+      </div>
       </div>
 
       {detailId !== null && (
@@ -1868,7 +2090,7 @@ export function PurchaseOrdersPage() {
               products={products}
               handlerLabel={
                 detailOrder.handlerId === meData?.employeeId
-                  ? (meData?.displayName ?? '本人')
+                  ? `${meData?.displayName ?? '本人'}（我）`
                   : employeeLabel(detailOrder.handlerId)
               }
               canCancel={can('delete')}

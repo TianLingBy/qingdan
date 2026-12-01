@@ -19,12 +19,14 @@ import type {
   SettlementOrderStatus,
 } from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { BatchPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
+import { Icon } from '../../components/icons/Icon';
+import { PageAction, PageHeader } from '../../components/PageHeader';
 import { DetailHead, DetailMetaDot, DetailTrack, DocMeta, DocPill } from '../../components/OrderDetailUI';
 import { allows, type ScopeAction } from '../../lib/access';
-import { MASKED_AMOUNT, formatMoney, formatQty } from '../../lib/decimal';
+import { MASKED_AMOUNT, formatMoney, formatMoneyCompact, formatQty } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState, type ListState } from '../../lib/list-state';
 import { describeWriteError, recoverFromStaleVersion } from '../../lib/write-error';
@@ -491,6 +493,34 @@ export function SettlementsPage() {
   const detailOrder = detail.data;
 
   /**
+   * 状态统计片（稿子 `orderTools()` L1612–1614 的 `div.chips`）。
+   *
+   * 片**恒列契约两档**（`SETTLEMENT_STATES`：待确认 / 已结算）+「全部」——稿子那边只画
+   * 「演示数据里出现过的状态」，照搬裁剪会让滤掉的那档从界面消失（D10）。
+   *
+   * `<b>` 里的数字**只在能算准时画**：C 单走游标分页（`SettlementOrderListQuerySchema`
+   * 只有 cursor / limit），响应没有 `total`、也没有分组计数，但「第一页 + `nextCursor === null`」
+   * 等价于「一次装下了全部」；按状态筛过之后也不画——计数只剩那一档、另一档恒为 0。
+   */
+  const showCounts = status === '' && pageIndex === 0 && nextCursor === null;
+  const countOf = (value: '' | SettlementOrderStatus) =>
+    value === '' ? rows.length : rows.filter((row) => row.status === value).length;
+
+  /**
+   * 空态分两套（稿子 `orderTable()` 的 `emptyOpts`）：筛空 → `filter` + 清除筛选；
+   * 真没数据 → `inbox` + 稿子 EMPTY 文案（`design/v3.0/index.html` L1151）。
+   * C 单不手工新建，所以真空态的行动按钮退回「清筛」，不给一个开不出来的「新建」。
+   */
+  const hasFilter = keyword !== '' || status !== '';
+
+  const clearFilters = () => {
+    setKeyword('');
+    setStatus('');
+    setCursors([null]);
+    setPageIndex(0);
+  };
+
+  /**
    * 来源单号批量映射（契约缺口补齐）：列表逐行发详情不划算，按类型各拉一页来源单建映射。
    * 只在当前页真出现该类型时才查；失败 / 无来源单读权限 → 空表 → 退回 id 前 8 位。
    */
@@ -516,37 +546,29 @@ export function SettlementsPage() {
   };
 
   /**
-   * 状态统计片（稿子 `.chip > b`）。**不画条数**：C 单走游标分页，响应没有 `total`，
-   * 这一批的条数是本批口径（与 B / N 同一处理）。
+   * 状态统计片：片恒列契约两档 + 全部，条数只在能算准时画（D10，见上方 `showCounts`）。
+   * 这里不再按「这一批出现过的状态」裁剪。
    */
-  const statusesInPage = SETTLEMENT_STATES.filter(
-    (item) => status === item || rows.some((row) => row.status === item),
-  );
 
   return (
     <section className="page-body">
-      {/* 页头照稿子 `.ph`：一行大标题 + 一行原文说明。
+      {/* 页头照稿子 `head()`（L1556）：`.ph` 一行标题 + 一行说明 + `div.acts`。
           稿子这一页**右上没有按钮**（C 单不手工开、也没有导出端点），唯一留下的是
           「提成比例配置」——它是提成域（`commission.*`）唯一入口，删了就没地方配比例，
-          所以留在右侧，列为有意差异。 */}
-      <div className="ph">
-        <div>
-          <h1>结算单 C</h1>
-          <p>{PAGE_DESCRIPTION}</p>
-        </div>
-        <div className="acts">
-          {canCommission('read') ? (
-            <button
-              type="button"
+          所以留在右侧，列为有意差异（D5）。空心 `.acts` 也画，稿子无按钮时照样输出它。 */}
+      <PageHeader
+        title="结算单 C"
+        subtitle={PAGE_DESCRIPTION}
+        actions={
+          canCommission('read') ? (
+            <PageAction
+              label={commissionOpen ? '收起提成比例配置' : '提成比例配置'}
               onClick={() => setCommissionOpen((open) => !open)}
-              className="btn"
               title="提成比例按公司 + 生效日配置，确认结算时快照（D36）"
-            >
-              {commissionOpen ? '收起提成比例配置' : '提成比例配置'}
-            </button>
-          ) : null}
-        </div>
-      </div>
+            />
+          ) : null
+        }
+      />
 
       {commissionOpen && canCommission('read') ? (
         <CommissionRatesPanel
@@ -557,48 +579,79 @@ export function SettlementsPage() {
       ) : null}
 
       {/*
-        工具栏照稿子 `orderTools()`：搜索框 → 状态统计片 →（撑开）。
-        C 单没有 `dual`（不分「看谁的」），右侧本来就是空的。
-        「来源单据类型」下拉删掉：稿子没有这一档，且来源类型在「关联单据」列的 E / N 前缀上就能看出来。
+        看价提示放在 `.ph` 与四态块之间，**不进** `div[data-state]`：稿子的 `#dyn` 里只有
+        `div.tools` + `div#tbl` 两个孩子，多塞一个节点会让 `ui:dom` 的块序列整体错位。
+        这一页尤其不能留在工具栏里 —— 稿子 C 页没有 `dual`，工具栏右侧本来就是空的。
       */}
-      <div className="tools">
-        <label className="field">
-          <input
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-            placeholder="搜索单号…"
-            aria-label="搜索单号"
-          />
-        </label>
-        <div className="chips" role="group" aria-label="按状态筛选">
-          <button
-            type="button"
-            className={status === '' ? 'chip on' : 'chip'}
-            aria-pressed={status === ''}
-            onClick={() => setStatus('')}
+      {me.data && !canViewPrice ? (
+        <p className="note">
+          当前身份无「看价」权限，金额显示为 {MASKED_AMOUNT}（D78）
+        </p>
+      ) : null}
+
+      {/*
+        工具栏照稿子 `orderTools()`（L1612–1620）逐节点搬：
+        `div#dyn[data-state]` → `div.tools`（`label.field` 搜索 → `div.chips` 统计片 →
+        `div.grow` 撑开）→ `div#tbl` → `div.card.list-card`。
+        C 单没有 `dual`，所以稿子这边**既没有 `div.seg` 也没有 `select.sel`**，右侧止于 `.grow`。
+        「来源单据类型」下拉仍删掉：稿子没有这一档，来源类型在「关联单据」列的 E / N 前缀上就能看出来。
+      */}
+      <div data-state={listState}>
+        <div className="tools">
+          <label className="field">
+            <Icon name="search" />
+            <input
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+              /* 占位符不照抄稿子的「搜索单号、对接单位、关联单据…」：服务端 keyword 只匹配
+                 `order_no`（`apps/api/src/modules/settlement/repo.ts:237`），写上单位名会让人
+                 以为能按客户搜。 */
+              placeholder="搜索单号…"
+              aria-label="搜索单号"
+              autoComplete="off"
+            />
+          </label>
+          <div
+            className="chips"
+            title={
+              showCounts
+                ? '状态统计：一次装下了全部单据'
+                : '条数未显示 —— 后端无分组计数，仅在「未按状态筛选且一页装下全部」时才画'
+            }
           >
-            全部
-          </button>
-          {statusesInPage.map((item) => (
             <button
-              key={item}
               type="button"
-              className={status === item ? 'chip on' : 'chip'}
-              aria-pressed={status === item}
-              title={SETTLEMENT_STATE_HINT[item]}
-              onClick={() => setStatus(item)}
+              className={status === '' ? 'chip on' : 'chip'}
+              aria-pressed={status === ''}
+              onClick={() => {
+                setStatus('');
+                setCursors([null]);
+                setPageIndex(0);
+              }}
             >
-              {item}
+              全部
+              {showCounts ? <b>{countOf('')}</b> : null}
             </button>
-          ))}
+            {SETTLEMENT_STATES.map((item) => (
+              <button
+                key={item}
+                type="button"
+                className={status === item ? 'chip on' : 'chip'}
+                aria-pressed={status === item}
+                title={SETTLEMENT_STATE_HINT[item]}
+                onClick={() => {
+                  setStatus(item);
+                  setCursors([null]);
+                  setPageIndex(0);
+                }}
+              >
+                {item}
+                {showCounts ? <b>{countOf(item)}</b> : null}
+              </button>
+            ))}
+          </div>
+          <div className="grow" />
         </div>
-        <div className="grow" />
-        {me.data && !canViewPrice ? (
-          <span className="note">
-            当前身份无「看价」权限，金额显示为 {MASKED_AMOUNT}（D78）
-          </span>
-        ) : null}
-      </div>
 
       {staleNotice ? <p className="alert alert-warn">{staleNotice}</p> : null}
       {actionError ? <p className="alert alert-bad">{actionError}</p> : null}
@@ -611,6 +664,8 @@ export function SettlementsPage() {
         毛利几个点、结算没结算」，要看构成点进去。
         **表头不可排序**：`SettlementOrderListQuerySchema` 只有 cursor / limit，没有 sort 参数。
       */}
+      {/* `div#tbl`：稿子用它包表格卡片，`ui:dom` 比块序列时这一层不能少。 */}
+      <div>
       <div className="card list-card" data-state={listState}>
         <div className="tw">
           <table>
@@ -628,26 +683,7 @@ export function SettlementsPage() {
               </tr>
             </thead>
             <tbody data-state={listState}>
-              <tr className="st-tr st-loading">
-                <td colSpan={9}>
-                  <ListLoading label="正在加载结算单…" />
-                </td>
-              </tr>
-              <tr className="st-tr st-error">
-                <td colSpan={9}>
-                  <ListError
-                    title="结算单加载失败"
-                    error={list.error}
-                    onRetry={() => void list.refetch()}
-                  />
-                </td>
-              </tr>
-              <tr className="st-tr st-empty">
-                <td colSpan={9}>
-                  <ListEmpty title="暂无结算单。结算单不手工开：先在销售单 E / 内部交易单 N 里把单据完成，系统会自动生成草稿（D19）。" />
-                </td>
-              </tr>
-              {rows.map((order: SettlementOrder) => {
+              {rows.map((order: SettlementOrder, rowIndex) => {
                 const info = docInfoOf(order);
                 return (
                   /*
@@ -657,6 +693,9 @@ export function SettlementsPage() {
                   <tr
                     key={order.id}
                     className="r-row click"
+                    /* 稿子给每行 `style="--i:${i}"`（`orderTable()` L1631），配合
+                       `tbody tr { animation-delay: calc(var(--i, 0) * 28ms) }` 做逐行淡入 */
+                    style={{ '--i': rowIndex } as CSSProperties}
                     tabIndex={0}
                     onClick={() => setDetailId(order.id)}
                     onKeyDown={(event) => {
@@ -684,8 +723,13 @@ export function SettlementsPage() {
                       {`关联 ${sourceDocShort(order.sourceDocType, order.sourceDocId, info?.orderNo)}`}
                     </td>
                     <td className="r num">{info ? formatQty(info.qty) : '—'}</td>
+                    {/*
+                      列表口径照稿子 `money()`（D9 选项 B）：整数不补 `.00`。
+                      遮罩判定仍走 `canViewPrice` —— 无看价权限时服务端给的本来就是 null，
+                      这里再兜一道，避免遮罩页面里冒出真金额（D78）。
+                    */}
                     <td className="r num">
-                      <Money value={order.totalSaleAmount} canView={canViewPrice} />
+                      {canViewPrice ? formatMoneyCompact(order.totalSaleAmount) : MASKED_AMOUNT}
                     </td>
                     <td className="r num">
                       {canViewPrice ? formatRate(order.grossMarginRate) : MASKED_AMOUNT}
@@ -702,6 +746,45 @@ export function SettlementsPage() {
                   </tr>
                 );
               })}
+              {/*
+                三行状态行照稿子 `stateRows()`：**数据行之后**，顺序「空 → 加载 → 错误」。
+                稿子 `orderTable()` 是 `pageRows.map(...) + stateRows(...)`；放在数据行之前时
+                `ui:dom` 看到的第一行是 `st-empty`，而稿子那边是数据行，逐节点全部错位。
+              */}
+              <tr className="st-tr st-empty">
+                <td colSpan={9}>
+                  {hasFilter ? (
+                    <ListEmpty
+                      icon="filter"
+                      title="没有符合条件的单据"
+                      hint="换个关键词，或清除筛选条件。"
+                      actionLabel="清除筛选"
+                      actionIcon={null}
+                      actionPrimary={false}
+                      onAction={clearFilters}
+                    />
+                  ) : (
+                    <ListEmpty
+                      title="还没有结算单"
+                      hint="销售单或内部交易单完成后，结算单会自动生成，无需手工新建。"
+                    />
+                  )}
+                </td>
+              </tr>
+              <tr className="st-tr st-loading">
+                <td colSpan={9}>
+                  <ListLoading label="正在加载结算单…" />
+                </td>
+              </tr>
+              <tr className="st-tr st-error">
+                <td colSpan={9}>
+                  <ListError
+                    title="结算单加载失败"
+                    error={list.error}
+                    onRetry={() => void list.refetch()}
+                  />
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -710,7 +793,13 @@ export function SettlementsPage() {
           没有 page/pageSize）。`.tf` 页脚在非 filled 态自动收起翻页，只留条数汇总。
         */}
         <div className="tf">
-          <span>共 {rows.length} 条</span>
+          {/*
+            稿子写成**一整串模板串**「共 N 条 · 合计 」后面跟 `<b class="num">`。
+            写成 `共 {n} 条` 的话 JSX 会把它切成「共」「N」「条」三个文本节点，
+            `ui:dom` 比文本叶子时逐条对不上（A / E 两页就是这么改的）。
+            C 单不给「合计」：游标分页没有 `total`，本批条数之和会被读成全量。
+          */}
+          <span>{`共 ${rows.length} 条`}</span>
           {/* 分页条始终画（照稿子），单个批次时两个箭头置灰、位置不动；理由同 N 页 */}
           <BatchPager
             batch={pageIndex + 1}
@@ -726,6 +815,8 @@ export function SettlementsPage() {
           />
         </div>
       </div>
+      </div>{/* #tbl */}
+      </div>{/* div[data-state]（#dyn） */}
 
       {detailId !== null ? (
         <>

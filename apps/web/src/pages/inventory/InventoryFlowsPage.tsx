@@ -1,18 +1,47 @@
 import type { InventoryFlow } from '@qingdan/contracts';
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
-import { describeListError } from '../../components/ListStates';
+import { useQuery } from '@tanstack/react-query';
+import {
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  TableFooter,
+  TableRow,
+  TableScroll,
+} from '../../components/TableChrome';
+import { ExportButton } from '../../components/ExportButton';
 import { Icon, type IconName } from '../../components/icons/Icon';
-import { compareDecimal } from '../../lib/decimal';
+import { allows } from '../../lib/access';
+import { compareDecimal, formatQty } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState } from '../../lib/list-state';
 import { authApi, authKeys } from '../auth/auth-api';
+import { masterdataApi } from '../masterdata/masterdata-api';
+import { internalTradeQueryKeys, internalTradesApi } from '../internal-trades/internal-trades-api';
+import { processingApi, processingQueryKeys } from '../processing/processing-api';
+import { purchaseApi, purchaseQueryKeys } from '../purchase/purchase-api';
+import { salesApi, salesQueryKeys } from '../sales/sales-api';
 import { inventoryApi, inventoryQueryKeys } from './inventory-api';
-import { errorText, formatDateTime, shortId } from './inventory-ui';
+import { displayBatchNo, shortId } from './inventory-ui';
 
-const SOURCE_TYPES = ['A', 'B', 'E', 'N', 'I', 'R', 'S'] as const;
+export type FlowDirectionFilter = 'all' | 'in' | 'out';
+export type FlowDirection = 'in' | 'out' | 'zero';
 
-export type FlowDirectionFilter = 'all' | 'positive' | 'negative' | 'zero';
+const PRODUCT_DIRECTORY_KEY = [
+  'masterdata',
+  'products',
+  { limit: 200 },
+] as const;
+
+const FLOW_EXPORT_COLUMNS = [
+  '发生时间',
+  '批次',
+  '类型',
+  '变动量',
+  '来源单据',
+  '经手人',
+] as const;
 
 const DIRECTION_FILTERS: readonly {
   readonly key: FlowDirectionFilter;
@@ -20,39 +49,68 @@ const DIRECTION_FILTERS: readonly {
   readonly icon: IconName | null;
 }[] = [
   { key: 'all', label: '全部', icon: null },
-  { key: 'positive', label: '正变动', icon: 'arrow-in' },
-  { key: 'negative', label: '负变动', icon: 'arrow-out' },
-  { key: 'zero', label: '零变动', icon: 'adjust' },
+  { key: 'in', label: '入库', icon: 'arrow-in' },
+  { key: 'out', label: '出库', icon: 'arrow-out' },
 ];
 
-export function flowDirection(
-  delta: string,
-): Exclude<FlowDirectionFilter, 'all'> {
+const SOURCE_DOC_ROUTES: Readonly<Record<string, string>> = {
+  A: '/purchase-orders',
+  B: '/processing-orders',
+  E: '/sales-orders',
+  N: '/internal-trades',
+  I: '/stocktakes',
+  stocktake: '/stocktakes',
+  R: '/reversals',
+  S: '/reversals',
+};
+
+const SOURCE_DOC_QUERY_KEYS = {
+  A: purchaseQueryKeys.list({ cursor: null, limit: 200 }),
+  B: processingQueryKeys.list({ cursor: null }),
+  E: salesQueryKeys.list({ cursor: null, limit: 200 }),
+  N: internalTradeQueryKeys.list({ cursor: null, limit: 200 }),
+} as const;
+
+/**
+ * 冻结契约没有 type 字段；入库 / 出库只按 delta 正负如实派生。
+ * 零变动不伪造「锁定 / 调整」分类，表格显示为不可筛选的「变动」。
+ */
+export function flowDirection(delta: string): FlowDirection {
   const compared = compareDecimal(delta, '0');
-  if (compared < 0) return 'negative';
-  if (compared > 0) return 'positive';
+  if (compared < 0) return 'out';
+  if (compared > 0) return 'in';
   return 'zero';
 }
 
 function directionOf(delta: string): {
-  readonly key: Exclude<FlowDirectionFilter, 'all'>;
+  readonly key: FlowDirection;
   readonly text: string;
-  readonly icon: IconName;
+  readonly icon: IconName | null;
   readonly value: string;
 } {
   const key = flowDirection(delta);
-  if (key === 'negative') {
-    return { key, text: '负变动', icon: 'arrow-out', value: delta };
-  }
-  if (key === 'positive') {
+  if (key === 'out') {
     return {
       key,
-      text: '正变动',
-      icon: 'arrow-in',
-      value: delta.startsWith('+') ? delta : `+${delta}`,
+      text: '出库',
+      icon: 'arrow-out',
+      value: formatQty(delta).replace(/^-/, '−'),
     };
   }
-  return { key, text: '零变动', icon: 'adjust', value: delta };
+  if (key === 'in') {
+    return {
+      key,
+      text: '入库',
+      icon: 'arrow-in',
+      value: delta.startsWith('+') ? formatQty(delta) : `+${formatQty(delta)}`,
+    };
+  }
+  return { key, text: '变动', icon: null, value: formatQty(delta) };
+}
+
+export function flowDeltaText(delta: string, unit: string): string {
+  const value = directionOf(delta).value;
+  return `${value}${unit.trim() ? ` ${unit.trim()}` : ''}`;
 }
 
 export function flowMatchesKeyword(
@@ -76,41 +134,131 @@ export function flowMatchesKeyword(
     .includes(needle);
 }
 
-function filterText(input: {
-  readonly companyId: string;
-  readonly batchNo: string | null;
-  readonly sourceDocType: string;
-  readonly sourceDocId: string;
-  readonly keyword: string;
-  readonly direction: FlowDirectionFilter;
-}): string {
-  const direction =
-    DIRECTION_FILTERS.find((item) => item.key === input.direction)?.label ??
-    '全部';
-  return [
-    input.companyId ? `公司 ${shortId(input.companyId)}` : '全部可见公司',
-    input.batchNo ? `批次 ${input.batchNo}` : '全部批次',
-    input.sourceDocType
-      ? `来源类型 ${input.sourceDocType}`
-      : '全部来源类型',
-    input.sourceDocId.trim()
-      ? `来源单号 ${input.sourceDocId.trim()}`
-      : '全部来源单号',
-    `方向 ${direction}`,
-    input.keyword.trim() ? `关键字 ${input.keyword.trim()}` : '无关键字',
-  ].join(' · ');
+function batchFilterFromLocation(): {
+  readonly batchId?: string;
+  readonly batchNo?: string;
+} {
+  if (typeof window === 'undefined') return {};
+  const search = new URLSearchParams(window.location.search);
+  return {
+    batchId: search.get('batchId') || undefined,
+    batchNo: search.get('batchNo') || undefined,
+  };
+}
+
+export function sourceDocHref(
+  sourceDocType: string,
+  sourceDocId: string,
+): string | null {
+  const route =
+    SOURCE_DOC_ROUTES[sourceDocType] ??
+    SOURCE_DOC_ROUTES[sourceDocType.toLocaleUpperCase()];
+  if (!route) return null;
+  return `${route}?id=${encodeURIComponent(sourceDocId)}`;
+}
+
+function sourceDocTypeKey(sourceDocType: string): string {
+  return sourceDocType === 'stocktake'
+    ? 'I'
+    : sourceDocType.toLocaleUpperCase();
+}
+
+/**
+ * 契约只回 sourceDocId，没有业务单号。优先使用各单据列表解析出的真实单号；
+ * 演示库或权限受限时退回设计稿同形的短码，完整 ID 仍保留在链接 title 中。
+ */
+export function sourceDocLabel(
+  sourceDocType: string,
+  sourceDocId: string,
+  resolvedOrderNo?: string,
+  occurredAt?: string,
+): string {
+  const type = sourceDocTypeKey(sourceDocType);
+  const compact = (value: string): string | null => {
+    const matched =
+      /^([ABENI])-(?:[^-]+-)?(\d{8})-(\d{4})$/i.exec(value.trim());
+    if (!matched) return null;
+    return `${matched[1]!.toUpperCase()}-${matched[2]!.slice(2, 6)}-${matched[3]}`;
+  };
+  const resolvedCompact = compact(resolvedOrderNo ?? '');
+  if (resolvedCompact) return resolvedCompact;
+  if (/^[ABENI]-\d{4}-\d{3,4}$/i.test(resolvedOrderNo?.trim() ?? '')) {
+    return resolvedOrderNo!.trim().toUpperCase();
+  }
+  const idCompact = compact(sourceDocId);
+  if (idCompact) return idCompact;
+  const tail = /([0-9a-f]{4})$/i.exec(sourceDocId.trim())?.[1];
+  const occurredMonth = /^\d{4}-(\d{2})-\d{2}/.exec(occurredAt ?? '')?.[1];
+  const year = /^(\d{2})/.exec(occurredAt?.slice(2) ?? '')?.[1];
+  if (tail && occurredMonth && year) {
+    return `${type}-${year}${occurredMonth}-${tail.toUpperCase()}`;
+  }
+  return tail
+    ? `${type}-${tail.toUpperCase()}`
+    : `${type}-${shortId(sourceDocId)}`;
+}
+
+function csvCell(value: string): string {
+  return `"${value.replaceAll('"', '""')}"`;
+}
+
+export function inventoryFlowsCsv(
+  rows: readonly InventoryFlow[],
+  batchNoById: ReadonlyMap<string, string>,
+  unitByBatchId: ReadonlyMap<string, string>,
+  sourceDocNoById: ReadonlyMap<string, string>,
+  employeeLabel: (id: string) => string,
+): string {
+  const lines = rows.map((flow) => {
+    const kind = directionOf(flow.delta);
+    const batchNo =
+      batchNoById.get(flow.batchId) ?? shortId(flow.batchId);
+    const sourceNo = sourceDocNoById.get(
+      `${flow.sourceDocType}:${flow.sourceDocId}`,
+    );
+    return [
+      flow.occurredAt.slice(0, 19).replace('T', ' '),
+      batchNo,
+      kind.text,
+      flowDeltaText(
+        flow.delta,
+        unitByBatchId.get(flow.batchId) ?? '',
+      ),
+      sourceDocLabel(
+        flow.sourceDocType,
+        flow.sourceDocId,
+        sourceNo,
+        flow.occurredAt,
+      ),
+      employeeLabel(flow.handledBy),
+    ].map(csvCell);
+  });
+  return [FLOW_EXPORT_COLUMNS.map(csvCell), ...lines]
+    .map((line) => line.join(','))
+    .join('\r\n');
+}
+
+function downloadCsv(csv: string): void {
+  const url = URL.createObjectURL(
+    new Blob(['\uFEFF', csv], {
+      type: 'text/csv;charset=utf-8',
+    }),
+  );
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = '库存流水.csv';
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 function FlowPager({
   pageIndex,
-  currentCount,
   hasPrevious,
   hasNext,
   onPrevious,
   onNext,
 }: {
   readonly pageIndex: number;
-  readonly currentCount: number;
   readonly hasPrevious: boolean;
   readonly hasNext: boolean;
   readonly onPrevious: () => void;
@@ -118,44 +266,352 @@ function FlowPager({
 }) {
   return (
     <div className="pager" aria-label="库存流水分批">
-      <span className="count">当前返回 {currentCount} 条</span>
-      <div className="nav">
-        <button
-          type="button"
-          aria-label="上一批"
-          title="上一批"
-          disabled={!hasPrevious}
-          onClick={onPrevious}
-        >
-          <Icon name="pg-prev" />
-        </button>
-        <span className="of">第 {pageIndex + 1} 批</span>
-        <button
-          type="button"
-          aria-label="下一批"
-          title="下一批"
-          disabled={!hasNext}
-          onClick={onNext}
-        >
-          <Icon name="pg-next" />
-        </button>
-      </div>
+      <button
+        type="button"
+        aria-label="上一批"
+        disabled={!hasPrevious}
+        onClick={onPrevious}
+      >
+        <Icon name="pg-prev" className="ic" />
+      </button>
+      <button
+        type="button"
+        className="on"
+        aria-current="page"
+        aria-label={`第 ${pageIndex + 1} 批`}
+      >
+        {pageIndex + 1}
+      </button>
+      <button
+        type="button"
+        aria-label="下一批"
+        disabled={!hasNext}
+        onClick={onNext}
+      >
+        <Icon name="pg-next" className="ic" />
+      </button>
     </div>
   );
 }
 
+function RightHead({ children }: { readonly children: string }) {
+  return <th className="r">{children}</th>;
+}
+
+function NumericCell({
+  tone,
+  children,
+}: {
+  readonly tone?: 'pos' | 'neg';
+  readonly children: ReactNode;
+}) {
+  return (
+    <td className={`r num${tone ? ` ${tone}` : ''}`}>{children}</td>
+  );
+}
+
+function StateRows({
+  onClearFilters,
+  onRetry,
+}: {
+  readonly onClearFilters: () => void;
+  readonly onRetry: () => void;
+}) {
+  return (
+    <>
+      <tr className="st-tr st-empty">
+        <td colSpan={6}>
+          <div className="st-center st-wrap">
+            <div className="st-ico">
+              <Icon name="inbox" className="ic" />
+            </div>
+            <div className="st-title">还没有库存流水</div>
+            <p className="st-desc">
+              入库、出库、锁定与调整都会在这里留一条不可修改的记录（D2）。
+            </p>
+            <div className="st-actions">
+              <button type="button" className="btn" onClick={onClearFilters}>
+                清除筛选
+              </button>
+            </div>
+          </div>
+        </td>
+      </tr>
+      <tr className="st-tr st-loading">
+        <td colSpan={6}>
+          <div className="st-wrap st-skel">
+            {[92, 78, 86, 64, 80].map((width) => (
+              <div
+                key={width}
+                className="sk"
+                style={{
+                  height: '12px',
+                  margin: '11px 0',
+                  width: `${width}%`,
+                }}
+              />
+            ))}
+          </div>
+        </td>
+      </tr>
+      <tr className="st-tr st-error">
+        <td colSpan={6}>
+          <div className="st-center st-wrap st-error">
+            <div className="st-ico">
+              <Icon name="warn" className="ic" />
+            </div>
+            <div className="st-title">数据加载失败</div>
+            <p className="st-desc">
+              网络波动或服务暂不可用，已保留你的筛选条件。
+            </p>
+            <div className="st-actions">
+              <button
+                type="button"
+                className="btn pri btn-p"
+                onClick={onRetry}
+              >
+                <Icon name="refresh" className="ic" />
+                重试
+              </button>
+            </div>
+          </div>
+        </td>
+      </tr>
+    </>
+  );
+}
+
+export interface InventoryFlowsPageViewProps {
+  readonly state: ReturnType<typeof resolveListState>;
+  readonly rows: readonly InventoryFlow[];
+  readonly batchNoById: ReadonlyMap<string, string>;
+  readonly unitByBatchId: ReadonlyMap<string, string>;
+  readonly sourceDocNoById: ReadonlyMap<string, string>;
+  readonly employeeLabel: (id: string) => string;
+  readonly keyword: string;
+  readonly direction: FlowDirectionFilter;
+  readonly counts: Readonly<Record<FlowDirectionFilter, number>>;
+  readonly canExport: boolean;
+  readonly pageIndex: number;
+  readonly hasNext: boolean;
+  readonly onKeywordChange: (value: string) => void;
+  readonly onDirectionChange: (value: FlowDirectionFilter) => void;
+  readonly onExport: () => void;
+  readonly onPrevious: () => void;
+  readonly onNext: () => void;
+  readonly onClearFilters: () => void;
+  readonly onRetry: () => void;
+}
+
+export function InventoryFlowsPageView({
+  state,
+  rows,
+  batchNoById,
+  unitByBatchId,
+  sourceDocNoById,
+  employeeLabel,
+  keyword,
+  direction,
+  counts,
+  canExport,
+  pageIndex,
+  hasNext,
+  onKeywordChange,
+  onDirectionChange,
+  onExport,
+  onPrevious,
+  onNext,
+  onClearFilters,
+  onRetry,
+}: InventoryFlowsPageViewProps) {
+  return (
+    <section>
+      <div className="ph">
+        <div>
+          <h1>库存流水</h1>
+          <p>
+            解释「可用量为什么变」。只追加、不修改（D2）：类型 / 变动量 /
+            来源单据 / 经手人（流水本身不带金额）。
+          </p>
+        </div>
+        <div className="acts">
+          <ExportButton
+            disabled={!canExport}
+            title={
+              canExport
+                ? '导出当前筛选的库存流水 · 需要 inventory_flow.export 权限'
+                : '需要 inventory_flow.export 权限'
+            }
+            onClick={onExport}
+          />
+        </div>
+      </div>
+
+      <div id="dyn" data-state={state}>
+        <div className="tools">
+          <label className="field">
+            <Icon name="search" className="ic" />
+            <input
+              value={keyword}
+              onChange={(event) => onKeywordChange(event.target.value)}
+              placeholder="搜索批次、来源单据、经手人…"
+              aria-label="搜索批次、来源单据、经手人"
+              autoComplete="off"
+            />
+          </label>
+          <div className="chips" aria-label="库存流水类型筛选">
+            {DIRECTION_FILTERS.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className={`chip${direction === item.key ? ' on' : ''}`}
+                aria-pressed={direction === item.key}
+                data-fkey={`flw|${item.key}`}
+                title={
+                  item.key === 'all'
+                    ? '显示当前批全部库存流水'
+                    : '后端没有类型筛选参数，这里筛选当前批返回结果'
+                }
+                onClick={() => onDirectionChange(item.key)}
+              >
+                {item.icon ? <Icon name={item.icon} className="ic" /> : null}
+                {item.label}
+                <b>{counts[item.key]}</b>
+              </button>
+            ))}
+          </div>
+          <div className="grow" />
+          <span className="note">
+            <Icon name="shield" className="ic" />
+            只追加，不允许改历史流水
+          </span>
+        </div>
+
+        <div id="tbl">
+          <div
+            className="card list-card"
+            data-state={state}
+            data-rows={rows.length}
+            aria-busy={state === 'loading'}
+          >
+            <TableScroll>
+              <table>
+                <thead>
+                  <tr>
+                    <th>发生时间</th>
+                    <th>批次</th>
+                    <th>类型</th>
+                    <RightHead>变动量</RightHead>
+                    <th>来源单据</th>
+                    <th>经手人</th>
+                  </tr>
+                </thead>
+                <tbody data-state={state} data-rows={rows.length}>
+                  {rows.map((flow, index) => {
+                    const kind = directionOf(flow.delta);
+                    const resolvedBatchNo =
+                      batchNoById.get(flow.batchId) ?? shortId(flow.batchId);
+                    const deltaText = flowDeltaText(
+                      flow.delta,
+                      unitByBatchId.get(flow.batchId) ?? '',
+                    );
+                    const sourceNo = sourceDocNoById.get(
+                      `${flow.sourceDocType}:${flow.sourceDocId}`,
+                    );
+                    const sourceLabel = sourceDocLabel(
+                      flow.sourceDocType,
+                      flow.sourceDocId,
+                      sourceNo,
+                      flow.occurredAt,
+                    );
+                    const sourceHref = sourceDocHref(
+                      flow.sourceDocType,
+                      flow.sourceDocId,
+                    );
+                    return (
+                      <TableRow key={flow.id} index={index}>
+                        <td className="mono muted">
+                          {flow.occurredAt.slice(0, 19).replace('T', ' ')}
+                        </td>
+                        <td className="mono" title={flow.batchId}>
+                          <b>{resolvedBatchNo}</b>
+                        </td>
+                        <td>
+                          {kind.icon ? (
+                            <span className={`ftype ${kind.key}`}>
+                              <Icon name={kind.icon} className="ic" />
+                              {kind.text}
+                            </span>
+                          ) : (
+                            <span className="muted">{kind.text}</span>
+                          )}
+                        </td>
+                        <NumericCell
+                          tone={
+                            kind.key === 'out'
+                              ? 'neg'
+                              : kind.key === 'in'
+                                ? 'pos'
+                                : undefined
+                          }
+                        >
+                          <b>{deltaText}</b>
+                        </NumericCell>
+                        <td className="mono">
+                          {sourceHref ? (
+                            <a
+                              className="link"
+                              href={sourceHref}
+                              title={`打开来源单据 · ${flow.sourceDocType} · ${flow.sourceDocId}`}
+                            >
+                              {sourceLabel}
+                            </a>
+                          ) : (
+                            <span className="muted">{sourceLabel}</span>
+                          )}
+                        </td>
+                        <td title={flow.handledBy}>
+                          {employeeLabel(flow.handledBy)}
+                        </td>
+                      </TableRow>
+                    );
+                  })}
+                  <StateRows
+                    onClearFilters={onClearFilters}
+                    onRetry={onRetry}
+                  />
+                </tbody>
+              </table>
+            </TableScroll>
+            <TableFooter>
+              <span>
+                共 {rows.length} 条 ·
+                只追加、不允许改历史流水；金额在批次/单据上，流水本身不带金额
+              </span>
+              <FlowPager
+                pageIndex={pageIndex}
+                hasPrevious={pageIndex > 0}
+                hasNext={hasNext}
+                onPrevious={onPrevious}
+                onNext={onNext}
+              />
+            </TableFooter>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function InventoryFlowsPage() {
+  const initialBatch = useMemo(() => batchFilterFromLocation(), []);
   const [keyword, setKeyword] = useState('');
   const [direction, setDirection] = useState<FlowDirectionFilter>('all');
-  const [companyId, setCompanyId] = useState('');
-  const [batchNoInput, setBatchNoInput] = useState('');
-  const [batchId, setBatchId] = useState<string | undefined>();
-  const [resolvedBatchNo, setResolvedBatchNo] = useState<string | null>(null);
-  const [sourceDocType, setSourceDocType] = useState('');
-  const [sourceDocId, setSourceDocId] = useState('');
+  const [batchId, setBatchId] = useState<string | undefined>(
+    initialBatch.batchId,
+  );
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [pageIndex, setPageIndex] = useState(0);
-  const [traceError, setTraceError] = useState<string | null>(null);
   const employeeLabel = useEmployeeLabel();
 
   const me = useQuery({
@@ -164,54 +620,170 @@ export function InventoryFlowsPage() {
   });
   const filters = useMemo(
     () => ({
-      companyId: companyId || undefined,
       batchId,
-      sourceDocType: sourceDocType || undefined,
-      sourceDocId: sourceDocId.trim() || undefined,
       cursor: cursors[pageIndex] ?? null,
     }),
-    [
-      companyId,
-      batchId,
-      sourceDocType,
-      sourceDocId,
-      cursors,
-      pageIndex,
-    ],
+    [batchId, cursors, pageIndex],
   );
   const flows = useQuery({
     queryKey: inventoryQueryKeys.flows(filters),
     queryFn: () => inventoryApi.listFlows(filters),
   });
-  const resolveBatch = useMutation({
-    mutationFn: () =>
-      inventoryApi.resolveBatchByNumber(batchNoInput, companyId || undefined),
-    onSuccess: (batch) => {
-      if (!batch) {
-        setBatchId(undefined);
-        setResolvedBatchNo(null);
-        setTraceError('未找到该批次号，请核对后重试。');
-        return;
-      }
-      setTraceError(null);
-      setBatchId(batch.id);
-      setResolvedBatchNo(batch.batchNo);
-      setBatchNoInput(batch.batchNo);
-    },
-    onError: (error) => setTraceError(errorText(error, '批次追溯失败')),
+  const batchDirectory = useQuery({
+    queryKey: inventoryQueryKeys.batches({
+      cursor: null,
+      limit: 200,
+    }),
+    queryFn: () =>
+      inventoryApi.listBatches({
+        cursor: null,
+        limit: 200,
+      }),
+    enabled: me.isSuccess,
   });
 
-  useEffect(() => {
-    setCursors([null]);
-    setPageIndex(0);
-  }, [companyId, batchId, sourceDocType, sourceDocId]);
-
   const returnedRows = flows.data?.items ?? [];
+  const sourceDocTypes = new Set(
+    returnedRows.map((flow) => sourceDocTypeKey(flow.sourceDocType)),
+  );
+  const canReadPurchase = allows(me.data?.scope, 'purchase', 'read');
+  const canReadProcessing = allows(me.data?.scope, 'processing', 'read');
+  const canReadSales = allows(me.data?.scope, 'sales', 'read');
+  const canReadInternalTrade = allows(
+    me.data?.scope,
+    'internal_trade',
+    'read',
+  );
+  const canReadStocktake = allows(me.data?.scope, 'stocktake', 'read');
+  const products = useQuery({
+    queryKey: PRODUCT_DIRECTORY_KEY,
+    queryFn: () => masterdataApi.listProducts({ limit: 200 }),
+    enabled: me.isSuccess,
+    retry: false,
+  });
+  const purchaseDocs = useQuery({
+    queryKey: SOURCE_DOC_QUERY_KEYS.A,
+    queryFn: () => purchaseApi.list({ cursor: null, limit: 200 }),
+    enabled:
+      me.isSuccess &&
+      canReadPurchase &&
+      sourceDocTypes.has('A'),
+    retry: false,
+  });
+  const processingDocs = useQuery({
+    queryKey: SOURCE_DOC_QUERY_KEYS.B,
+    queryFn: () => processingApi.list({ cursor: null, limit: 200 }),
+    enabled:
+      me.isSuccess &&
+      canReadProcessing &&
+      sourceDocTypes.has('B'),
+    retry: false,
+  });
+  const salesDocs = useQuery({
+    queryKey: SOURCE_DOC_QUERY_KEYS.E,
+    queryFn: () => salesApi.list({ cursor: null, limit: 200 }),
+    enabled:
+      me.isSuccess &&
+      canReadSales &&
+      sourceDocTypes.has('E'),
+    retry: false,
+  });
+  const internalTradeDocs = useQuery({
+    queryKey: SOURCE_DOC_QUERY_KEYS.N,
+    queryFn: () => internalTradesApi.list({ cursor: null, limit: 200 }),
+    enabled:
+      me.isSuccess &&
+      canReadInternalTrade &&
+      sourceDocTypes.has('N'),
+    retry: false,
+  });
+  const stocktakes = useQuery({
+    queryKey: inventoryQueryKeys.stocktakes({
+      cursor: null,
+      limit: 200,
+    }),
+    queryFn: () =>
+      inventoryApi.listStocktakes({
+        cursor: null,
+        limit: 200,
+      }),
+    enabled:
+      me.isSuccess &&
+      canReadStocktake &&
+      sourceDocTypes.has('I'),
+    retry: false,
+  });
+  const batchNoById = useMemo(
+    () =>
+      new Map(
+        (batchDirectory.data?.items ?? []).map((batch) => [
+          batch.id,
+          displayBatchNo(batch.batchNo),
+        ]),
+      ),
+    [batchDirectory.data],
+  );
+  const productUnitById = useMemo(
+    () =>
+      new Map(
+        (products.data?.items ?? []).map((product) => [
+          product.id,
+          product.unit,
+        ]),
+      ),
+    [products.data],
+  );
+  const unitByBatchId = useMemo(
+    () =>
+      new Map(
+        (batchDirectory.data?.items ?? []).map((batch) => [
+          batch.id,
+          productUnitById.get(batch.productId) ?? '',
+        ]),
+      ),
+    [batchDirectory.data, productUnitById],
+  );
+  const sourceDocNoById = useMemo(() => {
+    const numberById = new Map<string, string>();
+    (purchaseDocs.data?.items ?? []).forEach((order) => {
+      numberById.set(order.id, order.orderNo);
+    });
+    (processingDocs.data?.items ?? []).forEach((order) => {
+      numberById.set(order.id, order.orderNo);
+    });
+    (salesDocs.data?.items ?? []).forEach((order) => {
+      numberById.set(order.id, order.orderNo);
+    });
+    (internalTradeDocs.data?.items ?? []).forEach((order) => {
+      numberById.set(order.id, order.orderNo);
+    });
+    (stocktakes.data?.items ?? []).forEach((stocktake) => {
+      numberById.set(stocktake.id, stocktake.stocktakeNo);
+    });
+    return new Map(
+      returnedRows.flatMap((flow) => {
+        const orderNo = numberById.get(flow.sourceDocId);
+        return orderNo
+          ? [[
+              `${flow.sourceDocType}:${flow.sourceDocId}`,
+              orderNo,
+            ] as const]
+          : [];
+      }),
+    );
+  }, [
+    internalTradeDocs.data,
+    processingDocs.data,
+    purchaseDocs.data,
+    returnedRows,
+    salesDocs.data,
+    stocktakes.data,
+  ]);
   const searchedRows = returnedRows.filter((flow) =>
     flowMatchesKeyword(
       flow,
       keyword,
-      resolvedBatchNo,
+      initialBatch.batchNo ?? null,
       employeeLabel(flow.handledBy),
     ),
   );
@@ -225,322 +797,69 @@ export function InventoryFlowsPage() {
   });
   const displayState =
     listState === 'filled' && rows.length === 0 ? 'empty' : listState;
+  const counts: Record<FlowDirectionFilter, number> = {
+    all: searchedRows.length,
+    in: searchedRows.filter((flow) => flowDirection(flow.delta) === 'in')
+      .length,
+    out: searchedRows.filter((flow) => flowDirection(flow.delta) === 'out')
+      .length,
+  };
+  const canExport = allows(
+    me.data?.scope,
+    'inventory_flow',
+    'export',
+  );
 
-  const directionCount = (next: FlowDirectionFilter): number =>
-    next === 'all'
-      ? searchedRows.length
-      : searchedRows.filter((flow) => flowDirection(flow.delta) === next)
-          .length;
-
-  const resetFilters = () => {
-    setCompanyId('');
-    setBatchNoInput('');
-    setBatchId(undefined);
-    setResolvedBatchNo(null);
-    setSourceDocType('');
-    setSourceDocId('');
+  const clearFilters = () => {
     setKeyword('');
     setDirection('all');
-    setTraceError(null);
+    setBatchId(undefined);
+    setCursors([null]);
+    setPageIndex(0);
   };
 
-  const currentFilterText = filterText({
-    companyId,
-    batchNo: resolvedBatchNo,
-    sourceDocType,
-    sourceDocId,
-    keyword,
-    direction,
-  });
-
   return (
-    <section className="inventory-page flow-page">
-      <header className="inv-head">
-        <div>
-          <h1>库存流水</h1>
-          <p>
-            解释可用量为什么变。流水只追加、不修改（D2）；本页只展示冻结契约真实提供的发生时间、批次、变动量、来源单据与经手人。
-          </p>
-        </div>
-      </header>
-
-      <div className="inv-tools flow-tools">
-        <label className="inv-field flow-search">
-          <Icon name="filter" size={15} />
-          <span className="sr-only">搜索批次、来源单据、经手人</span>
-          <input
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-            placeholder="搜索批次、来源单据、经手人…"
-            autoComplete="off"
-          />
-        </label>
-        <div className="inv-chips" aria-label="库存流水方向筛选">
-          {DIRECTION_FILTERS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className={`inv-chip${direction === item.key ? ' on' : ''}`}
-              aria-pressed={direction === item.key}
-              title={
-                item.key === 'all'
-                  ? '显示当前批全部库存流水'
-                  : '后端没有方向筛选参数，这里筛选当前批返回结果'
-              }
-              onClick={() => setDirection(item.key)}
-            >
-              {item.icon ? <Icon name={item.icon} size={14} /> : null}
-              {item.label}
-              <b>{directionCount(item.key)}</b>
-            </button>
-          ))}
-        </div>
-        <div className="inv-grow" />
-        <span className="flow-note">
-          <Icon name="shield" size={15} />
-          只追加，不允许改历史流水
-        </span>
-      </div>
-
-      <div className="flow-filterbar" aria-label="库存流水精确筛选">
-        <label className="flow-filter">
-          <span>公司</span>
-          <select
-            value={companyId}
-            onChange={(event) => {
-              setCompanyId(event.target.value);
-              setBatchId(undefined);
-              setResolvedBatchNo(null);
-              setBatchNoInput('');
-              setTraceError(null);
-            }}
-            className="flow-select"
-          >
-            <option value="">全部可见公司</option>
-            {(me.data?.companyIds ?? []).map((id) => (
-              <option key={id} value={id}>
-                {shortId(id)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flow-filter">
-          <span>来源类型</span>
-          <select
-            value={sourceDocType}
-            onChange={(event) => setSourceDocType(event.target.value)}
-            className="flow-select"
-          >
-            <option value="">全部类型</option>
-            {SOURCE_TYPES.map((type) => (
-              <option key={type} value={type}>
-                {type}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flow-filter flow-filter-wide">
-          <span>来源单据号</span>
-          <input
-            value={sourceDocId}
-            onChange={(event) => setSourceDocId(event.target.value)}
-            placeholder="输入来源单据 ID"
-            className="flow-input"
-          />
-        </label>
-        <form
-          className="flow-filter flow-filter-wide"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (batchNoInput.trim() && !resolveBatch.isPending) {
-              resolveBatch.mutate();
-            }
-          }}
-        >
-          <span>批次追溯</span>
-          <span className="flow-resolve">
-            <input
-              value={batchNoInput}
-              onChange={(event) => {
-                setBatchNoInput(event.target.value);
-                if (resolvedBatchNo) {
-                  setBatchId(undefined);
-                  setResolvedBatchNo(null);
-                }
-                setTraceError(null);
-              }}
-              placeholder="输入批次号"
-              className="flow-input"
-            />
-            <button
-              type="submit"
-              disabled={!batchNoInput.trim() || resolveBatch.isPending}
-              className="btn"
-            >
-              {resolveBatch.isPending ? '查找中…' : '追溯'}
-            </button>
-          </span>
-        </form>
-        <button
-          type="button"
-          className="btn flow-reset"
-          onClick={resetFilters}
-        >
-          <Icon name="refresh" size={14} />
-          重置
-        </button>
-      </div>
-
-      {resolvedBatchNo ? (
-        <span className="chip flow-batch-chip">
-          <Icon name="pin" size={14} />
-          当前批次：{resolvedBatchNo}
-        </span>
-      ) : null}
-      {traceError ? (
-        <p className="inv-notice inv-notice-error" role="alert">
-          {traceError}
-        </p>
-      ) : null}
-
-      <p className="flow-current">当前筛选：{currentFilterText}</p>
-
-      <div
-        className="card list-card"
-        data-state={displayState}
-        aria-busy={displayState === 'loading'}
-      >
-        <div className="tw">
-          <table className="inv-table flow-table">
-            <thead>
-              <tr>
-                <th>发生时间</th>
-                <th>批次 ID</th>
-                <th>方向</th>
-                <th className="inv-num">变动量</th>
-                <th>来源类型</th>
-                <th>来源单据</th>
-                <th>经手人</th>
-              </tr>
-            </thead>
-            <tbody data-state={displayState}>
-              {rows.map((flow: InventoryFlow) => {
-                const directionValue = directionOf(flow.delta);
-                return (
-                  <tr key={flow.id} className="r-row flow-row">
-                    <td className="mono flow-time">
-                      {formatDateTime(flow.occurredAt)}
-                    </td>
-                    <td className="mono" title={flow.batchId}>
-                      <b>
-                        {flow.batchId === batchId && resolvedBatchNo
-                          ? resolvedBatchNo
-                          : shortId(flow.batchId)}
-                      </b>
-                    </td>
-                    <td>
-                      <span
-                        className={`flow-kind flow-kind-${directionValue.key}`}
-                      >
-                        <Icon name={directionValue.icon} size={14} />
-                        {directionValue.text}
-                      </span>
-                    </td>
-                    <td className="num inv-num">
-                      <b
-                        className={`flow-delta flow-delta-${directionValue.key}`}
-                      >
-                        {directionValue.value}
-                      </b>
-                    </td>
-                    <td>
-                      <span
-                        className="flow-source"
-                        title={`来源单据类型 ${flow.sourceDocType}`}
-                      >
-                        {flow.sourceDocType}
-                      </span>
-                    </td>
-                    <td className="mono flow-source-id" title={flow.sourceDocId}>
-                      {flow.sourceDocId}
-                    </td>
-                    <td className="flow-handler" title={flow.handledBy}>
-                      {employeeLabel(flow.handledBy)}
-                    </td>
-                  </tr>
-                );
-              })}
-              <tr className="st-tr st-empty">
-                <td colSpan={7}>
-                  <div className="st-box">
-                    <div className="st-ico">
-                      <Icon name="filter" />
-                    </div>
-                    <div className="st-title">没有符合条件的库存流水</div>
-                    <p className="st-desc">
-                      可清空筛选；单据入库、出库或冲正审批后会在这里留下不可修改的记录。
-                    </p>
-                    <button type="button" className="btn" onClick={resetFilters}>
-                      清空筛选
-                    </button>
-                  </div>
-                </td>
-              </tr>
-              <tr className="st-tr st-loading">
-                <td colSpan={7}>
-                  <div className="st-box" aria-label="库存流水加载中">
-                    <div className="sk sk-line w80" />
-                    <div className="sk sk-line w60" />
-                    <div className="sk sk-line w40" />
-                    <p className="st-desc">库存流水加载中…</p>
-                  </div>
-                </td>
-              </tr>
-              <tr className="st-tr st-error">
-                <td colSpan={7}>
-                  <div className="st-box st-error">
-                    <div className="st-ico">
-                      <Icon name="refresh" />
-                    </div>
-                    <div className="st-title">库存流水加载失败</div>
-                    <p className="st-desc">
-                      {describeListError('库存流水加载失败', flows.error)}
-                    </p>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => void flows.refetch()}
-                    >
-                      重试
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <footer className="tf">
-          <span>{currentFilterText}</span>
-          <FlowPager
-            pageIndex={pageIndex}
-            currentCount={rows.length}
-            hasPrevious={pageIndex > 0}
-            hasNext={Boolean(flows.data?.nextCursor)}
-            onPrevious={() =>
-              setPageIndex((index) => Math.max(0, index - 1))
-            }
-            onNext={() => {
-              const nextCursor = flows.data?.nextCursor;
-              if (!nextCursor) return;
-              setCursors((items) => [
-                ...items.slice(0, pageIndex + 1),
-                nextCursor,
-              ]);
-              setPageIndex((index) => index + 1);
-            }}
-          />
-        </footer>
-      </div>
-    </section>
+    <InventoryFlowsPageView
+      state={displayState}
+      rows={rows}
+      batchNoById={batchNoById}
+      unitByBatchId={unitByBatchId}
+      sourceDocNoById={sourceDocNoById}
+      employeeLabel={employeeLabel}
+      keyword={keyword}
+      direction={direction}
+      counts={counts}
+      canExport={canExport}
+      pageIndex={pageIndex}
+      hasNext={Boolean(flows.data?.nextCursor)}
+      onKeywordChange={setKeyword}
+      onDirectionChange={(value) => {
+        setDirection(value);
+        setPageIndex(0);
+      }}
+      onExport={() =>
+        downloadCsv(
+          inventoryFlowsCsv(
+            rows,
+            batchNoById,
+            unitByBatchId,
+            sourceDocNoById,
+            employeeLabel,
+          ),
+        )
+      }
+      onPrevious={() => setPageIndex((index) => Math.max(0, index - 1))}
+      onNext={() => {
+        const nextCursor = flows.data?.nextCursor;
+        if (!nextCursor) return;
+        setCursors((items) => [
+          ...items.slice(0, pageIndex + 1),
+          nextCursor,
+        ]);
+        setPageIndex((index) => index + 1);
+      }}
+      onClearFilters={clearFilters}
+      onRetry={() => void flows.refetch()}
+    />
   );
 }

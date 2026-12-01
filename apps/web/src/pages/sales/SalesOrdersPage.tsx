@@ -28,7 +28,9 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../../api/client';
 import { ListPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
+import { PageAction, PageHeader } from '../../components/PageHeader';
 import { SuggestHint } from '../../components/SuggestHint';
+import { Icon } from '../../components/icons/Icon';
 import type { SuggestCandidate } from '../../components/masterdata-suggest-api';
 import {
   DetailHead,
@@ -42,6 +44,7 @@ import {
 import { allows, type ScopeAction } from '../../lib/access';
 import { resolveListState, type ListState } from '../../lib/list-state';
 import { useCompanyLabel } from '../../lib/company-directory';
+import { detailIdFromLocation } from '../../lib/detail-route';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { orderEditBlockedText } from '../../lib/order-edit-guard';
 import {
@@ -56,6 +59,7 @@ import {
   MASKED_AMOUNT,
   cancelDisabledReason,
   formatMoney,
+  formatMoneyCompact,
   formatQty,
   isPositiveNonZeroDecimal,
   sumDecimal,
@@ -306,6 +310,25 @@ export function NewCustomerInlineForm({
             onChange={(event) => onChange({ creditTermDays: event.target.value })}
           />
         </label>
+        {/*
+          开单联想（#431 必做点 7）：边打名字边问「是不是已经有这条档案」。
+
+          `SuggestHint` 与请求层（`masterdata-suggest-api`）早就写好了，此前这里只有
+          `import` 与两个空转的 props（`companyId` / `onPickExisting` 收进来没用）——
+          于是「新建客户」这条路上，打完名字也没有任何提示，用户很可能为一个已有档案
+          再建一份（D99 防重就是为这个）。命中候选点一下即转回「从已有客户里选」。
+
+          `w` 是 `.fm > .w` 的通栏类：提示条要占满整行，挤在 1/4 格里读不全。
+          没有候选时 `SuggestHint` 自己返回 `null`，这一层高度为 0，不影响排版。
+        */}
+        <div className="w">
+          <SuggestHint
+            kind="customer"
+            name={fields.name}
+            companyId={companyId}
+            onPick={onPickExisting}
+          />
+        </div>
         {/* `.fm > .w` 横跨整行 */}
         <p className="detail-why w">
           保存单据时一起建档，不必先去主数据页。建档对你是透明的 —— 保存成功后只提示单据保存，
@@ -1359,6 +1382,12 @@ export function SalesOrdersPage() {
    * 比没有更糟：他会以为「全部」里应该有别人的单，只是自己点不动。
    */
   const [scopeFilter, setScopeFilter] = useState<'' | 'mine' | 'all'>('');
+  /**
+   * 经手人筛选（稿子 `select.sel`）。`SalesOrderListQuerySchema` 没有 `handlerId` 参数，
+   * 所以它筛的是**本页已加载的行**，不是服务端全量 —— 控件 `title` 里写明了。
+   * 值是姓名（下拉选项就来自 `employeeLabel()`），空串 = 不筛。
+   */
+  const [handlerFilter, setHandlerFilter] = useState('');
   const [keyword, setKeyword] = useState('');
   /**
    * 页码模式（D95）。原来是 `cursors: (string|null)[]` + `pageIndex` 的游标栈：
@@ -1393,7 +1422,9 @@ export function SalesOrdersPage() {
   const [notice, setNotice] = useState<string | null>(null);
   /** 版本冲突后已把最新 version 接上时的提示（与红色报错互斥）。 */
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(
+    detailIdFromLocation,
+  );
   const printUrlRef = useRef<string | null>(null);
 
   const productsQuery = useQuery({
@@ -1772,6 +1803,16 @@ export function SalesOrdersPage() {
 
   const serverIssues = save.error instanceof ApiError ? extractIssues(save.error.details) : [];
   const rows = list.data?.items ?? [];
+  /** 经手人下拉的选项：本页出现过的经手人姓名（去重、保序）。 */
+  const handlerOptions = [
+    ...new Set(
+      rows.map((row) => (row.handlerId ? employeeLabel(row.handlerId) : '')).filter(Boolean),
+    ),
+  ];
+  /** 经手人筛的是「本页已加载的行」（契约无该参数）；其余筛选都在服务端。 */
+  const visibleRows = handlerFilter
+    ? rows.filter((row) => (row.handlerId ? employeeLabel(row.handlerId) : '') === handlerFilter)
+    : rows;
   /**
    * 页码模式（D95）：`total` 才是真的总条数。老游标模式返回 null，
    * 这时退化成「没有页码条」而不是显示 0 条——否则用户会以为库是空的。
@@ -1783,18 +1824,27 @@ export function SalesOrdersPage() {
    * 「一页装得下全部」（`rows.length >= total`）时给；翻页态只写条数。
    * 无 `sales.view_price` 时后端根本不回 `totalAmount`（D79），这里再按 `canViewPrice`
    * 兜一道：金额遮罩的页面里出现一个「合计 ¥…」比不显示更糟。
+   *
+   * 合计算 `rows` 不算 `visibleRows`：经手人下拉是「本页内筛选」，只换表里显示哪几行，
+   * 不换页脚说的是哪一批。页脚「共 N 条」的 N 是 `total`，合计要是只算筛出来的几行，
+   * 同一句话里两个数说的就不是一批货；按 `visibleRows` 算还会让合计在选了经手人之后
+   * 整个消失（`visibleRows.length < total`），看着像坏掉。与采购单 A 同一口径。
    */
   const amounts = rows.map((row) => row.totalAmount);
   const allAmountsVisible = amounts.every((value) => value !== null);
   const salesSum =
-    canViewPrice && total !== null && rows.length >= total && allAmountsVisible
+    // `rows.length > 0`：空列表时 `0 >= 0` 也成立，会算出「合计 ¥0」——
+    // 一张单都没有的页面上写「合计 ¥0」，读起来像「金额算出来是零」而不是「没有单据」。
+    canViewPrice && total !== null && rows.length > 0 && rows.length >= total && allAmountsVisible
       ? sumDecimal(amounts.filter((value): value is string => value !== null))
       : null;
   /** 列表四态：由服务端状态决定，交给 CSS 的 `data-state` 驱动，不在 JSX 里三元分支。 */
   const listState: ListState = resolveListState({
     isPending: list.isPending,
     hasError: list.error !== null,
-    isEmpty: rows.length === 0,
+    // 判据用实际画出来的行：经手人筛到 0 行时要显示空态，用 rows.length 会渲染
+    // 「filled 但一行没有」的空白表（与采购单 A / 加工单 B 同一条处理）。
+    isEmpty: visibleRows.length === 0,
   });
   const detailOrder = detail.data;
   /** D20：破下限被拒时服务端带回 costFloor，如实展示，不自己编审批入口。 */
@@ -1807,64 +1857,80 @@ export function SalesOrdersPage() {
       : null;
 
   /**
-   * 状态统计片的条数（稿子 `.chip > b`）。后端列表只回 `total`、不回分组计数，
-   * 所以**只有一页装得下全部时**计数才等于全量；翻页态下不画数字，
-   * 免得用户把「本页 1 张进行中」当成「全部 1 张」。
-   * 只列数据里出现过的状态（与 A / B 两页同一口径），空态不画一排 0。
+   * 状态统计片的条数（稿子 `.chip > b`）。后端只回 `total`、不回分组计数，
+   * 所以**只有「没按状态筛 + 一页装得下全部」时**计数才等于全量；
+   * 其余情形不画数字，免得把「本页 1 张进行中」读成「全部 1 张」、
+   * 或把筛过之后的 `countOf('已完成') === 0` 读成「这类单据一张都没有」（D10）。
+   *
+   * 片本身恒列契约四档（`SALES_STATUS_ORDER`），不随数据裁剪：
+   * 稿子能裁剪是因为它拿的是**未筛选**的整份数据，我们拿的是「当前查询结果的一页」，
+   * 裁剪会把别的档从界面抹掉，用户得先点回「全部」才能切。
    */
-  const statusesInPage = SALES_STATUS_ORDER.filter(
-    (value) => status === value || rows.some((row) => row.status === value),
-  );
-  const countsVisible = total !== null && rows.length >= total;
+  const showCounts = status === '' && total !== null && rows.length >= total;
   const countOf = (value: '' | SalesOrderStatus) =>
-    value === '' ? rows.length : rows.filter((row) => row.status === value).length;
+    value === '' ? visibleRows.length : visibleRows.filter((row) => row.status === value).length;
+
+  /**
+   * 空态分两套（稿子 `orderTable()` 的 `emptyOpts`）：
+   * 筛过但没结果 → `filter` 图标 +「没有符合条件的单据」+ 清除筛选；
+   * 真没数据 → 稿子 `EMPTY['sales-orders']` 的文案 + 新建。两种混成一句会让人以为单据丢了。
+   */
+  const hasFilter =
+    keyword !== '' || status !== '' || scopeFilter === 'mine' || handlerFilter !== '';
+  const clearFilters = () => {
+    setKeyword('');
+    setStatus('');
+    setScopeFilter('');
+    setHandlerFilter('');
+    setPage(1);
+  };
 
   return (
     <section className="page-body">
-      {/* 页头照稿子 `.ph`：一行大标题 + 一行原文说明，右侧「导出 CSV」+「+ 新建销售单」。
-          以前自写的 eyebrow、三行说明、三段权限告示都不在稿子里，已删；
-          缺权限的口径改走按钮 `title`，与采购单 A / 加工单 B 一致。 */}
-      <div className="ph">
-        <div>
-          <h1>销售单 E</h1>
-          <p>{PAGE_DESCRIPTION}</p>
-        </div>
-        <div className="acts">
-          {/*
-            导出走 #425 之后接上的 `GET /sales-orders/export`（E 单不在「本期不接」清单里），
-            按钮是真接线的，不是空壳；无 `sales.export` 时置灰并在 `title` 里说缺哪个 scope
-            —— 与「新建」同一套做法，不按权限把按钮从稿子的位置上抹掉。
-          */}
-          <button
-            type="button"
-            onClick={() => exportCsv.mutate()}
-            disabled={!can('export') || exportCsv.isPending}
-            className="btn"
-            title={
-              !can('export')
-                ? '需要 sales.export 权限'
-                : '导出当前筛选下的全部单据（服务端按敏感读记审计，D54②）'
-            }
-          >
-            {exportCsv.isPending ? '导出中…' : '导出 CSV'}
-          </button>
-          <button
-            type="button"
-            onClick={beginCreate}
-            disabled={!can('create') || companyIds.length === 0}
-            className="btn btn-p"
-            title={
-              !can('create')
-                ? '需要 sales.create 权限'
-                : companyIds.length === 0
-                  ? '当前账号没有可下单的公司，请联系管理员分配公司权限'
-                  : '执行「新建销售单」· 需要 sales.create 权限'
-            }
-          >
-            + 新建销售单
-          </button>
-        </div>
-      </div>
+      {/*
+        页头照稿子 `.ph`（`head()`，L1556）：标题 + 一行原文说明，右侧
+        「导出 CSV」（`btn` + `dl` 图标）与「新建销售单」（`btn pri` + `plus` 图标）。
+        以前手写的 `btn btn-p`、`" + 新建销售单"`（`+` 是独立文本节点）、无图标的按钮，
+        块序列上对不上稿子，也少了稿子 `.acts` 里的图标节点 —— 统一收进 `PageHeader`。
+      */}
+      <PageHeader
+        title="销售单 E"
+        subtitle={PAGE_DESCRIPTION}
+        actions={
+          <>
+            {/*
+              导出走 #425 之后接上的 `GET /sales-orders/export`（E 单不在「本期不接」清单里），
+              按钮是真接线的，不是空壳；无 `sales.export` 时置灰并在 `title` 里说缺哪个 scope
+              —— 与「新建」同一套做法，不按权限把按钮从稿子的位置上抹掉。
+            */}
+            <PageAction
+              icon="dl"
+              label={exportCsv.isPending ? '导出中…' : '导出 CSV'}
+              onClick={() => exportCsv.mutate()}
+              disabled={!can('export') || exportCsv.isPending}
+              title={
+                !can('export')
+                  ? '需要 sales.export 权限'
+                  : '导出当前筛选下的全部单据（服务端按敏感读记审计，D54②）'
+              }
+            />
+            <PageAction
+              primary
+              icon="plus"
+              label="新建销售单"
+              onClick={beginCreate}
+              disabled={!can('create') || companyIds.length === 0}
+              title={
+                !can('create')
+                  ? '需要 sales.create 权限'
+                  : companyIds.length === 0
+                    ? '当前账号没有可下单的公司，请联系管理员分配公司权限'
+                    : '执行「新建销售单」· 需要 sales.create 权限'
+              }
+            />
+          </>
+        }
+      />
 
       {/*
         工具栏照稿子 `orderTools()`（`design/v3.0/index.html` L1608–1618）的顺序：
@@ -1877,16 +1943,31 @@ export function SalesOrdersPage() {
           （`SalesOrderListQuerySchema` 只有 companyId / customerId / customerContactId /
           scope / status / keyword）。
       */}
+      {/*
+        四态宿主照稿子：`div#dyn[data-state]` → `div.tools` + `div#tbl` → `div.card.list-card`。
+        两层 wrapper 不是冗余 —— `ui:dom` 比的是块序列，少一层后面整棵子树就整体错位一条
+        （改前这一页就没有这两层，页头之后的差异全是这么来的）。
+      */}
+      <div data-state={listState}>
       <div className="tools">
         <label className="field">
+          <Icon name="search" />
           <input
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
             placeholder="搜索单号、客户…"
             aria-label="搜索单号或客户名"
+            autoComplete="off"
           />
         </label>
-        <div className="chips" role="group" aria-label="按状态筛选">
+        <div
+          className="chips"
+          title={
+            showCounts
+              ? '状态统计：本页即全部单据'
+              : '条数未显示 —— 后端无分组计数，仅在「未按状态筛选且一页装下全部」时才画'
+          }
+        >
           <button
             type="button"
             className={status === '' ? 'chip on' : 'chip'}
@@ -1894,9 +1975,9 @@ export function SalesOrdersPage() {
             onClick={() => setStatus('')}
           >
             全部
-            {countsVisible && <b>{countOf('')}</b>}
+            {showCounts ? <b>{countOf('')}</b> : null}
           </button>
-          {statusesInPage.map((value) => (
+          {SALES_STATUS_ORDER.map((value) => (
             <button
               key={value}
               type="button"
@@ -1905,7 +1986,7 @@ export function SalesOrdersPage() {
               onClick={() => setStatus(value)}
             >
               {value}
-              {countsVisible && <b>{countOf(value)}</b>}
+              {showCounts ? <b>{countOf(value)}</b> : null}
             </button>
           ))}
         </div>
@@ -1916,7 +1997,8 @@ export function SalesOrdersPage() {
           不传 scope 时由服务端按权限定，所以「全部单据」是默认亮着的那一档。
         */}
         {can('read_all') ? (
-          <div className="seg" role="group" aria-label="看谁的单据">
+          <>
+            <div className="seg">
             <button
               type="button"
               className={scopeFilter !== 'mine' ? 'on' : undefined}
@@ -1939,7 +2021,28 @@ export function SalesOrdersPage() {
             >
               只看我的
             </button>
-          </div>
+            </div>
+            {/*
+              经手人（稿子 `orderTools()` L1619 的 `select.sel`）。契约里没有 `handlerId`
+              参数，所以筛的是本页已加载的行 —— `title` 写明，不让人以为是服务端全量。
+              「只看我的」时禁用（稿子同款）：自己名下已经只剩一个人。
+            */}
+            <select
+              className="sel"
+              title="handlerId：经手人（本页内筛选，服务端暂无该参数）"
+              aria-label="经手人"
+              value={handlerFilter}
+              disabled={scopeFilter === 'mine'}
+              onChange={(event) => setHandlerFilter(event.target.value)}
+            >
+              <option value="">全部经手人</option>
+              {handlerOptions.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </>
         ) : (
           <span className="note">仅显示本人单据（无 read_all 权限）</span>
         )}
@@ -2058,6 +2161,7 @@ export function SalesOrdersPage() {
         负责人 / 日期，整行可点进详情、行内不再放按钮。宽度靠 `.tw` 横向滚，
         不再挂 Tailwind 的 `min-w-[1120px]`。
       */}
+      <div>
       <div className="card list-card" data-state={listState}>
         <div className="tw">
           <table>
@@ -2086,27 +2190,7 @@ export function SalesOrdersPage() {
               </tr>
             </thead>
             <tbody data-state={listState}>
-              {/* 三个状态行：同一 tbody 内，CSS 按 data-state 只显示其中一个 */}
-              <tr className="st-tr st-loading">
-                <td colSpan={8}>
-                  <ListLoading label="正在加载销售单…" />
-                </td>
-              </tr>
-              <tr className="st-tr st-error">
-                <td colSpan={8}>
-                  <ListError
-                    title="销售单加载失败"
-                    error={list.error ?? null}
-                    onRetry={() => void list.refetch()}
-                  />
-                </td>
-              </tr>
-              <tr className="st-tr st-empty">
-                <td colSpan={8}>
-                  <ListEmpty title="暂无销售单。可调整筛选条件，或用右上角「+ 新建销售单」开第一张。" />
-                </td>
-              </tr>
-              {rows.map((order) => (
+              {visibleRows.map((order) => (
                 /*
                   整行可点进详情（稿子 `tr.r-row.click`）：行内不再放「编辑 / 发货 / 取消」，
                   三个动作都在详情面板里（那儿能看到金额、批次和权限说明），
@@ -2131,7 +2215,7 @@ export function SalesOrdersPage() {
                   <td>{orderProductSummary(products, order.lines)}</td>
                   <td className="r num">{formatQty(totalLineQty(order.lines))}</td>
                   <td className="r num">
-                    {canViewPrice ? formatMoney(order.totalAmount) : MASKED_AMOUNT}
+                    {canViewPrice ? formatMoneyCompact(order.totalAmount) : MASKED_AMOUNT}
                   </td>
                   <td>
                     <StatusBadge status={order.status} />
@@ -2147,6 +2231,46 @@ export function SalesOrdersPage() {
                   <td className="mono muted">{formatDateOnly(order.createdAt)}</td>
                 </tr>
               ))}
+              {/*
+                三个状态行在**数据行之后**（稿子 `orderTable()` 是 `pageRows.map` + `stateRows()`）。
+                顺序也是稿子的「空 → 加载 → 错误」：同一 tbody 内 CSS 按 `data-state` 只显示一个。
+              */}
+              <tr className="st-tr st-empty">
+                <td colSpan={8}>
+                  {hasFilter ? (
+                    <ListEmpty
+                      icon="filter"
+                      title="没有符合条件的单据"
+                      hint="换个关键词，或清除筛选条件。"
+                      actionLabel="清除筛选"
+                      actionIcon={null}
+                      actionPrimary={false}
+                      onAction={clearFilters}
+                    />
+                  ) : (
+                    <ListEmpty
+                      title="还没有销售单"
+                      hint="新建第一张销售单后，发货与签收两个动作都会记在这里。"
+                      actionLabel={can('create') && companyIds.length > 0 ? '新建销售单' : undefined}
+                      onAction={beginCreate}
+                    />
+                  )}
+                </td>
+              </tr>
+              <tr className="st-tr st-loading">
+                <td colSpan={8}>
+                  <ListLoading label="正在加载销售单…" />
+                </td>
+              </tr>
+              <tr className="st-tr st-error">
+                <td colSpan={8}>
+                  <ListError
+                    title="销售单加载失败"
+                    error={list.error ?? null}
+                    onRetry={() => void list.refetch()}
+                  />
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -2155,14 +2279,15 @@ export function SalesOrdersPage() {
           `total` 为 null 说明后端还走游标模式（老端点），这时不画分页——画了也点不动。
         */}
         <div className="tf">
+          {/*
+            文案必须整串插值：`共 {n} 条` 拆成三个 JSX 文本节点时，`ui:dom` 逐叶子比
+            会对不上稿子的单节点 `共 12 条 · 合计 `（采购单 / 加工单同样的坑）。
+          */}
           <span>
-            共 {total ?? rows.length} 条
-            {salesSum !== null ? (
-              <>
-                {' '}
-                · 合计 <b className="num">{formatMoney(salesSum)}</b>
-              </>
-            ) : null}
+            {salesSum !== null
+              ? `共 ${total ?? rows.length} 条 · 合计 `
+              : `共 ${total ?? rows.length} 条`}
+            {salesSum !== null ? <b className="num">{formatMoneyCompact(salesSum)}</b> : null}
           </span>
           {totalPages !== null && (
             <ListPager
@@ -2178,6 +2303,8 @@ export function SalesOrdersPage() {
             />
           )}
         </div>
+      </div>
+      </div>
       </div>
 
       {detailId !== null && (
