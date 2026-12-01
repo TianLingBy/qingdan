@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   Avatar, Button, Chip, ChipGroup, IconButton, Kbd, Mono, Num, PageHeader,
   Pager, Search, Seg, Status, Table, TableFooter, Tag, Card, CardHeader, Grid,
+  Input, Select, Field, FormGrid, Alert, StateBlock, EmptyState, ErrorState, LoadingState,
 } from '../ui';
 
 /**
@@ -96,6 +97,27 @@ export function UiKitPage() {
           </Card>
         </Grid>
       ), '.g2 > .card > .card-h / .ava')}
+
+      {show('Form · 表单零件', (
+        <FormGrid>
+          <Field label="单号" required><Input value="A-2611-014" onChange={() => {}} /></Field>
+          <Field label="状态"><Select value="now" onChange={() => {}} options={[{ value: 'now', label: '进行中' }, { value: 'ok', label: '已完成' }]} /></Field>
+        </FormGrid>
+      ), '.fm > .field > .ipt / .sel')}
+
+      {show('Alert · 提示', (
+        <Alert>手机号格式不正确，请重新输入。</Alert>
+      ), '.lg-alert')}
+
+      {show('State · 四态（当前 empty）', (
+        <StateBlock
+          state="empty"
+          filled={<div>正常数据</div>}
+          empty={<EmptyState title="还没有采购单" desc="向供应商下单后会出现在这里。" />}
+          error={<ErrorState onRetry={() => {}} />}
+          loading={<LoadingState />}
+        />
+      ), '.st-block(.filled/.empty/.loading/.error) / .state / .sk')}
     </div>
   );
 }
