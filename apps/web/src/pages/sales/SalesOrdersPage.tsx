@@ -1821,17 +1821,18 @@ export function SalesOrdersPage() {
    * 「一页装得下全部」（`rows.length >= total`）时给；翻页态只写条数。
    * 无 `sales.view_price` 时后端根本不回 `totalAmount`（D79），这里再按 `canViewPrice`
    * 兜一道：金额遮罩的页面里出现一个「合计 ¥…」比不显示更糟。
+   *
+   * 合计算 `rows` 不算 `visibleRows`：经手人下拉是「本页内筛选」，只换表里显示哪几行，
+   * 不换页脚说的是哪一批。页脚「共 N 条」的 N 是 `total`，合计要是只算筛出来的几行，
+   * 同一句话里两个数说的就不是一批货；按 `visibleRows` 算还会让合计在选了经手人之后
+   * 整个消失（`visibleRows.length < total`），看着像坏掉。与采购单 A 同一口径。
    */
-  const amounts = visibleRows.map((row) => row.totalAmount);
+  const amounts = rows.map((row) => row.totalAmount);
   const allAmountsVisible = amounts.every((value) => value !== null);
   const salesSum =
-    // `visibleRows.length > 0`：空列表时 `0 >= 0` 也成立，会算出「合计 ¥0」——
+    // `rows.length > 0`：空列表时 `0 >= 0` 也成立，会算出「合计 ¥0」——
     // 一张单都没有的页面上写「合计 ¥0」，读起来像「金额算出来是零」而不是「没有单据」。
-    canViewPrice &&
-    total !== null &&
-    visibleRows.length > 0 &&
-    visibleRows.length >= total &&
-    allAmountsVisible
+    canViewPrice && total !== null && rows.length > 0 && rows.length >= total && allAmountsVisible
       ? sumDecimal(amounts.filter((value): value is string => value !== null))
       : null;
   /** 列表四态：由服务端状态决定，交给 CSS 的 `data-state` 驱动，不在 JSX 里三元分支。 */
