@@ -3,3 +3,6 @@ export * from './primitive';
 export * from './layout';
 export * from './form';
 export * from './state';
+export * from './chart';
+export * from './nav';
+export * from './decor';

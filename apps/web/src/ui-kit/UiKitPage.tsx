@@ -3,6 +3,8 @@ import {
   Avatar, Button, Chip, ChipGroup, IconButton, Kbd, Mono, Num, PageHeader,
   Pager, Search, Seg, Status, Table, TableFooter, Tag, Card, CardHeader, Grid,
   Input, Select, Field, FormGrid, Alert, StateBlock, EmptyState, ErrorState, LoadingState,
+  KpiCard, KpiRow, Bars, Chain, TodoRow, Feed, ChartLegend, Brand, CompanySwitch, UserCard,
+  Breadcrumb, SearchTrigger, DataStateChip, ThemeSwitch, SidebarItem, SidebarGroup, Toast, Toasts,
 } from '../ui';
 
 /**
@@ -118,6 +120,56 @@ export function UiKitPage() {
           loading={<LoadingState />}
         />
       ), '.st-block(.filled/.empty/.loading/.error) / .state / .sk')}
+
+      {show('Chart · KPI 四卡', (
+        <KpiRow>
+          <KpiCard label="本月毛利" tag="C 单" value="¥42,600" hint="已结算 C 单毛利合计" />
+          <KpiCard label="在途待签收" tag="D94" value="3" unit="笔" hint="销售单 status = 已发货" />
+          <KpiCard label="批次可用量" tag="D38" value="1,028" unit="件" hint="前 200 个批次合计" />
+          <KpiCard label="已结算单数" tag="C 单" value="5" unit="单" hint="参与毛利汇总" />
+        </KpiRow>
+      ), '.kpis > .card.kpi > .kpi-l/.kpi-v/.kpi-m')}
+
+      {show('Chart · 柱状图 / 链路 / 待办 / 动态 / 图例', (
+        <>
+          <div className="card">
+            <CardHeader title="近 6 个月毛利趋势" hint=".bars" />
+            <Bars data={[{ label: '7 月', value: '12000' }, { label: '8 月', value: '18000' }, { label: '9 月', value: '-4000' }, { label: '10 月', value: '26000' }, { label: '11 月', value: '42000' }, { label: '12 月', value: '42600' }]} maxAbs={42600} />
+          </div>
+          <div className="card" style={{ marginTop: 16 }}>
+            <CardHeader title="主业务链路" hint=".chain" />
+            <Chain nodes={[{ letter: 'A', label: '采购单', note: '原料入库 · 锁批次价', count: 6 }, { letter: 'B', label: '加工单', note: '委外加工 · 记损耗', count: null }, { letter: 'E', label: '销售单', note: '批次出库 · 两步签收', count: 11 }, { letter: 'C', label: '结算单', note: '一单一成本 · 自动生成', count: null }]} />
+          </div>
+          <div style={{ marginTop: 16 }}>
+            <TodoRow title="E-2611-081" hint="喜茶供应链 · 已发货待签收" action="去发货" />
+            <Feed items={[{ time: '07:20', title: '销售单 · 审核', detail: 'E-2611-081 · 成功' }, { time: '06:55', title: '平台 · 登录', detail: '成功' }]} />
+            <ChartLegend items={[{ label: '已引用', colorVar: 'var(--ink-3)' }, { label: '在途', colorVar: 'var(--transit)' }, { label: '占用', colorVar: 'var(--warn)' }, { label: '可用', colorVar: 'var(--ok)' }]} />
+          </div>
+        </>
+      ), '.bars/.bar / .chain/.lt/.cnt / .todo / .feed / .legend')}
+
+      {show('Nav · 外壳零件', (
+        <div style={{ display: 'grid', gap: 12 }}>
+          <Brand />
+          <CompanySwitch name="星辰商贸总公司" />
+          <UserCard initial="王" name="王倩 · 经理" desc="全权 + 看价" />
+          <Breadcrumb parts={['单据与结算', '采购单 A']} />
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <SearchTrigger placeholder="搜索页面、单号、命令…" />
+            <DataStateChip />
+            <ThemeSwitch dark={false} title="切到暗色" onToggle={() => {}} />
+          </div>
+          <SidebarItem icon="workbench" label="工作台" count="17" active />
+          <SidebarGroup icon="inbox" label="单据与结算" count={6} open onToggle={() => {}}>
+            <SidebarItem icon="purchase-orders" label="采购单 A" />
+            <SidebarItem icon="sales-orders" label="销售单 E" count="6" />
+          </SidebarGroup>
+        </div>
+      ), '.brand / .co / .me / .crumb / .search / .view-btn / .nav-item / .grp')}
+
+      {show('Decor · Toast', (
+        <Toasts items={[{ id: '1', message: '已保存' }, { id: '2', message: '保存失败，请重试', kind: 'bad' }]} />
+      ), '.toast / .toasts')}
     </div>
   );
 }
