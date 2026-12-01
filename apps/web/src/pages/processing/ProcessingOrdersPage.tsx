@@ -49,6 +49,7 @@ import {
 } from '../../components/OrderDetailUI';
 import { allows, type ScopeAction } from '../../lib/access';
 import { useCompanyLabel } from '../../lib/company-directory';
+import { detailIdFromLocation } from '../../lib/detail-route';
 import { employeeDirectoryKey, useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState } from '../../lib/list-state';
 import {
@@ -1347,7 +1348,9 @@ export function ProcessingOrdersPage() {
   /** 版本冲突后已把最新 version 接上时的提示（与红色报错互斥）。 */
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(
+    detailIdFromLocation,
+  );
   const [completingOrder, setCompletingOrder] = useState<ProcessingOrderDetail | null>(null);
   const [completionLossQty, setCompletionLossQty] = useState('');
   const [completionConfirmFullLoss, setCompletionConfirmFullLoss] = useState(false);

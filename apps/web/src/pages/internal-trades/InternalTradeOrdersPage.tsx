@@ -35,6 +35,7 @@ import {
   LinesFooter,
 } from '../../components/OrderDetailUI';
 import { allows, type ScopeAction } from '../../lib/access';
+import { detailIdFromLocation } from '../../lib/detail-route';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState, type ListState } from '../../lib/list-state';
 import {
@@ -741,7 +742,9 @@ export function InternalTradeOrdersPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   /** 版本冲突后已把最新 version 接上时的提示（与红色报错互斥）。 */
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(
+    detailIdFromLocation,
+  );
   /** 撤销发货的原因草稿：点「撤销发货」只展开输入区，确认为空时不发请求。 */
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [revokeReason, setRevokeReason] = useState('');
