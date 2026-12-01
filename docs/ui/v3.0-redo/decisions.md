@@ -139,7 +139,7 @@ const sts = ['bad','now','transit','ok','cancel'].filter(s => base.some(o => o.s
 2. 后端只回 `total`、**不回分组计数**。翻页后 `countOf('')` 是 20 而不是全部；
    筛过之后 `countOf('已完成')` 恒为 0。
 
-**已按下面这套落实（两页一致）**：
+**已按下面这套落实（四页一致：A 采购单 / B 加工单 / E 销售单 / N 内部交易单）**：
 
 - **片恒列契约四档**（`进行中 / 在途 / 已完成 / 已取消`）+「全部」，不随数据裁剪；
 - **数字只在能算准时画**：`status === '' && total !== null && rows.length >= total`
@@ -149,6 +149,10 @@ const sts = ['bad','now','transit','ok','cancel'].filter(s => base.some(o => o.s
 
 **为什么不让后端补分组计数**：`packages/contracts/**` 与 `apps/api/**` 全在冻结清单里
 （`backend-frozen` 守卫），这条得走后端单。
+
+**补记（2026-12-01，N 页）**：内部交易单 N 也按这套改（`internal.md`「照搬稿子」段）。
+它多一处差异来源：稿子的演示数据里没有「已取消」这一档，所以稿子只画 4 片、我们画 5 片，
+第 7 关会为此报 1 条 —— 这是 D10 的直接后果，不是写错。
 
 **撤回成本**：两页各一处 `showCounts` 判定；若以后后端给了分组计数，
 改成直接读响应里的 counts 即可，DOM 不变。
