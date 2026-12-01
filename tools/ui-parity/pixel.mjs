@@ -86,7 +86,14 @@ const appCtx = existsSync(AUTH)
  * 不遮的话差异率量到的是「数据不一样」，不是「长得不一样」。
  * 结构由 `ui:dom` 硬拦，所以这里遮掉数据区不会放过结构错误。
  */
-const MASK_SELECTORS = ['tbody', 'tfoot', '.chips', '.pager', '.cnt', '.list-card .r'];
+/**
+ * 只遮「随数据变化」的区域：表格体、合计行、状态片计数、分页器、计数文字。
+ *
+ * 踩过的坑（2026-12-01）：不要写 `.list-card .r` —— 稿子与实现里 `.r` 同时是
+ * 「右对齐」的表头/单元格类名，遮了它会把「数量 / 加工费 / 损耗」三列表头
+ * 一起遮成空白，量出来的差异既不是数据差也不是版式差。
+ */
+const MASK_SELECTORS = ['tbody', 'tfoot', '.chips', '.pager', '.cnt'];
 
 async function applyMask(page, c) {
   const selectors = c.masks ?? MASK_SELECTORS;
