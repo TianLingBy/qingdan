@@ -115,6 +115,19 @@ tools/ui-parity/
 
 **CI**：`node tools/ui-parity/pixel.mjs`，失败上传三图；`reports/` 作为 artifact。
 
+### 3.1 口径修订（2026-11-30，灌完演示数据之后）
+
+拿真库跑完 22 页才发现：**统一阈值 0.1% 在这条产品线上不可达**——稿子吃的是内存假数据（10 张单、写死的单号与日期），真库单号由 D16 生成、日期是当下，光「数据不一样」就能贡献 20 个百分点，阈值再严也只是在量数据差。
+
+于是改成两条：
+
+1. **遮数据区**：`pixel.mjs` 默认在两端都 `visibility:hidden` 掉 `tbody`、`tfoot`、`.chips`、`.pager`、`.cnt`、`.list-card .r`（场景可用 `masks` 字段覆盖）。遮掉的是**会随数据变化的区域**，结构与区块顺序交给 `ui:dom` 硬拦，所以不会放过结构错误。
+2. **棘轮**：差异率记在 `tools/ui-parity/pixel-ratios.json`，**只许降**（允许 +0.5 个百分点抖动）。页面变难看会红，改好会自动收紧；等外壳与 22 页都照搬完，再把 `--ratio` 收紧到目标值。
+
+首轮记录（遮罩后，2026-11-30）：companies 6.5%、processing-orders 9.1%、customers 10.6%、suppliers 10.4%、stocktakes-dark 3.1%、workbench-dark 8.6%、purchase-orders 22.7%、profit-report 60.3%、settings 40.1%、permissions 33.0%。
+
+灌数据的脚本在 `tools/demo-seed/seed.mjs`（走 HTTP API，不进冻结区），用法见同目录 `README.md`。
+
 ---
 
 ## 4. 已拒绝的路线（记录原因，避免反复讨论）
