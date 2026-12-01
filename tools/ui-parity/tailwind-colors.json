@@ -6,7 +6,7 @@
     "apps/web/src/pages/workbench/WorkbenchPage.tsx"
   ],
   "baseline": {
-    "apps/web/src/components/ListStates.tsx": 11,
+    "apps/web/src/components/ListStates.tsx": 2,
     "apps/web/src/layouts/company-switcher.tsx": 3,
     "apps/web/src/pages/api-integration/ApiIntegrationPage.tsx": 40,
     "apps/web/src/pages/companies/CompaniesPage.tsx": 4,

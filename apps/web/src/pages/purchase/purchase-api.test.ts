@@ -6,6 +6,7 @@ import {
   cancelDisabledReason,
   createPurchaseApi,
   formatMoney,
+  formatMoneyCompact,
   formatQty,
   isNegativeDecimal,
   isPositiveDecimal,
@@ -282,6 +283,25 @@ describe('金额展示（D79 遮罩）', () => {
   it('数量去尾零，整数不显示小数点', () => {
     expect(formatQty('500.000000')).toBe('500');
     expect(formatQty('1.500000')).toBe('1.5');
+  });
+
+  it('列表口径不补 .00 —— 稿子写 ¥8,600，不是 ¥8,600.00', () => {
+    expect(formatMoneyCompact('8600')).toBe('¥8,600');
+    expect(formatMoneyCompact('8600.00')).toBe('¥8,600');
+    expect(formatMoneyCompact('0')).toBe('¥0');
+  });
+
+  it('列表口径有小数才出小数点，分位尾零去掉', () => {
+    expect(formatMoneyCompact('1234.5')).toBe('¥1,234.5');
+    expect(formatMoneyCompact('12.50')).toBe('¥12.5');
+    expect(formatMoneyCompact('0.05')).toBe('¥0.05');
+    expect(formatMoneyCompact('1.239')).toBe('¥1.23');
+    expect(formatMoneyCompact('-100')).toBe('-¥100');
+  });
+
+  it('列表口径 null 仍是破折号，不用 0 顶替（D79）', () => {
+    expect(formatMoneyCompact(null)).toBe(MASKED_AMOUNT);
+    expect(formatMoneyCompact(null)).not.toContain('0');
   });
 
   it('不可取消的原因是给人看的话，不是错误码', () => {

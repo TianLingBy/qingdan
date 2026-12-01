@@ -90,7 +90,7 @@ export function isPositiveNonZeroDecimal(value: string): boolean {
 /** 无看价权限时服务端金额为 null（D79）；显示为破折号，**不显示 0**。 */
 export const MASKED_AMOUNT = '—';
 
-/** 金额展示：`¥1,234.50`；`null` → 破折号（D79）。 */
+/** 金额展示（明细/结算口径）：`¥1,234.50`；`null` → 破折号（D79）。 */
 export function formatMoney(value: string | null, currency = '¥'): string {
   if (value === null) return MASKED_AMOUNT;
   const negative = value.trim().startsWith('-');
@@ -99,6 +99,29 @@ export function formatMoney(value: string | null, currency = '¥'): string {
   const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const decimals = fraction.padEnd(2, '0').slice(0, 2);
   return `${negative ? '-' : ''}${currency}${grouped}.${decimals}`;
+}
+
+/**
+ * 金额展示（**列表口径**，照 design/v3.0 `money()` L1016）：`¥8,600`、`¥12.5`。
+ *
+ * 稿子里金额函数有两套，别搞混：
+ * - `money()`（L1016）= `toLocaleString('zh-CN')` → 不补尾零，列表页正文、合计用它；
+ * - `money2()`（L2072）= 固定 2 位小数 → 结算/明细用它。
+ *
+ * 我们此前全站都用 2 位（等于把列表也当明细），于是稿子 `¥8,600` 我们渲染成
+ * `¥8,600.00`，`ui:dom` 的文本叶子对不上。列表页改用本函数即可对齐。
+ *
+ * 小数按「分」截两位再去尾零（业务最小单位是分；`toLocaleString` 默认的 3 位是
+ * JS 的展示默认值，不是业务口径）。`null` 仍走破折号（D79）。
+ */
+export function formatMoneyCompact(value: string | null, currency = '¥'): string {
+  if (value === null) return MASKED_AMOUNT;
+  const negative = value.trim().startsWith('-');
+  const abs = negative ? value.trim().slice(1) : value.trim();
+  const [integer = '0', fraction = ''] = abs.split('.');
+  const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const decimals = fraction.slice(0, 2).replace(/0+$/, '');
+  return `${negative ? '-' : ''}${currency}${grouped}${decimals ? `.${decimals}` : ''}`;
 }
 
 /** 数量展示：整数不带小数点，带小数保留原样（去尾零）。 */

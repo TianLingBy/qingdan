@@ -159,7 +159,10 @@ describe('三态齐全', () => {
     // v0.13 四态是同一份 DOM 靠 data-state 切显示，所以「空态文案不在 HTML 里」不再是判据；
     // 判据是容器/表体报 loading，且空态那行挂在 st-tr st-empty 上（CSS 只在该态之外才放它出来）。
     expect(html).toContain('data-state="loading"');
-    expect(html).toContain('aria-label="列表加载中"');
+    // 骨架态的无障碍名字来自调用方传的 label（冲正页传「正在加载…」），
+    // 不再固定是「列表加载中」—— 组件现在照稿子只画 `.st-wrap.st-skel` + `.sk`。
+    expect(html).toContain('class="st-wrap st-skel"');
+    expect(html).toContain('aria-label="正在加载…"');
     expect(html).toContain('st-tr st-empty');
   });
 
