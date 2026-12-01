@@ -1,40 +1,31 @@
 import type {
   InventoryAlertItem,
   InventoryBatch,
-  InventoryBatchDetail,
 } from '@qingdan/contracts';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { describeListError } from '../../components/ListStates';
+import { useNavigate } from '@tanstack/react-router';
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from '../../components/icons/Icon';
 import { allows } from '../../lib/access';
-import { formatMoney, formatQty, MASKED_AMOUNT } from '../../lib/decimal';
 import { useCompanyLabel } from '../../lib/company-directory';
+import { formatMoney, formatQty, MASKED_AMOUNT } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
-import { resolveListState } from '../../lib/list-state';
+import { resolveListState, type ListState } from '../../lib/list-state';
 import { authApi, authKeys } from '../auth/auth-api';
 import { masterdataApi } from '../masterdata/masterdata-api';
 import { BatchCostAdjustments } from './BatchCostAdjustments';
 import {
   inventoryApi,
   inventoryQueryKeys,
-  type InventoryBatchSort,
 } from './inventory-api';
-import { formatDateTime, shortId } from './inventory-ui';
-
-const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
-type InventoryQuickFilter = 'all' | 'low' | 'transit' | 'hold';
-
-const QUICK_FILTERS: readonly {
-  readonly key: InventoryQuickFilter;
-  readonly label: string;
-  readonly icon: 'filter' | null;
-}[] = [
-  { key: 'all', label: '全部', icon: null },
-  { key: 'low', label: '低库存预警', icon: 'filter' },
-  { key: 'transit', label: '有在途', icon: null },
-  { key: 'hold', label: '有占用', icon: null },
-];
+import { displayBatchNo } from './inventory-ui';
 
 const PRODUCT_DIRECTORY_KEY = [
   'masterdata',
@@ -42,9 +33,31 @@ const PRODUCT_DIRECTORY_KEY = [
   { limit: 200 },
 ] as const;
 
+const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
+
+export type InventoryQuickFilter = 'all' | 'low' | 'transit' | 'hold';
+
+const QUICK_FILTERS: readonly {
+  readonly key: InventoryQuickFilter;
+  readonly label: string;
+  readonly icon: 'warn' | null;
+}[] = [
+  { key: 'all', label: '全部', icon: null },
+  { key: 'low', label: '低库存预警', icon: 'warn' },
+  { key: 'transit', label: '有在途', icon: null },
+  { key: 'hold', label: '有占用', icon: null },
+];
+
+const COMPOSITION_SEGMENTS = [
+  { key: 'referencedQty', label: '已引用', color: 'var(--ink-3)' },
+  { key: 'inTransitQty', label: '在途', color: 'var(--transit)' },
+  { key: 'pendingExecutionQty', label: '占用', color: 'var(--warn)' },
+  { key: 'availableQty', label: '可用', color: 'var(--ok)' },
+] as const;
+
 /**
  * 批次锁定单价：无看价权限 → 破折号（D79）。
- * 有权限走 `formatMoney`，与单据页金额同格式（`¥8.60`），不把裸「8.60000」丢给用户。
+ * 有权限走 `formatMoney`，与单据页金额同格式（`¥8.60`）。
  */
 function amountText(
   value: string | null | undefined,
@@ -64,10 +77,6 @@ export function batchAgeDays(createdAt: string, now = new Date()): number {
   );
 }
 
-function alertTitle(item: InventoryAlertItem): string {
-  return `近 30 天日均出库 ${item.avgDailyOut}，按当前可用量约剩 ${item.daysLeft} 天（D104）`;
-}
-
 export function quickFilterMatches(
   batch: InventoryBatch,
   filter: InventoryQuickFilter,
@@ -79,6 +88,507 @@ export function quickFilterMatches(
   return Number(batch.pendingExecutionQty) > 0;
 }
 
+function Composition({ batch }: { readonly batch: InventoryBatch }) {
+  const total = Number(batch.inboundQty);
+
+  return (
+    <div className="avail">
+      <div
+        className="trk"
+        title={`已引用 ${formatQty(batch.referencedQty)} · 在途 ${formatQty(batch.inTransitQty)} · 占用 ${formatQty(batch.pendingExecutionQty)} · 可用 ${formatQty(batch.availableQty)}`}
+      >
+        {COMPOSITION_SEGMENTS.map((segment) => {
+          const value = Number(batch[segment.key]);
+          const width =
+            total > 0 && Number.isFinite(value) ? (value / total) * 100 : 0;
+          return (
+            <i
+              key={segment.key}
+              style={{
+                width: `${width}%`,
+                background: segment.color,
+              }}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function Pager({
+  page,
+  total,
+  pageSize,
+  onPage,
+  onPageSize,
+}: {
+  readonly page: number;
+  readonly total: number;
+  readonly pageSize: number;
+  readonly onPage: (page: number) => void;
+  readonly onPageSize: (pageSize: number) => void;
+}) {
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+
+  const pageButton = (value: number) => (
+    <button
+      key={value}
+      type="button"
+      className={value === page ? 'on' : undefined}
+      aria-current={value === page ? 'page' : undefined}
+      onClick={() => onPage(value)}
+    >
+      {value}
+    </button>
+  );
+
+  const numbers: ReactNode[] = [];
+  if (pages <= 7) {
+    for (let value = 1; value <= pages; value += 1) {
+      numbers.push(pageButton(value));
+    }
+  } else {
+    numbers.push(pageButton(1));
+    if (page > 3) {
+      numbers.push(
+        <span key="dots-before" className="dots">
+          …
+        </span>,
+      );
+    }
+    for (
+      let value = Math.max(2, page - 1);
+      value <= Math.min(pages - 1, page + 1);
+      value += 1
+    ) {
+      numbers.push(pageButton(value));
+    }
+    if (page < pages - 2) {
+      numbers.push(
+        <span key="dots-after" className="dots">
+          …
+        </span>,
+      );
+    }
+    numbers.push(pageButton(pages));
+  }
+
+  return (
+    <div className="pager" aria-label="库存批次分页">
+      <button
+        type="button"
+        aria-label="第一页"
+        disabled={page === 1}
+        onClick={() => onPage(1)}
+      >
+        <Icon name="pg-first" className="ic" />
+      </button>
+      <button
+        type="button"
+        aria-label="上一页"
+        disabled={page === 1}
+        onClick={() => onPage(Math.max(1, page - 1))}
+      >
+        <Icon name="pg-prev" className="ic" />
+      </button>
+      {numbers}
+      <button
+        type="button"
+        aria-label="下一页"
+        disabled={page === pages}
+        onClick={() => onPage(Math.min(pages, page + 1))}
+      >
+        <Icon name="pg-next" className="ic" />
+      </button>
+      <button
+        type="button"
+        aria-label="最后一页"
+        disabled={page === pages}
+        onClick={() => onPage(pages)}
+      >
+        <Icon name="pg-last" className="ic" />
+      </button>
+      <select
+        className="per"
+        aria-label="每页条数"
+        value={pageSize}
+        onChange={(event) => onPageSize(Number(event.target.value))}
+      >
+        {PAGE_SIZE_OPTIONS.map((value) => (
+          <option key={value} value={value}>
+            {value} 条/页
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function StateRows({
+  onClearFilters,
+  onRetry,
+}: {
+  readonly onClearFilters: () => void;
+  readonly onRetry: () => void;
+}) {
+  return (
+    <>
+      <tr className="st-tr st-empty">
+        <td colSpan={12}>
+          <div className="st-center st-wrap">
+            <div className="st-ico">
+              <Icon name="filter" className="ic" />
+            </div>
+            <div className="st-title">没有符合条件的记录</div>
+            <p className="st-desc">换个关键词试试，或清除筛选条件。</p>
+            <div className="st-actions">
+              <button type="button" className="btn" onClick={onClearFilters}>
+                清除筛选
+              </button>
+            </div>
+          </div>
+        </td>
+      </tr>
+      <tr className="st-tr st-loading">
+        <td colSpan={12}>
+          <div className="st-wrap st-skel">
+            {[92, 78, 86, 64, 80].map((width) => (
+              <div
+                key={width}
+                className="sk"
+                style={{ height: '12px', margin: '11px 0', width: `${width}%` }}
+              />
+            ))}
+          </div>
+        </td>
+      </tr>
+      <tr className="st-tr st-error">
+        <td colSpan={12}>
+          <div className="st-center st-wrap st-error">
+            <div className="st-ico">
+              <Icon name="warn" className="ic" />
+            </div>
+            <div className="st-title">数据加载失败</div>
+            <p className="st-desc">
+              网络波动或服务暂不可用，已保留你的筛选条件。
+            </p>
+            <div className="st-actions">
+              <button type="button" className="btn pri btn-p" onClick={onRetry}>
+                <Icon name="refresh" className="ic" />
+                重试
+              </button>
+            </div>
+          </div>
+        </td>
+      </tr>
+    </>
+  );
+}
+
+export interface InventoryPageViewProps {
+  readonly state: ListState;
+  readonly rows: readonly InventoryBatch[];
+  readonly total: number;
+  readonly page: number;
+  readonly pageSize: number;
+  readonly keyword: string;
+  readonly filter: InventoryQuickFilter;
+  readonly counts: Readonly<Record<InventoryQuickFilter, number>>;
+  readonly alertsByBatch: ReadonlyMap<string, InventoryAlertItem>;
+  readonly productNames: ReadonlyMap<string, string>;
+  readonly companyLabel: (id: string) => string;
+  readonly employeeLabel: (id: string) => string;
+  readonly canViewPrice: boolean;
+  readonly canExport: boolean;
+  readonly canViewCostAdjustments: boolean;
+  readonly canChangeCostAdjustments: boolean;
+  readonly exportError: string | null;
+  readonly onKeywordChange: (value: string) => void;
+  readonly onFilterChange: (value: InventoryQuickFilter) => void;
+  readonly onPageChange: (value: number) => void;
+  readonly onPageSizeChange: (value: number) => void;
+  readonly onExport: () => void;
+  readonly onOpenFlows: (batch: InventoryBatch) => void;
+  readonly onOpenCostAdjustment: () => void;
+  readonly onClearFilters: () => void;
+  readonly onRetry: () => void;
+}
+
+function InventoryPageView({
+  state,
+  rows,
+  total,
+  page,
+  pageSize,
+  keyword,
+  filter,
+  counts,
+  alertsByBatch,
+  productNames,
+  companyLabel,
+  employeeLabel,
+  canViewPrice,
+  canExport,
+  canViewCostAdjustments,
+  canChangeCostAdjustments,
+  exportError,
+  onKeywordChange,
+  onFilterChange,
+  onPageChange,
+  onPageSizeChange,
+  onExport,
+  onOpenFlows,
+  onOpenCostAdjustment,
+  onClearFilters,
+  onRetry,
+}: InventoryPageViewProps) {
+  return (
+    <section>
+      <div className="ph">
+        <div>
+          <h1>库存数量</h1>
+          <p>
+            按批次看可用量、库龄与低库存预警。可用量 = 入库 − 已引用 − 在途 −
+            占用，是唯一可引用数字（D38）；预警口径见 `/inventory/alerts`（D104）。
+          </p>
+        </div>
+        <div className="acts">
+          <button
+            type="button"
+            className="btn"
+            disabled={!canExport}
+            title={
+              canExport
+                ? '导出当前筛选条件下的库存批次 · 需要 inventory_qty.export 权限'
+                : '需要 inventory_qty.export 权限'
+            }
+            onClick={onExport}
+          >
+            <Icon name="arrow-in" className="ic" />
+            导出 CSV
+          </button>
+          {canViewCostAdjustments ? (
+            <button
+              type="button"
+              className="btn"
+              disabled={!canChangeCostAdjustments}
+              title={
+                canChangeCostAdjustments
+                  ? '按批次查看并处理成本更正 · 需要 inventory_qty.update 或 inventory_qty.approve 权限'
+                  : '需要 inventory_qty.update 或 inventory_qty.approve 权限'
+              }
+              onClick={onOpenCostAdjustment}
+            >
+              <Icon name="adjust" className="ic" />
+              成本更正
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      <div id="dyn" data-state={state}>
+        <div className="tools">
+          <label className="field">
+            <Icon name="search" className="ic" />
+            <input
+              value={keyword}
+              onChange={(event) => onKeywordChange(event.target.value)}
+              placeholder="搜索批次、商品、仓库…"
+              aria-label="搜索批次、商品或公司"
+              autoComplete="off"
+            />
+          </label>
+          <div className="chips" aria-label="库存快速筛选">
+            {QUICK_FILTERS.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className={`chip${filter === item.key ? ' on' : ''}`}
+                aria-pressed={filter === item.key}
+                data-fkey={`inv|${item.key}`}
+                title={
+                  item.key === 'all'
+                    ? '显示当前页全部批次'
+                    : '后端列表没有该筛选参数，这里筛选当前页返回结果'
+                }
+                onClick={() => onFilterChange(item.key)}
+              >
+                {item.icon ? (
+                  <span className="rowacts">
+                    <Icon name={item.icon} className="ic" />
+                    {item.label}
+                  </span>
+                ) : (
+                  item.label
+                )}
+                <b>{counts[item.key] ?? 0}</b>
+              </button>
+            ))}
+          </div>
+          <div className="grow" />
+          <div className="lg" aria-label="库存构成图例">
+            {COMPOSITION_SEGMENTS.map((segment) => (
+              <span key={segment.key}>
+                <i style={{ background: segment.color }} />
+                {segment.label}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {exportError ? (
+          <div className="alert alert-bad alert-sm" role="alert">
+            <div className="alert-row">
+              <span>{exportError}</span>
+            </div>
+          </div>
+        ) : null}
+
+        <div id="tbl">
+          <div
+            className="card list-card"
+            data-state={state}
+            data-rows={total}
+            aria-busy={state === 'loading'}
+          >
+            <div className="tw tight">
+              <table>
+                <thead>
+                  <tr>
+                    <th>批次号</th>
+                    <th>商品</th>
+                    <th>公司 / 保管人</th>
+                    <th className="r">入库</th>
+                    <th>构成</th>
+                    <th className="r">已引用</th>
+                    <th className="r">在途</th>
+                    <th className="r">占用</th>
+                    <th className="r">可用</th>
+                    <th className="r">库龄</th>
+                    <th>低库存预警</th>
+                    <th className="r">锁定单价</th>
+                  </tr>
+                </thead>
+                <tbody data-state={state} data-rows={total}>
+                  {rows.map((batch, index) => {
+                    const age = batchAgeDays(batch.createdAt);
+                    const alert = alertsByBatch.get(batch.id);
+                    return (
+                      <tr
+                        key={batch.id}
+                        className="r-row click"
+                        style={{ '--i': index } as CSSProperties}
+                        data-act="batch"
+                        data-id={batch.id}
+                        data-href={`/inventory-flows?batchId=${encodeURIComponent(batch.id)}&batchNo=${encodeURIComponent(displayBatchNo(batch.batchNo))}`}
+                        tabIndex={0}
+                        onClick={() => onOpenFlows(batch)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            onOpenFlows(batch);
+                          }
+                        }}
+                      >
+                        <td className="mono" title={batch.batchNo}>
+                          <b>{displayBatchNo(batch.batchNo)}</b>
+                        </td>
+                        <td>
+                          {productNames.get(batch.productId) ?? (
+                            <span className="muted" title={batch.productId}>
+                              {batch.productId}
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          {companyLabel(batch.companyId)}
+                          <small
+                            style={{
+                              display: 'block',
+                              color: 'var(--ink-3)',
+                              fontSize: '11px',
+                            }}
+                          >
+                            保管 {employeeLabel(batch.custodianId)}
+                          </small>
+                        </td>
+                        <td className="r num">{formatQty(batch.inboundQty)}</td>
+                        <td>
+                          <Composition batch={batch} />
+                        </td>
+                        <td className="r num">
+                          {formatQty(batch.referencedQty)}
+                        </td>
+                        <td className="r num">
+                          {formatQty(batch.inTransitQty)}
+                        </td>
+                        <td className="r num">
+                          {formatQty(batch.pendingExecutionQty)}
+                        </td>
+                        <td className="r num pos">
+                          <b>{formatQty(batch.availableQty)}</b>
+                        </td>
+                        <td className="r num">
+                          <span className={`age${age >= 45 ? ' slow' : ''}`}>
+                            <Icon name="clock" className="ic" />
+                            {age} 天
+                          </span>
+                        </td>
+                        <td>
+                          {alert ? (
+                            <span
+                              className="st low"
+                              title={`近 30 天日均出库 ${alert.avgDailyOut}，按当前可用量约剩 ${alert.daysLeft} 天（D104）`}
+                            >
+                              低于安全库存
+                            </span>
+                          ) : state === 'filled' ? (
+                            <span className="st ok">充足</span>
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </td>
+                        <td
+                          className="r num"
+                          title={
+                            canViewPrice
+                              ? '批次锁定单价'
+                              : '需要 inventory_qty.view_price 权限'
+                          }
+                        >
+                          {amountText(batch.lockedUnitCost, canViewPrice)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  <StateRows
+                    onClearFilters={onClearFilters}
+                    onRetry={onRetry}
+                  />
+                </tbody>
+              </table>
+            </div>
+            <div className="tf">
+              <span>
+                共 {total} 条 · 预警阈值按 /inventory/alerts 口径（D104，服务端实时判定）·
+                点击行查看该批次流水
+              </span>
+              <Pager
+                page={page}
+                total={total}
+                pageSize={pageSize}
+                onPage={onPageChange}
+                onPageSize={onPageSizeChange}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function saveBlob(blob: Blob, filename: string): void {
   const href = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -88,192 +598,14 @@ function saveBlob(blob: Blob, filename: string): void {
   URL.revokeObjectURL(href);
 }
 
-function SortHeader({
-  label,
-  field,
-  sort,
-  order,
-  numeric = false,
-  onSort,
-}: {
-  readonly label: string;
-  readonly field: InventoryBatchSort;
-  readonly sort: InventoryBatchSort;
-  readonly order: 'asc' | 'desc';
-  readonly numeric?: boolean;
-  readonly onSort: (field: InventoryBatchSort) => void;
-}) {
-  const active = sort === field;
-  return (
-    <th
-      className={numeric ? 'inv-num' : undefined}
-      aria-sort={
-        active ? (order === 'asc' ? 'ascending' : 'descending') : 'none'
-      }
-    >
-      <button
-        type="button"
-        className="inv-sort"
-        onClick={() => onSort(field)}
-        title={`按${label}排序`}
-      >
-        {label}
-        <i aria-hidden="true">
-          {active ? (order === 'asc' ? '↑' : '↓') : '↕'}
-        </i>
-      </button>
-    </th>
-  );
-}
-
-function Pager({
-  page,
-  total,
-  pageSize,
-  canPrevious,
-  canNext,
-  onPage,
-  onPageSize,
-}: {
-  readonly page: number;
-  readonly total: number;
-  readonly pageSize: number;
-  readonly canPrevious: boolean;
-  readonly canNext: boolean;
-  readonly onPage: (page: number) => void;
-  readonly onPageSize: (pageSize: number) => void;
-}) {
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  return (
-    <div className="pager" aria-label="库存批次分页">
-      <span className="count">共 {total} 个批次</span>
-      <div className="nav">
-        <button
-          type="button"
-          aria-label="首页"
-          title="首页"
-          disabled={!canPrevious}
-          onClick={() => onPage(1)}
-        >
-          <Icon name="pg-first" />
-        </button>
-        <button
-          type="button"
-          aria-label="上一页"
-          title="上一页"
-          disabled={!canPrevious}
-          onClick={() => onPage(Math.max(1, page - 1))}
-        >
-          <Icon name="pg-prev" />
-        </button>
-        <span className="of">
-          {page} / {totalPages}
-        </span>
-        <button
-          type="button"
-          aria-label="下一页"
-          title="下一页"
-          disabled={!canNext}
-          onClick={() => onPage(Math.min(totalPages, page + 1))}
-        >
-          <Icon name="pg-next" />
-        </button>
-        <button
-          type="button"
-          aria-label="末页"
-          title="末页"
-          disabled={!canNext}
-          onClick={() => onPage(totalPages)}
-        >
-          <Icon name="pg-last" />
-        </button>
-        <select
-          className="per"
-          aria-label="每页条数"
-          value={pageSize}
-          onChange={(event) => onPageSize(Number(event.target.value))}
-        >
-          {PAGE_SIZE_OPTIONS.map((size) => (
-            <option key={size} value={size}>
-              {size} 条 / 页
-            </option>
-          ))}
-        </select>
-      </div>
-    </div>
-  );
-}
-
-function Composition({ batch }: { readonly batch: InventoryBatch }) {
-  const total = Number(batch.inboundQty);
-  const segments = [
-    {
-      key: 'referenced',
-      className: 'inv-composition-ref',
-      value: Number(batch.referencedQty),
-    },
-    {
-      key: 'transit',
-      className: 'inv-composition-transit',
-      value: Number(batch.inTransitQty),
-    },
-    {
-      key: 'hold',
-      className: 'inv-composition-hold',
-      value: Number(batch.pendingExecutionQty),
-    },
-    {
-      key: 'available',
-      className: 'inv-composition-available',
-      value: Number(batch.availableQty),
-    },
-  ].filter((segment) => Number.isFinite(segment.value) && segment.value > 0);
-
-  if (!(total > 0) || segments.length === 0) {
-    return <span className="cell-muted">—</span>;
-  }
-
-  let start = 0;
-  return (
-    <div
-      className="inv-composition"
-      title={`已引用 ${formatQty(batch.referencedQty)} · 在途 ${formatQty(batch.inTransitQty)} · 占用 ${formatQty(batch.pendingExecutionQty)} · 可用 ${formatQty(batch.availableQty)}`}
-    >
-      <svg
-        className="inv-composition-track"
-        viewBox="0 0 1000 6"
-        preserveAspectRatio="none"
-        role="img"
-        aria-label="库存构成：已引用、在途、占用、可用"
-      >
-        {segments.map((segment) => {
-          const width = (segment.value / total) * 1000;
-          const x = start;
-          start += width;
-          return (
-            <rect
-              key={segment.key}
-              className={segment.className}
-              x={x}
-              y={0}
-              width={width}
-              height={6}
-            />
-          );
-        })}
-      </svg>
-    </div>
-  );
-}
-
 export function InventoryPage() {
+  const navigate = useNavigate();
   const [keyword, setKeyword] = useState('');
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(20);
-  const [sort, setSort] = useState<InventoryBatchSort>('createdAt');
-  const [order, setOrder] = useState<'asc' | 'desc'>('desc');
+  const [pageSize, setPageSize] = useState<number>(10);
   const [filter, setFilter] = useState<InventoryQuickFilter>('all');
-  const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
+  const [costPanelOpen, setCostPanelOpen] = useState(false);
+  const [costBatchId, setCostBatchId] = useState('');
   const [exportError, setExportError] = useState<string | null>(null);
   const employeeLabel = useEmployeeLabel();
   // 公司名簿：批次只带 companyId，直接渲染 UUID 业务用户读不懂（与单据页同口径）。
@@ -305,13 +637,15 @@ export function InventoryPage() {
     'inventory_qty',
     'approve',
   );
+  const canChangeCostAdjustments =
+    canUpdateCostAdjustments || canApproveCostAdjustments;
 
   const filters = {
     keyword: keyword.trim() || undefined,
     page,
     pageSize,
-    sort,
-    order,
+    sort: 'createdAt' as const,
+    order: 'desc' as const,
   };
   const batches = useQuery({
     queryKey: inventoryQueryKeys.batches(filters),
@@ -323,17 +657,10 @@ export function InventoryPage() {
       queryFn: () => inventoryApi.listAlerts(id),
     })),
   });
-  const detail = useQuery({
-    queryKey: inventoryQueryKeys.batch(expandedBatchId),
-    queryFn: () => inventoryApi.getBatch(expandedBatchId!),
-    enabled: expandedBatchId !== null,
-  });
-
   useEffect(() => {
     setPage(1);
-    setExpandedBatchId(null);
     setFilter('all');
-  }, [keyword, sort, order, pageSize]);
+  }, [keyword, pageSize]);
 
   const allRows = batches.data?.items ?? [];
   const alerts = alertQueries.flatMap((query) => query.data?.items ?? []);
@@ -345,7 +672,6 @@ export function InventoryPage() {
     quickFilterMatches(batch, filter, alertBatchIds),
   );
   const total = batches.data?.total ?? allRows.length;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const listState = resolveListState({
     isPending: batches.isPending,
     hasError: batches.isError,
@@ -357,26 +683,11 @@ export function InventoryPage() {
   const productNames = new Map(
     (products.data?.items ?? []).map((product) => [product.id, product.name]),
   );
-  const detailState = resolveListState({
-    isPending: detail.isPending,
-    hasError: detail.isError,
-    isEmpty: detail.data === undefined,
-  });
-
   const quickFilterCount = (nextFilter: InventoryQuickFilter): number => {
-    if (nextFilter === 'all') {
-      return filter === 'all' ? rows.length : allRows.length;
-    }
+    if (nextFilter === 'all') return allRows.length;
     return allRows.filter((batch) =>
       quickFilterMatches(batch, nextFilter, alertBatchIds),
     ).length;
-  };
-
-  const toggleSort = (field: InventoryBatchSort) => {
-    setSort(field);
-    setOrder((current) =>
-      sort === field && current === 'desc' ? 'asc' : 'desc',
-    );
   };
 
   const exportCsv = async () => {
@@ -393,499 +704,163 @@ export function InventoryPage() {
     }
   };
 
-  const toggleExpanded = (batchId: string) => {
-    setExpandedBatchId((current) => (current === batchId ? null : batchId));
+  const openFlows = (batch: InventoryBatch) => {
+    void navigate({
+      to: '/inventory-flows',
+      search: {
+        batchId: batch.id,
+        batchNo: displayBatchNo(batch.batchNo),
+      },
+    });
   };
 
   return (
-    <section className="inventory-page">
-      <header className="inv-head">
-        <div>
-          <h1>库存数量</h1>
-          <p>
-            按批次看可用量、库龄与低库存预警。可用量 = 入库 − 已引用 − 在途 −
-            占用，是唯一可引用数字（D38）；预警口径见 `/inventory/alerts`（D104）。
-          </p>
-        </div>
-        <div className="inv-actions">
-          <button
-            type="button"
-            className="btn"
-            disabled={!canExport}
-            title={
-              canExport
-                ? '导出当前筛选条件下的库存批次 · 需要 inventory_qty.export 权限'
-                : '需要 inventory_qty.export 权限'
-            }
-            onClick={() => void exportCsv()}
-          >
-            <Icon name="arrow-in" size={15} />
-            导出 CSV
-          </button>
-        </div>
-      </header>
+    <>
+      <InventoryPageView
+        state={displayState}
+        rows={rows}
+        total={total}
+        page={page}
+        pageSize={pageSize}
+        keyword={keyword}
+        filter={filter}
+        counts={{
+          all: quickFilterCount('all'),
+          low: quickFilterCount('low'),
+          transit: quickFilterCount('transit'),
+          hold: quickFilterCount('hold'),
+        }}
+        alertsByBatch={alertsByBatch}
+        productNames={productNames}
+        companyLabel={companyLabel}
+        employeeLabel={employeeLabel}
+        canViewPrice={canViewPrice}
+        canExport={canExport}
+        canViewCostAdjustments={canReadCostAdjustments}
+        canChangeCostAdjustments={canChangeCostAdjustments}
+        exportError={exportError}
+        onKeywordChange={setKeyword}
+        onFilterChange={(nextFilter) => {
+          setFilter(nextFilter);
+          setPage(1);
+        }}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        onExport={() => void exportCsv()}
+        onOpenFlows={openFlows}
+        onOpenCostAdjustment={() => setCostPanelOpen(true)}
+        onClearFilters={() => {
+          setKeyword('');
+          setFilter('all');
+          setPage(1);
+        }}
+        onRetry={() => void batches.refetch()}
+      />
 
-      <div className="inv-tools">
-        <label className="inv-field">
-          <Icon name="filter" size={15} />
-          <span className="sr-only">搜索批次、商品、仓库</span>
-          <input
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-            placeholder="搜索批次、商品、仓库…"
-            autoComplete="off"
-          />
-        </label>
-        <div className="inv-chips" aria-label="库存快速筛选">
-          {QUICK_FILTERS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className={`inv-chip${filter === item.key ? ' on' : ''}`}
-              aria-pressed={filter === item.key}
-              title={
-                item.key === 'all'
-                  ? '显示当前页全部批次'
-                  : '后端列表没有该筛选参数，这里筛选当前页返回结果'
-              }
-              onClick={() => {
-                setFilter(item.key);
-                setExpandedBatchId(null);
-              }}
-            >
-              {item.icon ? <Icon name={item.icon} size={14} /> : null}
-              {item.label}
-              <b>{quickFilterCount(item.key)}</b>
-            </button>
-          ))}
-        </div>
-        <div className="inv-grow" />
-        <div className="inv-legend" aria-label="库存构成图例">
-          <span>
-            <i className="inv-legend-ref" />
-            已引用
-          </span>
-          <span>
-            <i className="inv-legend-transit" />
-            在途
-          </span>
-          <span>
-            <i className="inv-legend-hold" />
-            占用
-          </span>
-          <span>
-            <i className="inv-legend-available" />
-            可用
-          </span>
-        </div>
-      </div>
-
-      {exportError ? (
-        <p className="inv-notice inv-notice-error" role="alert">
-          {exportError}
-        </p>
+      {costPanelOpen ? (
+        <CostAdjustmentDrawer
+          batches={rows}
+          selectedBatchId={costBatchId}
+          canReadCostAdjustments={canReadCostAdjustments}
+          canUpdateCostAdjustments={canUpdateCostAdjustments}
+          canApproveCostAdjustments={canApproveCostAdjustments}
+          canViewPrice={canViewPrice}
+          onBatchChange={setCostBatchId}
+          onClose={() => {
+            setCostPanelOpen(false);
+            setCostBatchId('');
+          }}
+        />
       ) : null}
-
-      <div
-        className="card list-card"
-        data-state={displayState}
-        aria-busy={displayState === 'loading'}
-      >
-        <div className="tw">
-          <table className="inv-table">
-            <thead>
-              <tr>
-                <SortHeader
-                  label="批次号"
-                  field="batchNo"
-                  sort={sort}
-                  order={order}
-                  onSort={toggleSort}
-                />
-                <th>商品</th>
-                <th>公司 / 保管人</th>
-                <th className="inv-num">入库</th>
-                <th>构成</th>
-                <th className="inv-num">已引用</th>
-                <th className="inv-num">在途</th>
-                <th className="inv-num">占用</th>
-                <SortHeader
-                  label="可用"
-                  field="availableQty"
-                  sort={sort}
-                  order={order}
-                  numeric
-                  onSort={toggleSort}
-                />
-                <SortHeader
-                  label="库龄"
-                  field="createdAt"
-                  sort={sort}
-                  order={order}
-                  numeric
-                  onSort={toggleSort}
-                />
-                <th>低库存预警</th>
-                <th className="inv-num">锁定单价</th>
-              </tr>
-            </thead>
-            <tbody data-state={displayState}>
-              {rows.map((batch: InventoryBatch) => {
-                const alert = alertsByBatch.get(batch.id);
-                const age = batchAgeDays(batch.createdAt);
-                const expanded = expandedBatchId === batch.id;
-                return (
-                  <Fragment key={batch.id}>
-                    <tr
-                      className="r-row click inv-row"
-                      tabIndex={0}
-                      aria-expanded={expanded}
-                      title="点击行展开批次明细与成本更正历史"
-                      onClick={() => toggleExpanded(batch.id)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          toggleExpanded(batch.id);
-                        }
-                      }}
-                    >
-                      <td className="mono">
-                        <b>{batch.batchNo}</b>
-                      </td>
-                      <td>
-                        {productNames.get(batch.productId) ?? (
-                          <span className="mono" title={batch.productId}>
-                            {shortId(batch.productId)}
-                          </span>
-                        )}
-                      </td>
-                      <td>
-                        <span className="inv-warehouse" title={batch.companyId}>
-                          {companyLabel(batch.companyId)}
-                        </span>
-                        <small className="inv-keeper">
-                          保管 {employeeLabel(batch.custodianId)}
-                        </small>
-                      </td>
-                      <td className="num inv-num">
-                        {formatQty(batch.inboundQty)}
-                      </td>
-                      <td>
-                        <Composition batch={batch} />
-                      </td>
-                      <td className="num inv-num">
-                        {formatQty(batch.referencedQty)}
-                      </td>
-                      <td className="num inv-num">
-                        {formatQty(batch.inTransitQty)}
-                      </td>
-                      <td className="num inv-num">
-                        {formatQty(batch.pendingExecutionQty)}
-                      </td>
-                      <td className="num inv-num inv-available">
-                        <b>{formatQty(batch.availableQty)}</b>
-                      </td>
-                      <td className="num inv-num">
-                        <span className={`inv-age${age >= 45 ? ' slow' : ''}`}>
-                          <Icon name="clock" size={13} />
-                          {age} 天
-                        </span>
-                      </td>
-                      <td>
-                        {alert ? (
-                          <span
-                            className="st inv-st-low"
-                            title={alertTitle(alert)}
-                          >
-                            低于安全库存
-                          </span>
-                        ) : me.data?.companyIds.length ? (
-                          <span className="st ok">充足</span>
-                        ) : (
-                          <span className="cell-muted">—</span>
-                        )}
-                      </td>
-                      <td
-                        className="num inv-num"
-                        title={
-                          canViewPrice
-                            ? '批次锁定单价'
-                            : '需要 inventory_qty.view_price 权限'
-                        }
-                      >
-                        {amountText(batch.lockedUnitCost, canViewPrice)}
-                      </td>
-                    </tr>
-                    {expanded ? (
-                      <tr className="inv-detail-row">
-                        <td colSpan={12}>
-                          <section
-                            className="inv-detail"
-                            data-state={detailState}
-                          >
-                            <div className="st-block st-filled">
-                              {detail.data ? (
-                                <BatchDetail
-                                  detail={detail.data}
-                                  custodianLabel={employeeLabel(
-                                    detail.data.custodianId,
-                                  )}
-                                  canViewPrice={canViewPrice}
-                                  canReadCostAdjustments={
-                                    canReadCostAdjustments
-                                  }
-                                  canUpdateCostAdjustments={
-                                    canUpdateCostAdjustments
-                                  }
-                                  canApproveCostAdjustments={
-                                    canApproveCostAdjustments
-                                  }
-                                  onClose={() => setExpandedBatchId(null)}
-                                />
-                              ) : null}
-                            </div>
-                            <div className="st-block st-empty">
-                              <div className="st-box">
-                                <div className="st-title">批次详情不存在</div>
-                                <p className="st-desc">
-                                  该批次可能已被调整，请刷新列表后重试。
-                                </p>
-                                <button
-                                  type="button"
-                                  className="btn"
-                                  onClick={() => setExpandedBatchId(null)}
-                                >
-                                  关闭
-                                </button>
-                              </div>
-                            </div>
-                            <div className="st-block st-loading">
-                              <div
-                                className="st-box"
-                                aria-label="批次详情加载中"
-                              >
-                                <div className="sk sk-line w80" />
-                                <div className="sk sk-line w60" />
-                                <div className="sk sk-line w40" />
-                                <p className="st-desc">批次详情加载中…</p>
-                              </div>
-                            </div>
-                            <div className="st-block st-error">
-                              <div className="st-box st-error">
-                                <div className="st-title">
-                                  批次详情加载失败
-                                </div>
-                                <p className="st-desc">
-                                  {describeListError(
-                                    '批次详情加载失败',
-                                    detail.error,
-                                  )}
-                                </p>
-                                <button
-                                  type="button"
-                                  className="btn"
-                                  onClick={() => void detail.refetch()}
-                                >
-                                  重试
-                                </button>
-                              </div>
-                            </div>
-                          </section>
-                        </td>
-                      </tr>
-                    ) : null}
-                  </Fragment>
-                );
-              })}
-              <tr className="st-tr st-empty">
-                <td colSpan={12}>
-                  <div className="st-box">
-                    <div className="st-ico">
-                      <Icon name="filter" />
-                    </div>
-                    <div className="st-title">没有符合条件的库存批次</div>
-                    <p className="st-desc">
-                      可清空筛选，或等待采购到货确认 / 加工产出生成批次。
-                    </p>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => {
-                        setKeyword('');
-                        setFilter('all');
-                      }}
-                    >
-                      清空筛选
-                    </button>
-                  </div>
-                </td>
-              </tr>
-              <tr className="st-tr st-loading">
-                <td colSpan={12}>
-                  <div className="st-box" aria-label="库存批次加载中">
-                    <div className="sk sk-line w80" />
-                    <div className="sk sk-line w60" />
-                    <div className="sk sk-line w40" />
-                    <p className="st-desc">库存批次加载中…</p>
-                  </div>
-                </td>
-              </tr>
-              <tr className="st-tr st-error">
-                <td colSpan={12}>
-                  <div className="st-box st-error">
-                    <div className="st-ico">
-                      <Icon name="refresh" />
-                    </div>
-                    <div className="st-title">库存批次加载失败</div>
-                    <p className="st-desc">
-                      {describeListError('库存批次加载失败', batches.error)}
-                    </p>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => void batches.refetch()}
-                    >
-                      重试
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <footer className="tf">
-          <span>
-            共 {total} 条 · 预警阈值按 /inventory/alerts 口径（D104，服务端实时判定）·
-            点击行查看该批次明细
-          </span>
-          <Pager
-            page={page}
-            total={total}
-            pageSize={pageSize}
-            canPrevious={page > 1}
-            canNext={page < totalPages}
-            onPage={setPage}
-            onPageSize={setPageSize}
-          />
-        </footer>
-      </div>
-    </section>
+    </>
   );
 }
 
-function BatchDetail({
-  detail,
-  custodianLabel,
-  canViewPrice,
+function CostAdjustmentDrawer({
+  batches,
+  selectedBatchId,
   canReadCostAdjustments,
   canUpdateCostAdjustments,
   canApproveCostAdjustments,
+  canViewPrice,
+  onBatchChange,
   onClose,
 }: {
-  readonly detail: InventoryBatchDetail;
-  readonly custodianLabel: string;
-  readonly canViewPrice: boolean;
+  readonly batches: readonly InventoryBatch[];
+  readonly selectedBatchId: string;
   readonly canReadCostAdjustments: boolean;
   readonly canUpdateCostAdjustments: boolean;
   readonly canApproveCostAdjustments: boolean;
+  readonly canViewPrice: boolean;
+  readonly onBatchChange: (batchId: string) => void;
   readonly onClose: () => void;
 }) {
-  return (
-    <div className="detail">
-      <div className="detail-head">
-        <div className="detail-head-row">
+  if (typeof document === 'undefined') return null;
+  const selected = batches.find((batch) => batch.id === selectedBatchId);
+
+  return createPortal(
+    <>
+      <div className="mask on" onClick={onClose} aria-hidden="true" />
+      <aside
+        className="drawer on"
+        role="dialog"
+        aria-modal="true"
+        aria-label="成本更正"
+      >
+        <div className="dw-h">
           <div>
-            <small className="detail-why">库存 · 批次 · 行内明细</small>
-            <h3 className="detail-title">
-              <span className="no">{detail.batchNo}</span>
-            </h3>
+            <small>库存 · 按批次更正锁定成本</small>
+            <h2>{selected ? displayBatchNo(selected.batchNo) : '成本更正'}</h2>
           </div>
-          <div className="detail-tools">
-            <button type="button" onClick={onClose} className="btn">
-              收起
-            </button>
+          <button type="button" className="btn" onClick={onClose}>
+            关闭
+          </button>
+        </div>
+        <div
+          className="dw-b"
+          data-state={selectedBatchId ? 'filled' : 'empty'}
+        >
+          <div className="fm">
+            <label className="w">
+              选择批次
+              <select
+                className="sel"
+                value={selectedBatchId}
+                onChange={(event) => onBatchChange(event.target.value)}
+              >
+                <option value="">请选择要更正的批次</option>
+                {batches.map((batch) => (
+                  <option key={batch.id} value={batch.id}>
+                    {displayBatchNo(batch.batchNo)}
+                    {` · ${batch.batchNo}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="st-block st-filled">
+            {selected ? (
+              <BatchCostAdjustments
+                batchId={selected.id}
+                canRead={canReadCostAdjustments}
+                canUpdate={canUpdateCostAdjustments}
+                canApprove={canApproveCostAdjustments}
+                canViewPrice={canViewPrice}
+              />
+            ) : null}
+          </div>
+          <div className="st-block st-empty">
+            <div className="st-center st-wrap">
+              <div className="st-title">先选择要更正的批次</div>
+              <p className="st-desc">
+                成本更正只改批次锁价、不改数量；档位和审批要求由服务端判定。
+              </p>
+            </div>
           </div>
         </div>
-      </div>
-
-      <dl className="dl" data-cols="4">
-        <div>
-          <dt>商品</dt>
-          <dd>{detail.productName}</dd>
-        </div>
-        <div>
-          <dt>商品编号</dt>
-          <dd className="mono">
-            {detail.productNo ?? shortId(detail.productId)}
-          </dd>
-        </div>
-        <div>
-          <dt>保管人</dt>
-          <dd className="mono" title={detail.custodianId}>
-            {custodianLabel}
-          </dd>
-        </div>
-        <div>
-          <dt>锁定单价</dt>
-          <dd
-            className="num"
-            title={
-              canViewPrice ? undefined : '需要 inventory_qty.view_price 权限'
-            }
-          >
-            {amountText(detail.lockedUnitCost, canViewPrice)}
-          </dd>
-        </div>
-        <div>
-          <dt>入库 / 已引用</dt>
-          <dd className="num">
-            {formatQty(detail.inboundQty)} / {formatQty(detail.referencedQty)}
-          </dd>
-        </div>
-        <div>
-          <dt>在途 / 占用 / 可用</dt>
-          <dd className="num">
-            {formatQty(detail.inTransitQty)} /{' '}
-            {formatQty(detail.pendingExecutionQty)} /{' '}
-            {formatQty(detail.availableQty)}
-          </dd>
-        </div>
-        <div>
-          <dt>更新时间</dt>
-          <dd>{formatDateTime(detail.updatedAt)}</dd>
-        </div>
-        <div>
-          <dt>版本</dt>
-          <dd className="mono">v{detail.version}</dd>
-        </div>
-      </dl>
-
-      <div>
-        <h4 className="inv-subtitle">待执行占用来源</h4>
-        {detail.pendingOccupancies.length === 0 ? (
-          <p className="detail-why">无待执行占用。</p>
-        ) : (
-          <ul className="inv-occupancies">
-            {detail.pendingOccupancies.map((item) => (
-              <li key={`${item.sourceDocType}-${item.sourceDocId}`}>
-                <span className="mono">{item.sourceDocType}</span>
-                <span>·</span>
-                <span className="mono">{item.sourceDocId}</span>
-                <span>·</span>
-                <span className="num">{formatQty(item.qty)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      <BatchCostAdjustments
-        batchId={detail.id}
-        canRead={canReadCostAdjustments}
-        canUpdate={canUpdateCostAdjustments}
-        canApprove={canApproveCostAdjustments}
-        canViewPrice={canViewPrice}
-      />
-    </div>
+      </aside>
+    </>,
+    document.body,
   );
 }

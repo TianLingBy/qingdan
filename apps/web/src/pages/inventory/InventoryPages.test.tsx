@@ -27,6 +27,7 @@ import {
   quickFilterMatches,
 } from './InventoryPage';
 import { inventoryQueryKeys } from './inventory-api';
+import { displayBatchNo } from './inventory-ui';
 import {
   StocktakesPage,
   stocktakeCountsQueryKey,
@@ -112,7 +113,7 @@ const ALERT = {
 const INVENTORY_PAGE_FILTERS = {
   keyword: undefined,
   page: 1,
-  pageSize: 20,
+  pageSize: 10,
   sort: 'createdAt' as const,
   order: 'desc' as const,
 };
@@ -168,6 +169,7 @@ describe('库存数量页（#143）', () => {
 
     expect(html).toContain('库存数量');
     expect(html).toContain(BATCH.batchNo);
+    expect(html).toContain('<b>P-0001</b>');
     expect(html).toContain('82');
     expect(html).toContain('库龄');
     expect(html).toContain('低于安全库存');
@@ -193,9 +195,9 @@ describe('库存数量页（#143）', () => {
     expect(html).toContain(
       '预警阈值按 /inventory/alerts 口径（D104，服务端实时判定）',
     );
-    expect(html).toContain('点击行查看该批次明细');
-    expect(html).toContain('20 条 / 页');
-    expect(html).toContain('共 1 个批次');
+    expect(html).toContain('点击行查看该批次流水');
+    expect(html).toContain('10 条/页');
+    expect(html).toContain('共 1 条');
   });
 
   it('表头、四个快速筛选项与库存构成图例按设计稿常驻', () => {
@@ -218,7 +220,12 @@ describe('库存数量页（#143）', () => {
     expect(html).toContain('低库存预警');
     expect(html).toContain('有在途');
     expect(html).toContain('有占用');
-    expect(html).toContain('库存构成：已引用、在途、占用、可用');
+    expect(html).toContain('<span class="rowacts">');
+    expect(html).toContain('aria-label="库存构成图例"');
+    expect(html).toContain('background:var(--ink-3)');
+    expect(html).toContain('background:var(--transit)');
+    expect(html).toContain('background:var(--warn)');
+    expect(html).toContain('background:var(--ok)');
   });
 
   it('无 inventory_qty.export 时导出按钮禁用并写明权限', () => {
@@ -239,6 +246,50 @@ describe('库存数量页（#143）', () => {
     expect(html).toContain('导出 CSV');
     expect(html).toContain('disabled');
     expect(html).toContain('需要 inventory_qty.export 权限');
+  });
+
+  it('成本更正使用独立获准入口，无 update / approve 时禁用', () => {
+    const html = render(<InventoryPage />, (client) => {
+      client.setQueryData(authKeys.me, ME);
+      client.setQueryData(inventoryQueryKeys.batches(INVENTORY_PAGE_FILTERS), {
+        items: [BATCH],
+        total: 1,
+        page: 1,
+        pageSize: 10,
+        nextCursor: null,
+      });
+      client.setQueryData(inventoryQueryKeys.alerts(COMPANY_ID), {
+        items: [],
+      });
+    });
+
+    expect(html).toContain('成本更正');
+    expect(html).toContain(
+      '需要 inventory_qty.update 或 inventory_qty.approve 权限',
+    );
+  });
+
+  it('批次行直接指向带批次条件的库存流水，显示短批号并保留完整批号提示', () => {
+    const html = render(<InventoryPage />, (client) => {
+      client.setQueryData(authKeys.me, ME);
+      client.setQueryData(inventoryQueryKeys.batches(INVENTORY_PAGE_FILTERS), {
+        items: [BATCH],
+        total: 1,
+        page: 1,
+        pageSize: 10,
+        nextCursor: null,
+      });
+      client.setQueryData(inventoryQueryKeys.alerts(COMPANY_ID), {
+        items: [],
+      });
+    });
+
+    expect(html).toContain(
+      `data-href="/inventory-flows?batchId=${BATCH_ID}&amp;batchNo=P-0001"`,
+    );
+    expect(html).toContain(`title="${BATCH.batchNo}"`);
+    expect(displayBatchNo(BATCH.batchNo)).toBe('P-0001');
+    expect(displayBatchNo('CUSTOM-BATCH')).toBe('CUSTOM-BATCH');
   });
 
   it('快速筛选只改变当前页呈现，三个库存口径各自判定', () => {
@@ -277,7 +328,7 @@ describe('库存数量页（#143）', () => {
     expect(html).toContain('st-empty');
     expect(html).toContain('st-loading');
     expect(html).toContain('st-error');
-    expect(html).toContain('没有符合条件的库存批次');
+    expect(html).toContain('没有符合条件的记录');
   });
 
   it('空批次列表仍保留完整表头与分页页脚', () => {
@@ -297,7 +348,7 @@ describe('库存数量页（#143）', () => {
 
     expect(html).toContain('批次号');
     expect(html).toContain('预警阈值按 /inventory/alerts 口径');
-    expect(html).toContain('没有符合条件的库存批次');
+    expect(html).toContain('没有符合条件的记录');
   });
 
   it('库龄按 createdAt 计算，超过 45 天进入慢库龄样式', () => {
@@ -324,7 +375,7 @@ describe('库存数量页（#143）', () => {
       });
     });
 
-    expect(html).toContain('1 / 1');
+    expect(html).toContain('<button type="button" class="on" aria-current="page">1</button>');
   });
 });
 
