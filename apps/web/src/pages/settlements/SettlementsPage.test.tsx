@@ -136,7 +136,9 @@ describe('结算单 C 页面', () => {
     // 关联单据照稿子写成「关联 E-…」：值本身是另一张单的单号，取不到单号时退回 `E · <id 前 8 位>`
     expect(html).toContain('关联 E · 01a1bf69');
     expect(html).not.toContain('销售单 E · 01a1bf69');
-    expect(html).toContain('¥200.00');
+    // 列表口径照稿子 `money()`（D9-B）：整数不补 .00，所以是 ¥200 不是 ¥200.00
+    expect(html).toContain('¥200');
+    expect(html).not.toContain('¥200.00');
     // 毛利率是比例 0.5 → 50.00%，不是 0.50%
     expect(html).toContain('50.00%');
     expect(html).toContain('待确认');
@@ -193,8 +195,11 @@ describe('结算单 C 页面', () => {
   it('空列表说明「别手工开单」的下一步，而不是只给一句暂无', () => {
     const html = renderPage(seedClient({ me: FULL, orders: [] }));
 
-    expect(html).toContain('暂无结算单');
-    expect(html).toContain('自动生成草稿');
+    // 稿子 EMPTY 表原文（L1151）：标题 + 一句「谁生成的、为什么不用手工开」
+    expect(html).toContain('还没有结算单');
+    expect(html).toContain('结算单会自动生成，无需手工新建');
+    // C 单不手工新建：真空态也不给「新建」按钮，那会把人带到不存在的流程
+    expect(html).not.toContain('>新建结算单<');
   });
 
   it('详情写明结算后可撤销、但不可冲正，错账走 R 退货（D2③ / D88）', () => {
