@@ -162,6 +162,46 @@ const sts = ['bad','now','transit','ok','cancel'].filter(s => base.some(o => o.s
 
 ---
 
+## D11 · 列表页骨架换到 `ui/ListPage` 之后，四态 DOM 与第 6 关口径谁说了算
+
+**背景**：`#546–#548` 合入 `apps/web/src/ui/`（`ListPage` / `DetailPage` / `FormModal`）与
+`docs/ui/page-recipes.md`。说明书写明「拿到一页就照表填 props，**不要照稿子重画**」，第 3 关
+（`component-only`）也因为 `ui/` 落地而**由告警转为硬拦**。但前五张单据页与利润报表都是
+「照稿子把 DOM 搬进 tsx」的手写骨架，且写在页面里的类名正是第 6 关认的「结构签名」。
+
+两条口径在三个点上正面冲突：
+
+| 冲突点 | 照稿子手写（前六页） | 填 `ListPage`（本页起） |
+| --- | --- | --- |
+| 列表四态 | 稿子 `tableCard()`：`tbody` 里三行 `st-tr` 常驻 | 骨架 `StateBlock`：四个 `.st-block` 并列常驻 |
+| 第 3 关 | 页面必须写 `card` / `tools` / `chip` / `tf`…，额度只能靠 baseline 记账 | 页面必须**不写**任何原语，额度可降到 0 |
+| 第 6 关 | 页面写了才认，缺口能收敛 | 骨架替页面画，缺口永远收不干净 |
+
+**这一页怎么处理的**：按新口径填 `ListPage`（第 3 关 7 → 0，第 6 关 12 → 7 且全在 baseline），
+四态换成 `.st-block`，并在 `api-integration.md` 里把两处 DOM 差异登记成「有意差异」。
+
+**需要拍板的三件事**：
+
+1. **A / B / E / N / C / 报表六页要不要迁到 `ui/`**？迁 = 六页四态 DOM 全变、第 7 关基线全部重跑；
+   不迁 = 仓库里长期两套骨架，且这六页只要再动一下就会被第 3 关硬拦。
+   建议：**下一批一次性迁完**，一页一 PR，每个 PR 同时下调该页 `component-only.json` 的额度。
+2. **第 6 关怎么改**？建议让 `structure.mjs` 顺着 import 解析到 `apps/web/src/ui/**`
+   （或给骨架组件标一份「我产出哪些类名」的清单），否则「照说明书填表」这条路永远过不了这一关。
+   在工具改之前，**不要**把类名抄回页面换绿灯 —— 那等于把刚拆掉的零件又拼回去。
+3. **`ui/` 的缺口谁来补**？本页用到三处骨架没有的能力：
+   - `ListPage` 原来不透 `error`，页面没法说「403 缺哪个权限点」。本 PR 给它加了可选 `error`（3 行，向后兼容）；
+   - `Button` 的 `variant` 是单值，做不出稿子的 `btn sm danger`（行内「吊销」），
+     本页暂时用全高 `danger`。要么给 `Button` 加 `size`，要么让 `variant` 收数组；
+   - `Search` 画的是 `.search`、稿子工具栏是 `.field`，且 `.search input` 没有宽度规则 ——
+     实测 1440 宽下占位符「搜索密钥名称、授权范围…」被截断（稿子 `.field input{width:200px}`）。
+     建议 `Search` 补 `width: 200px`，并决定工具栏统一用 `.field` 还是 `.search`。
+
+**撤回成本**：四态 DOM 差异是本页最大的一处；若负责人判定「列表页必须保持 `tbody` 三行」，
+把这一页退回手写骨架即可（`api-integration.md` 里有改前改后对照），
+同时把 `component-only.json` 里本页的额度从 7 保持不动。
+
+---
+
 ## 一句话版
 
 | 编号 | 事项 | 建议 | 谁定 |
@@ -176,3 +216,4 @@ const sts = ['bad','now','transit','ok','cancel'].filter(s => base.some(o => o.s
 | D8 | 待审批状态 | 保持 waiver | 负责人 |
 | D9 | 金额小数位（稿子整数 vs 本仓两位） | 已按 B 落实（仅采购单列表页，可一键撤回） | 负责人 + 财务 |
 | D10 | 统计片条数（稿子全量真数 vs 我们只有本页） | 已落实：片恒四档 + 只在能算准时画数 | 负责人 |
+| D11 | 列表页骨架换 `ui/ListPage`（四态 DOM 变化 + 第 6 关盲区 + 六页是否迁移） | 六页下一批一次性迁；先改 `structure.mjs` 认组件 | 负责人 + 工具维护者 |

@@ -66,6 +66,14 @@ export interface ListPageProps<T> {
   /** 表格卡片标题（稿子 card-h h3）；省略则不画 card-h。 */
   readonly cardTitle?: ReactNode;
   readonly cardHint?: ReactNode;
+  /**
+   * 错误块。省略 = 骨架默认的 `ErrorState`（固定文案 + 重试）。
+   *
+   * 为什么要开这个口子：403（敏感读缺权限）和网络故障的下一步完全不同，
+   * 页面得能说「**缺哪个权限点、找谁开**」。`StateBlock` 本来就收 `error`，
+   * 骨架只是没把它透出来。
+   */
+  readonly error?: ReactNode;
 }
 
 export function ListPage<T>({
@@ -85,6 +93,7 @@ export function ListPage<T>({
   onRowClick,
   state = 'filled',
   empty,
+  error,
   onRetry,
   footerLeft,
   pager,
@@ -136,7 +145,7 @@ export function ListPage<T>({
             </>
           }
           empty={empty ?? <EmptyState />}
-          error={<ErrorState onRetry={onRetry} />}
+          error={error ?? <ErrorState onRetry={onRetry} />}
         />
       </Card>
     </div>
