@@ -196,6 +196,19 @@ const sts = ['bad','now','transit','ok','cancel'].filter(s => base.some(o => o.s
      实测 1440 宽下占位符「搜索密钥名称、授权范围…」被截断（稿子 `.field input{width:200px}`）。
      建议 `Search` 补 `width: 200px`，并决定工具栏统一用 `.field` 还是 `.search`。
 
+4. **后续两批继续撞到的缺口**（`/audit-logs` #554、主数据四页 #555 追加）：
+
+   | 缺口 | 后果 | 现状 |
+   | --- | --- | --- |
+   | `Tag` 只有裸 `.tag` | 做不出稿子的 `.tag.primary`（对接人带星标） | #555 已加可选 `tone` |
+   | `Table` 行可点只加 `r-row` | 没有 `.click` 就没有 `cursor:pointer` 与 hover 高亮 | #555 已补 |
+   | `ListPage` 没有插槽 | 主数据「新建表单在表格上方、详情面板在下方」的内联块放不进去 | #555 已加 `beforeCard` / `children` |
+   | `Button` 缺 `sm` 尺寸 | 稿子 `btn sm`（详情面板头部的编辑 / 删除）画不出来 | **仍缺** |
+   | `Card` 缺「带 `.card-h` 的头」形态 | 内联表单卡只能手写 `card form-card` + `card-h` | **仍缺** |
+
+   最后两项是主数据四页剩下 **21 处**额度的全部来源（`EntityForm` 与 `MasterDetail`）。
+   补上它们，这四页的额度就能打到 0。
+
 **撤回成本**：四态 DOM 差异是本页最大的一处；若负责人判定「列表页必须保持 `tbody` 三行」，
 把这一页退回手写骨架即可（`api-integration.md` 里有改前改后对照），
 同时把 `component-only.json` 里本页的额度从 7 保持不动。
@@ -216,4 +229,4 @@ const sts = ['bad','now','transit','ok','cancel'].filter(s => base.some(o => o.s
 | D8 | 待审批状态 | 保持 waiver | 负责人 |
 | D9 | 金额小数位（稿子整数 vs 本仓两位） | 已按 B 落实（仅采购单列表页，可一键撤回） | 负责人 + 财务 |
 | D10 | 统计片条数（稿子全量真数 vs 我们只有本页） | 已落实：片恒四档 + 只在能算准时画数 | 负责人 |
-| D11 | 列表页骨架换 `ui/ListPage`（四态 DOM 变化 + 第 6 关盲区 + 六页是否迁移） | 六页下一批一次性迁；先改 `structure.mjs` 认组件 | 负责人 + 工具维护者 |
+| D11 | 列表页骨架换 `ui/ListPage`（四态 DOM 变化 + 第 6 关盲区 + 六页是否迁移 + `ui/` 七个缺口） | 六页下一批一次性迁；先改 `structure.mjs` 认组件（补丁即 #553）；`ui/` 还差 `Button.sm` 与带头 `Card` | 负责人 + 工具维护者 |
