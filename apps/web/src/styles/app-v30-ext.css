@@ -695,6 +695,19 @@ tbody tr:hover td:first-child{box-shadow:none}
 
 .search:hover,.datebox:hover{border-color:var(--line-2)}
 
+/*
+  ui/Search（#510）用的是真 <input>，而稿子的 `.search` 只给旧的 <span> 定过 min-width，
+  输入框因此缩到 placeholder 那么窄（D11 登记的缺口三之一）。这里按稿子 `.field input`
+  的 200px 补齐，并去掉浏览器默认边框 —— 全局 preflight 不一定在所有宿主里生效。
+*/
+.search input{
+  width:200px;min-width:0;
+  border:0;outline:0;background:none;
+  font:inherit;color:var(--ink);
+}
+.search input::placeholder{color:var(--ink-3)}
+.search .kbd{margin-left:auto;flex:none}
+
 .nav a.locked{opacity:.45}
 
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}

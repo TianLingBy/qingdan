@@ -83,6 +83,21 @@ export interface ListPageProps<T> {
    * 骨架只是没把它透出来。
    */
   readonly error?: ReactNode;
+  /**
+   * 表格卡片之后的附加块（内联详情卡 / 说明段）。
+   *
+   * 为什么要开这个口子：稿子有一类页（主数据四页）是「点行在下方展开详情面板」，
+   * 详情是**内联卡片**而不是弹窗，且必须落在 `.wrap` 的内边距里。
+   * 骨架如果把内容挡在外面，页面就只能再包一层 `.wrap`，那就是第二份页头容器。
+   */
+  readonly children?: ReactNode;
+  /**
+   * 表格卡片**之前**的附加块（内联新建 / 编辑表单）。
+   *
+   * 为什么位置不能将就：主数据四页的新建表单是内联卡片（不是弹窗），且必须在列表**上方** ——
+   * 点了「新建」表单却出现在列表下面，等于让人往下翻着找。放在 `children` 里做不到。
+   */
+  readonly beforeCard?: ReactNode;
 }
 
 export function ListPage<T>({
@@ -109,6 +124,8 @@ export function ListPage<T>({
   footerRight,
   cardTitle,
   cardHint,
+  children,
+  beforeCard,
 }: ListPageProps<T>) {
   return (
     <div className="wrap">
@@ -145,6 +162,8 @@ export function ListPage<T>({
         </div>
       )}
 
+      {beforeCard}
+
       <Card className="list-card" dataState={state}>
         {(cardTitle || cardHint) && <CardHeader title={cardTitle} hint={cardHint} />}
         <StateBlock
@@ -170,6 +189,8 @@ export function ListPage<T>({
           error={error ?? <ErrorState onRetry={onRetry} />}
         />
       </Card>
+
+      {children}
     </div>
   );
 }
