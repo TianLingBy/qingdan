@@ -93,7 +93,7 @@ node .tmp/e2e-v013/shoot-detail-redo.mjs purchase 进行中
 
 | 序 | 页 | PR | 骨架 | 第 3 关 | 第 6 关 | 记录 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | API 与集成（第 22 页） | 待开 PR | `ListPage` + `FormModal` | 额度 7 → 实际 **0** | 缺口 12 → 7（全在 baseline） | `api-integration.md` |
+| 1 | API 与集成（第 22 页） | #550 | `ListPage` + `FormModal` | 额度 7 → 实际 **0** | 缺口 12 → 7（全在 baseline） | `api-integration.md` |
 
 前五张单据页（A / B / E / N / C）与利润报表仍是手写骨架，待统一迁到 `ui/`：
 迁移时**同时**下调 `tools/ui-parity/component-only.json` 的额度，并在 PR 里登记
