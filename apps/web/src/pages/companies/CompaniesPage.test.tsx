@@ -107,7 +107,7 @@ describe('权限设置页（#144）', () => {
 });
 
 describe('操作日志页（#144）', () => {
-  it('渲染敏感读标识与日志行', () => {
+  it('渲染日志行与敏感读提示', () => {
     const html = render(<AuditLogsPage />, (client) => {
       client.setQueryData(authKeys.me, {
         employeeId: 'e1',
@@ -119,7 +119,8 @@ describe('操作日志页（#144）', () => {
       client.setQueryData(['admin', 'audit-logs', null], { items: [AUDIT_LOG], nextCursor: null });
     });
     expect(html).toContain('操作日志');
-    expect(html).toContain('敏感读');
+    // D54②：敏感读的提示按稿子并进副说明，不再单独挂一枚徽标
+    expect(html).toContain('本页会实时记录你的操作');
     expect(html).toContain('platform.company.create');
     expect(html).toContain('成功');
   });
@@ -135,7 +136,7 @@ describe('操作日志页（#144）', () => {
       });
       client.setQueryData(['admin', 'audit-logs', null], { items: [], nextCursor: null });
     });
-    expect(html).toContain('还没有操作记录');
+    expect(html).toContain('还没有操作日志');
   });
 });
 

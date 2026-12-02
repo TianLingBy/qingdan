@@ -63,6 +63,15 @@ export interface ListPageProps<T> {
     readonly pageCount: number;
     readonly onChange: (page: number) => void;
   };
+  /**
+   * 页脚右侧的翻页器（与 `pager` 二选一，`pager` 优先）。
+   *
+   * 为什么要开这个口子：`pager` 是页码模式（`page / pageCount`），而 `PageQuerySchema`
+   * 那批游标分页的列表（操作日志 / API 令牌 / 加工 B …）拿不到 `total`，只能画
+   * 「上一批 / 下一批」（`components/ListPager.tsx` 的 `BatchPager`）。骨架若只认页码，
+   * 这些页要么画假页码，要么把翻页器塞进左侧那个 `<span>` 里破坏 `.tf` 的两端对齐。
+   */
+  readonly footerRight?: ReactNode;
   /** 表格卡片标题（稿子 card-h h3）；省略则不画 card-h。 */
   readonly cardTitle?: ReactNode;
   readonly cardHint?: ReactNode;
@@ -97,6 +106,7 @@ export function ListPage<T>({
   onRetry,
   footerLeft,
   pager,
+  footerRight,
   cardTitle,
   cardHint,
 }: ListPageProps<T>) {
@@ -142,11 +152,15 @@ export function ListPage<T>({
           filled={
             <>
               <Table columns={columns} rows={rows} rowKey={rowKey} onRowClick={onRowClick} />
-              {(footerLeft || pager) && (
+              {(footerLeft || pager || footerRight) && (
                 <TableFooter
                   left={footerLeft}
                   right={
-                    pager ? <Pager page={pager.page} pageCount={pager.pageCount} onChange={pager.onChange} /> : undefined
+                    pager ? (
+                      <Pager page={pager.page} pageCount={pager.pageCount} onChange={pager.onChange} />
+                    ) : (
+                      footerRight
+                    )
                   }
                 />
               )}
