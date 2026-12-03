@@ -3,7 +3,8 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../api/query';
-import { ApiIntegrationPage } from './ApiIntegrationPage';
+import { createPlatformAdminApi } from '../../api/platform-admin';
+import { ApiIntegrationPage, filterTokens } from './ApiIntegrationPage';
 
 /**
  * API 与集成页（#396 首屏四态 / #431 按 v3.0 重做）。
@@ -35,14 +36,23 @@ function token(overrides: Partial<ApiToken> = {}): ApiToken {
 
 function renderPage(
   items: readonly ApiToken[],
-  options: { readonly nextCursor?: string | null; readonly withMe?: boolean } = {},
+  options: {
+    readonly nextCursor?: string | null;
+    readonly withMe?: boolean;
+    /** 第 2 批及以后（游标分页）：`[ {items, nextCursor} ]`。省略则只有一批。 */
+    readonly extraPages?: readonly { readonly items: readonly ApiToken[]; readonly nextCursor: string | null }[];
+  } = {},
 ): string {
-  const { nextCursor = null, withMe = true } = options;
+  const { nextCursor = null, withMe = true, extraPages = [] } = options;
   return renderToStaticMarkup(
     <QueryClientProvider
       client={(() => {
         const client = createQueryClient();
-        client.setQueryData(['admin', 'api-tokens'], { items, nextCursor });
+        // 列表已改成 `useInfiniteQuery`（游标分页），缓存形状是 `{pages, pageParams}`。
+        client.setQueryData(['admin', 'api-tokens'], {
+          pages: [{ items, nextCursor }, ...extraPages],
+          pageParams: [null, ...extraPages.map(() => 'cursor-x')],
+        });
         if (withMe) {
           client.setQueryData(['me'], {
             employeeId: 'e1',
@@ -105,11 +115,12 @@ describe('API 与集成页（#431 重做）', () => {
     expect(html).not.toContain('吊销</button>');
   });
 
-  it('游标还能翻时不给假条数，页脚标明只显示最近 100 枚', () => {
+  it('游标还能翻时不给假条数，页脚说明「还有更早的未加载」并给加载入口', () => {
     const html = renderPage([token()], { nextCursor: 'cursor-2' });
 
     expect(html).not.toContain('<b>1</b>');
-    expect(html).toContain('仅显示最近 100 枚');
+    expect(html).toContain('已加载 1 枚，还有更早的未加载');
+    expect(html).toContain('加载下一批');
   });
 
   it('真没密钥：空态照稿子 EMPTY 文案，且不掺「没有符合条件的记录」', () => {
@@ -126,5 +137,61 @@ describe('API 与集成页（#431 重做）', () => {
 
     expect(html).toContain('新建密钥');
     expect(html).toContain('disabled');
+  });
+});
+
+/**
+ * 2026-12-02 验收打回的那条：密钥在第 2 批，页面上既搜不到、也没有继续加载的入口。
+ * 下面三条把这个场景钉住：拼批 / 未加载时的提示与入口 / 请求真的带 cursor。
+ */
+describe('API 与集成页：游标分页（2026-12-02 复验）', () => {
+  const PAGE_1: readonly ApiToken[] = [token({ id: 'p1', name: 'ERP 同步' })];
+  const PAGE_2: readonly ApiToken[] = [token({ id: 'p2', name: '电商订单回传' })];
+
+  it('第 2 批已加载：两批拼在一起，下一页的密钥照常出现（可以管理）', () => {
+    const html = renderPage(PAGE_1, {
+      nextCursor: 'cursor-2',
+      extraPages: [{ items: PAGE_2, nextCursor: null }],
+    });
+
+    expect(html).toContain('ERP 同步');
+    expect(html).toContain('电商订单回传');
+    // 全部批都加载完 → 页脚不再写「还有更早的未加载」，可以给全量条数
+    expect(html).toContain('共 2 条');
+    expect(html).not.toContain('还有更早的未加载');
+  });
+
+  it('筛选结果跨已加载的所有批：目标在第 2 批时按关键词也能命中', () => {
+    const all = [...PAGE_1, ...PAGE_2];
+    expect(filterTokens(all, 'all', '电商').map((row) => row.name)).toEqual(['电商订单回传']);
+    // 只搜到第 1 批时（目标还没加载）应为空 —— 这正是必须有「加载下一批」入口的原因
+    expect(filterTokens(PAGE_1, 'all', '电商')).toEqual([]);
+  });
+
+  it('目标还没加载：空态不谎称「没有」，给出加载入口与搜索范围说明', () => {
+    const html = renderPage(PAGE_1, { nextCursor: 'cursor-2' });
+
+    // 页脚说清范围
+    expect(html).toContain('已加载 1 枚，还有更早的未加载');
+    // 工具栏与空态都要有继续加载的入口（Reviewer：没有继续加载入口）
+    expect(html).toContain('加载下一批');
+    // 不再用「没有符合条件的记录」这种一刀结论
+    expect(html).not.toContain('没有符合条件的记录');
+  });
+
+  it('列表请求把 cursor 原样带给后端（续批不是重新拉第一页）', async () => {
+    const calls: { path: string; cursor?: string }[] = [];
+    const api = createPlatformAdminApi({
+      get: async (path: string, init?: { query?: Record<string, unknown> }) => {
+        calls.push({ path, cursor: init?.query?.cursor as string | undefined });
+        return { items: [], nextCursor: null } as never;
+      },
+    } as never);
+
+    await api.listApiTokens(null);
+    await api.listApiTokens('cursor-2');
+
+    expect(calls[0]).toEqual({ path: '/api-tokens', cursor: undefined });
+    expect(calls[1]).toEqual({ path: '/api-tokens', cursor: 'cursor-2' });
   });
 });

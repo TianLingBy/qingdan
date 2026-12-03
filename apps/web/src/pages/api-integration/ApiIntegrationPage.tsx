@@ -1,6 +1,6 @@
 import type { ApiToken, ScopeMatrix } from '@qingdan/contracts';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { fetchMe } from '../../api/platform';
 import { platformAdminApi } from '../../api/platform-admin';
@@ -119,11 +119,40 @@ function TokenStatus({ status }: { readonly status: ApiToken['status'] }) {
   return <Status>已过期</Status>;
 }
 
+/**
+ * 状态片 + 关键词筛选（纯函数，单独导出给测试用）。
+ *
+ * 为什么不在搜索时再发请求：`GET /api-tokens` 的查询参数只有 `limit` / `cursor`，
+ * 没有 `keyword` / `status`（`PageQuerySchema`，契约冻结）。所以搜索的范围**只能是已加载的批**，
+ * 这一点必须在 UI 里说清（页脚与空态都写了「已加载 N 枚」），不能假装是全表搜索。
+ */
+export function filterTokens(
+  tokens: readonly ApiToken[],
+  filter: KeyFilter,
+  keyword: string,
+): readonly ApiToken[] {
+  const query = keyword.trim().toLowerCase();
+  return tokens.filter((token) => {
+    const byChip = filter === 'all' || token.status === filter;
+    if (!byChip) return false;
+    if (!query) return true;
+    return `${token.name} ${scopePairs(token.scope).join(' ')}`.toLowerCase().includes(query);
+  });
+}
+
 export function ApiIntegrationPage() {
   const queryClient = useQueryClient();
-  const listQuery = useQuery({
+  /**
+   * 密钥列表是**游标分页**（`PageQuerySchema` 没有 `total`，只有 `nextCursor`），
+   * 所以用 `useInfiniteQuery` 把「已加载的批」攒起来，而不是一次 `limit:100` 了事：
+   * 2026-12-02 验收时踩到过 —— 目标密钥在第 2 批，搜关键词永远「没有符合条件的记录」，
+   * 页面上也没有任何继续加载的入口，等于那枚密钥在 UI 里不可管理。
+   */
+  const listQuery = useInfiniteQuery({
     queryKey: ['admin', 'api-tokens'],
-    queryFn: platformAdminApi.listApiTokens,
+    queryFn: ({ pageParam }) => platformAdminApi.listApiTokens(pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
   const meQuery = useQuery({ queryKey: ['me'], queryFn: fetchMe });
 
@@ -192,17 +221,13 @@ export function ApiIntegrationPage() {
     },
   });
 
-  const tokens = listQuery.data?.items ?? [];
-  const hasMore = (listQuery.data?.nextCursor ?? null) !== null;
-  const matched = useMemo(() => {
-    const query = keyword.trim().toLowerCase();
-    return tokens.filter((token) => {
-      const byChip = filter === 'all' || token.status === filter;
-      if (!byChip) return false;
-      if (!query) return true;
-      return `${token.name} ${scopePairs(token.scope).join(' ')}`.toLowerCase().includes(query);
-    });
-  }, [tokens, filter, keyword]);
+  const tokens = useMemo(
+    () => (listQuery.data?.pages ?? []).flatMap((page) => page.items),
+    [listQuery.data],
+  );
+  const hasMore = listQuery.hasNextPage === true;
+  const loadingMore = listQuery.isFetchingNextPage;
+  const matched = useMemo(() => filterTokens(tokens, filter, keyword), [tokens, filter, keyword]);
 
   /**
    * 状态片上的条数**只在能算准时画**（D10）：一次装下了全部（`nextCursor === null`）
@@ -212,12 +237,41 @@ export function ApiIntegrationPage() {
   const countOf = (key: KeyFilter) =>
     key === 'all' ? tokens.length : tokens.filter((token) => token.status === key).length;
 
+  const hasFilter = keyword.trim() !== '' || filter !== 'all';
+
+  /**
+   * 有关键词 / 状态筛选却在本批里没命中时，**自动往下一批找**，而不是立刻说「没有」。
+   *
+   * 上限 `AUTO_SCAN_PAGES` 是防呆：整表几千枚时，一个人输一个字母不该触发上百次请求；
+   * 扫到上限还没命中就把方向盘交给用户（工具栏的「加载下一批」按钮 + 空态里的按钮）。
+   * `autoScanned` 在筛选条件变化时归零，换了关键词重新有额度。
+   */
+  const AUTO_SCAN_PAGES = 20;
+  const autoScanned = useRef(0);
+  const fetchNextPage = listQuery.fetchNextPage;
+  useEffect(() => {
+    autoScanned.current = 0;
+  }, [keyword, filter]);
+  useEffect(() => {
+    if (!hasFilter || matched.length > 0) return;
+    if (!hasMore || loadingMore) return;
+    if (autoScanned.current >= AUTO_SCAN_PAGES) return;
+    autoScanned.current += 1;
+    void fetchNextPage();
+  }, [hasFilter, matched.length, hasMore, loadingMore, fetchNextPage]);
+
+  const loadMore = () => {
+    if (!hasMore || loadingMore) return;
+    autoScanned.current = AUTO_SCAN_PAGES; // 手动点过一次之后不再自动往后扫
+    void fetchNextPage();
+  };
+
   const listState = resolveListState({
-    isPending: listQuery.isPending,
+    // 搜索跨批时「本批没命中、正在取下一批」不是空态，是加载态 —— 否则画面会先闪一下「没有」。
+    isPending: listQuery.isPending || (loadingMore && matched.length === 0),
     hasError: listQuery.isError,
     isEmpty: matched.length === 0,
   });
-  const hasFilter = keyword.trim() !== '' || filter !== 'all';
 
   const myScope = meQuery.data?.scope ?? [];
   const grantableDomains = DOMAIN_WORDS.filter((domain) =>
@@ -340,12 +394,34 @@ export function ApiIntegrationPage() {
           工具栏右侧照稿子挂「仅创建时显示一次」的提醒（`PG['api-integration'].tools` 的
           `span.note` + shield 图标）。`.note` 不在 `component-only` 的原语清单里，
           所以这一句仍留在页面（也是该关识别本页结构的唯一锚点）。
+
+          有筛选时这句让位给「搜索范围」：2026-12-02 验收的要求是**结果里就要说清**
+          「现在只在已加载的这批里找」，而不是等用户找不到才在空态里解释。
         */
         extra={
-          <span className="note">
-            <Icon name="shield" />
-            密钥仅创建时显示一次，之后只能吊销重发
-          </span>
+          <>
+            {hasFilter && hasMore ? (
+              <span className="note">
+                <Icon name="search" />
+                {`搜索范围：已加载的 ${tokens.length} 枚（还有更早的未加载）`}
+              </span>
+            ) : (
+              <span className="note">
+                <Icon name="shield" />
+                密钥仅创建时显示一次，之后只能吊销重发
+              </span>
+            )}
+            {hasMore ? (
+              <Button
+                variant="sm"
+                onClick={loadMore}
+                disabled={loadingMore}
+                title={`游标分页每批 100 枚，已加载 ${tokens.length} 枚`}
+              >
+                {loadingMore ? '加载中…' : '加载下一批'}
+              </Button>
+            ) : null}
+          </>
         }
         columns={columns}
         rows={matched}
@@ -353,21 +429,48 @@ export function ApiIntegrationPage() {
         state={listState}
         empty={
           hasFilter ? (
-            <EmptyState
-              icon="filter"
-              title="没有符合条件的记录"
-              desc="换个关键词试试，或清除筛选条件。"
-              actions={
-                <Button
-                  onClick={() => {
-                    setKeyword('');
-                    setFilter('all');
-                  }}
-                >
-                  清除筛选
-                </Button>
-              }
-            />
+            hasMore ? (
+              /*
+                关键分支：本批没命中，但**后面还有批**。以前这里直接说「没有符合条件的记录」，
+                等于告诉用户「这枚密钥不存在」—— 实际它在下一批里，且当时没有任何入口能翻过去。
+              */
+              <EmptyState
+                icon="filter"
+                title={`已加载的 ${tokens.length} 枚里没有符合条件的密钥`}
+                desc="密钥是游标分页，每次只取 100 枚；更早的还没加载，目标可能在里面。"
+                actions={
+                  <>
+                    <Button variant="pri" onClick={loadMore} disabled={loadingMore}>
+                      {loadingMore ? '正在加载…' : '加载下一批继续找'}
+                    </Button>
+                    <Button
+                      onClick={() => {
+                        setKeyword('');
+                        setFilter('all');
+                      }}
+                    >
+                      清除筛选
+                    </Button>
+                  </>
+                }
+              />
+            ) : (
+              <EmptyState
+                icon="filter"
+                title="没有符合条件的记录"
+                desc={`已加载全部 ${tokens.length} 枚，其中没有${keyword.trim() ? `匹配「${keyword.trim()}」` : '符合当前状态筛选'}的密钥。`}
+                actions={
+                  <Button
+                    onClick={() => {
+                      setKeyword('');
+                      setFilter('all');
+                    }}
+                  >
+                    清除筛选
+                  </Button>
+                }
+              />
+            )
           ) : (
             <EmptyState
               title="还没有密钥"
@@ -388,7 +491,8 @@ export function ApiIntegrationPage() {
         }
         footerLeft={
           // 一整串插值：稿子 `tableCard()` 的页脚是单文本节点「共 N 条」。
-          `共 ${matched.length} 条${hasMore ? '（仅显示最近 100 枚）' : ''}`
+          // 还有未加载的批时必须说清「这是已加载范围内的条数」，否则「共 3 条」会被读成全量。
+          `共 ${matched.length} 条${hasMore ? `（已加载 ${tokens.length} 枚，还有更早的未加载）` : ''}`
         }
       />
 

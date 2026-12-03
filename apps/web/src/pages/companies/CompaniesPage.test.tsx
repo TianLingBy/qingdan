@@ -142,25 +142,32 @@ describe('操作日志页（#144）', () => {
 describe('API 与集成页（#144）', () => {
   it('渲染 Token 行与接口契约真源、一次性密钥口径', () => {
     const html = render(<ApiIntegrationPage />, (client) => {
+      // 密钥列表是游标分页（`useInfiniteQuery`），缓存形状 `{pages, pageParams}`；
+      // 2026-12-02 起从「一次 limit:100」改成可续批，种子数据要跟着换形状。
       client.setQueryData(['admin', 'api-tokens'], {
-        items: [
+        pages: [
           {
-            id: 'tok1',
-            tenantId: 't1',
-            employeeId: 'e1',
-            name: 'AI 助手',
-            scope: [{ domain: 'product', actions: ['read'] }],
-            expiresAt: null,
-            ipAllowlist: [],
-            lastUsedAt: null,
-            status: 'active',
-            version: 1,
-            createdBy: 'e1',
-            revokedAt: null,
-            createdAt: '2026-11-09T00:00:00.000Z',
+            items: [
+              {
+                id: 'tok1',
+                tenantId: 't1',
+                employeeId: 'e1',
+                name: 'AI 助手',
+                scope: [{ domain: 'product', actions: ['read'] }],
+                expiresAt: null,
+                ipAllowlist: [],
+                lastUsedAt: null,
+                status: 'active',
+                version: 1,
+                createdBy: 'e1',
+                revokedAt: null,
+                createdAt: '2026-11-09T00:00:00.000Z',
+              },
+            ],
+            nextCursor: null,
           },
         ],
-        nextCursor: null,
+        pageParams: [null],
       });
       client.setQueryData(['me'], {
         employeeId: 'e1',
