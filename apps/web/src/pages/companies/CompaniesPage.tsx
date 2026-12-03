@@ -11,6 +11,29 @@ import { describeWriteError, isStaleVersionError } from '../../lib/write-error';
 import { Alert, Button, EmptyState, ErrorState, FormModal, ListPage, Status, type Column } from '../../ui';
 import { authApi, authKeys } from '../auth/auth-api';
 
+/** 改名弹窗里正在编辑的那一行。 */
+export type CompanyEdit = { id: string; code: string; name: string; version: number };
+
+/**
+ * 409/428 之后怎么接着改（#565）。
+ *
+ * 只接上服务端的 `version`，**不动用户刚敲的名字**：旧写法把 `name` 一起换成服务端现值，
+ * 用户输入被静默丢掉，再点保存等于把别人的改动又改回去（`#565` 报的就是这个）。
+ * 同时把服务端现名念出来，让用户自己判断要不要覆盖。
+ */
+export function resolveRenameConflict(
+  current: CompanyEdit,
+  latest: Pick<Company, 'id' | 'code' | 'name' | 'version'>,
+): { editing: CompanyEdit; message: string } {
+  const sameName = latest.name === current.name;
+  return {
+    editing: { id: latest.id, code: latest.code, name: current.name, version: latest.version },
+    message: sameName
+      ? `这家公司刚被别人改过，已取回最新版本（v${latest.version}），核对后再点保存。`
+      : `这家公司刚被别人改过，服务端现名「${latest.name}」。已取回最新版本（v${latest.version}），你输入的名字保留着，确认后再点保存。`,
+  };
+}
+
 /**
  * 公司管理页（组织 · 公司主体，#144；v3.0 重做 #434）。
  *
@@ -44,7 +67,7 @@ export function CompaniesPage() {
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ id: string; code: string; name: string; version: number } | null>(null);
+  const [editing, setEditing] = useState<CompanyEdit | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -74,13 +97,14 @@ export function CompaniesPage() {
     },
     onError: async (e) => {
       // 409/428 = 手里这个 version 过期了。关掉重开还是同一个错，所以直接取回最新版本接上，
-      // 让人「核对后再点一次保存」就能过（D60 强制 If-Match）。
+      // 让人「核对后再点一次保存」就能过（D60 强制 If-Match）；用户已输入的名字保留（#565）。
       if (isStaleVersionError(e) && editing) {
         const fresh = await listQuery.refetch();
         const latest = fresh.data?.items.find((item) => item.id === editing.id);
         if (latest) {
-          setEditing({ id: latest.id, code: latest.code, name: latest.name, version: latest.version });
-          setEditError(`这家公司刚被别人改过，已取回最新版本（v${latest.version}），核对后再点保存。`);
+          const next = resolveRenameConflict(editing, latest);
+          setEditing(next.editing);
+          setEditError(next.message);
           return;
         }
       }
