@@ -115,6 +115,15 @@
   - **撤回成本**：把这两处调用换回 `formatMoney` 即可，不涉及样式与契约。
   - **若财务要求一律两位**：这是 A，删掉 `formatMoneyCompact` 与两处调用即可，
     单测里有对应的 4 条断言（`purchase-api.test.ts`「列表口径」describe）一并删。
+- **补记（2026-12-02）**：B 已经扩到**全部照搬页**——加工 B / 销售 E / 内贸 N / 结算 C
+  四页的金额列与合计行、以及利润报表的 KPI 与月度表，全部走 `formatMoneyCompact`。
+  「哪些页用 compact」这个问题因此有了明确答案：**列表与报表用 compact，详情面板用两位**，
+  与稿子 `money()` / `money2()` 的分工一致。
+- **补记二（2026-12-02，负号）**：稿子 `money()` 的负号是 `−¥`（U+2212），
+  不是 ASCII 连字符。此前六页只有正数，这个差异没暴露；利润报表（毛利可负）是第一次。
+  新增 `formatMoneySigned()`（同文件，= `formatMoneyCompact` + 负号归一），
+  只在报表页用。**不要**改 `formatMoneyCompact` 本身——那会连带改掉 A/B/E/N/C 五页的
+  文本叶子，而它们已经过第 7 关。
 
 ---
 
