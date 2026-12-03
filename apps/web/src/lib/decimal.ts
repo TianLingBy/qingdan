@@ -124,8 +124,18 @@ export function formatMoneyCompact(value: string | null, currency = '¥'): strin
   return `${negative ? '-' : ''}${currency}${grouped}${decimals ? `.${decimals}` : ''}`;
 }
 
-/** 数量展示：整数不带小数点，带小数保留原样（去尾零）。 */
-export function formatQty(value: string): string {
+/**
+ * 带符号金额（稿子 `money()` 的写法，`design/v3.0/index.html:1016`）：负数写作 `−¥`，
+ * 用的是 U+2212（真正的减号），不是 ASCII 连字符 `-`。
+ *
+ * 列表页此前只渲染正数，`formatMoneyCompact` 里那个 `-` 一直没暴露出来；
+ * 利润报表是两个符号第一次同台的地方（毛利可负），差一个码位 `ui:dom` 就报差异。
+ */
+export function formatMoneySigned(value: string | null, currency = '¥'): string {
+  return formatMoneyCompact(value, currency).replace(/^-/, '\u2212');
+}
+
+/** 数量展示：整数不带小数点，带小数保留原样（去尾零）。 */export function formatQty(value: string): string {
   return value.includes('.') ? value.replace(/0+$/, '').replace(/\.$/, '') : value;
 }
 

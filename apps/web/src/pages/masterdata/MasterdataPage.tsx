@@ -20,6 +20,7 @@ import { Icon } from '../../components/icons/Icon';
 import { allows, type ScopeAction } from '../../lib/access';
 import { useCompanyLabel } from '../../lib/company-directory';
 import { resolveListState } from '../../lib/list-state';
+import { Alert, Button, ListPage, Select, Tag, type Column as UiColumn } from '../../ui';
 import { ContactDrawer } from './ContactDrawer';
 import { contactsApi, type ContactKind, type ContactSummaryRow } from './contacts-api';
 import {
@@ -67,37 +68,48 @@ const SEARCH_PLACEHOLDER: Record<MasterdataKind, string> = {
   processors: '搜索编号、名称、对接人…',
 };
 
-interface Column {
+/** 列身份：决定这一列画什么（label 只负责表头文字，不参与分派）。 */
+type ColumnKey = 'no' | 'name' | 'spec' | 'price' | 'contact' | 'gap';
+
+interface ColumnSpec {
+  readonly key: ColumnKey;
   readonly label: string;
   /** 数字 / 金额列：表头与单元格都右对齐（稿子 `th.r`）。 */
   readonly right?: boolean;
+  /** `key: 'gap'` 时用来说明「后端列表没这个字段」，作为占位 `—` 的 title。 */
+  readonly gap?: keyof typeof GAP_TITLE;
 }
 
 /**
  * 表头逐字照抄 `design/v3.0/index.html` 的四个 `simple()` 定义，
  * 与 `tools/ui-parity/anchors.json` 完全一致（机器验收以它为锚点）。
  */
-const COLUMNS: Record<MasterdataKind, readonly Column[]> = {
-  products: [{ label: '编号' }, { label: '名称' }, { label: '规格' }, { label: '参考价', right: true }],
+const COLUMNS: Record<MasterdataKind, readonly ColumnSpec[]> = {
+  products: [
+    { key: 'no', label: '编号' },
+    { key: 'name', label: '名称' },
+    { key: 'spec', label: '规格' },
+    { key: 'price', label: '参考价', right: true },
+  ],
   customers: [
-    { label: '编号' },
-    { label: '名称' },
-    { label: '对接人' },
-    { label: '价目' },
-    { label: '历史销售', right: true },
+    { key: 'no', label: '编号' },
+    { key: 'name', label: '名称' },
+    { key: 'contact', label: '对接人' },
+    { key: 'gap', label: '价目', gap: 'priceList' },
+    { key: 'gap', label: '历史销售', right: true, gap: 'histSales' },
   ],
   suppliers: [
-    { label: '编号' },
-    { label: '名称' },
-    { label: '对接人' },
-    { label: '历史采购', right: true },
+    { key: 'no', label: '编号' },
+    { key: 'name', label: '名称' },
+    { key: 'contact', label: '对接人' },
+    { key: 'gap', label: '历史采购', right: true, gap: 'histPurchase' },
   ],
   processors: [
-    { label: '编号' },
-    { label: '名称' },
-    { label: '对接人' },
-    { label: '加工单', right: true },
-    { label: '报价', right: true },
+    { key: 'no', label: '编号' },
+    { key: 'name', label: '名称' },
+    { key: 'contact', label: '对接人' },
+    { key: 'gap', label: '加工单', right: true, gap: 'histProcessing' },
+    { key: 'gap', label: '报价', right: true, gap: 'quotes' },
   ],
 };
 
@@ -116,6 +128,14 @@ const GAP_TITLE = {
   quotes:
     '报价条数只有 GET /processor-quotes?processorId=，列表接口不返回；口径待负责人定（#432）。点开行可在详情里看',
 } as const;
+
+/** 页脚走的是稿子 `tableCard()` 的 `foot` 原文（各页不同，别统一改写成一句话）。 */
+const DETAIL_HINT: Record<MasterdataKind, string> = {
+  products: '点击行查看详情与关联批次',
+  customers: '点击行查看对接人与消费流水',
+  suppliers: '点击行查看对接人',
+  processors: '点击行查看报价与对接人',
+};
 
 interface FormState {
   companyId: string;
@@ -1137,7 +1157,6 @@ export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
     isEmpty: rows.length === 0,
   });
   const columns = COLUMNS[kind];
-  const columnCount = columns.length;
   const filtered = keyword.length > 0 || companyId.length > 0;
 
   /** 对接人单元格：四页同构（客户 / 供应商 / 加工厂都有 contactName，商品没有该列）。 */
@@ -1146,10 +1165,9 @@ export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
     return name === null || name.length === 0 ? (
       <span className="cell-none">—</span>
     ) : (
-      <span className="tag primary">
-        <Icon name="star" size={11} />
+      <Tag tone="primary" icon="star">
         {name}
-      </span>
+      </Tag>
     );
   };
   const gapCell = (title: string) => (
@@ -1158,206 +1176,143 @@ export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
     </span>
   );
 
+  /** 单元格：按列身份分派（四页列序不同，但同一列的计算口径一致）。 */
+  const cellFor = (column: ColumnSpec, item: MasterdataItem) => {
+    switch (column.key) {
+      case 'no':
+        return readNumber(item, kind) ?? '—';
+      case 'name':
+        return <b>{item.name}</b>;
+      case 'spec':
+        return kind === 'products' && 'specification' in item ? (item.specification ?? '—') : '—';
+      case 'price':
+        // #432 必做点 6：没有 view_price 时金额显示「—」（与稿子 `money()` 同口径），
+        // 原因放 title，不用长句撑爆 4 列里的钱列。
+        return 'defaultSalePrice' in item && item.defaultSalePrice !== null
+          ? `¥${item.defaultSalePrice}`
+          : gapCell(formatPrice(null));
+      case 'contact':
+        return contactCell(item);
+      default:
+        return gapCell(GAP_TITLE[column.gap ?? 'priceList']);
+    }
+  };
+
+  const uiColumns: UiColumn<MasterdataItem>[] = columns.map((column) => ({
+    key: `${column.key}-${column.label}`,
+    title: column.label,
+    align: column.right ? 'right' : undefined,
+    mono: column.key === 'no',
+    render: (item) => cellFor(column, item),
+  }));
+
   return (
-    <section className="page-body">
-      {/* 页头（稿子 `head()`：h1 + 副标题 + 右上动作） */}
-      <div className="p-head">
-        <div>
-          <h1>{copy.title}</h1>
-          <p className="sub">{copy.description}</p>
-        </div>
-        <button
-          type="button"
-          onClick={beginCreate}
-          disabled={!canCreate}
-          title={canCreate ? allowTitle('新建', domain, 'create') : denyTitle(domain, 'create')}
-          className="btn pri"
-        >
-          <Icon name="check" size={14} />新建{copy.singular}
-        </button>
-      </div>
-
-      {/* 工具条：稿子 `.tools` 里只有搜索框；公司下拉是 repo 既有的多公司隔离入口，排在其后 */}
-      <div className="toolbar">
-        <input
-          type="search"
-          value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
-          placeholder={SEARCH_PLACEHOLDER[kind]}
-          aria-label={`搜索${copy.title}`}
-          className="search"
-        />
-        {/* 公司筛选：`*ListQuerySchema` 都有 companyId 参数，后端已支持。 */}
-        {companyIds.length > 1 && (
-          <select
+    <ListPage<MasterdataItem>
+      title={copy.title}
+      subtitle={copy.description}
+      actions={[
+        {
+          label: `新建${copy.singular}`,
+          variant: 'pri',
+          icon: 'check',
+          need: `${domain}.create`,
+          onClick: beginCreate,
+          // 无权限时不藏按钮：置灰 + title 写明缺哪个 scope（必做点 1）
+          title: canCreate ? allowTitle('新建', domain, 'create') : denyTitle(domain, 'create'),
+        },
+      ]}
+      allows={(need) => allows(me.data?.scope, domain, need.split('.').pop() as ScopeAction)}
+      search={{ placeholder: SEARCH_PLACEHOLDER[kind], value: keyword, onChange: setKeyword }}
+      extra={
+        // 公司筛选：`*ListQuerySchema` 都有 companyId 参数，后端已支持；只有一家公司时不画。
+        companyIds.length > 1 ? (
+          <Select
             value={companyId}
-            onChange={(event) => setCompanyId(event.target.value)}
-            aria-label="按公司筛选"
-            className="sel"
-          >
-            <option value="">全部公司</option>
-            {companyIds.map((id) => (
-              <option key={id} value={id} title={id}>
-                {companyLabel(id)}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-
-      {formOpen && (
-        <EntityForm
-          kind={kind}
-          form={form}
-          editing={editing}
-          companyIds={companyIds}
-          companyLabel={companyLabel}
-          canViewPrice={canViewPrice}
-          busy={save.isPending}
-          issues={issues}
-          domain={domain}
-          onChange={(field, value) => setForm((current) => ({ ...current, [field]: value }))}
-          onSubmit={(event) => {
-            event.preventDefault();
-            save.mutate();
-          }}
-          onCancel={() => {
-            setFormOpen(false);
-            setEditing(null);
-            save.reset();
-          }}
-        />
-      )}
-
-      {save.error && issues.length === 0 && (
-        <p className="alert alert-bad">{errorText(save.error)}</p>
-      )}
-      {disable.error && <p className="alert alert-bad">{deleteErrorText(disable.error)}</p>}
-
-      {/*
-        列表区（稿子 `tableCard()`）。四态由容器与 tbody 上的 `data-state` 驱动，
-        **不写 JSX 分支**：`app-v013.css` 的 `tbody[data-state] > tr.st-tr.st-*` 负责显隐，
-        表头宽度不随状态变。数据行只带 `r-row click`（稿子点行开详情），**不要带 `st-tr`**（#337）。
-      */}
-      <div className="card list-card" data-state={listState}>
-        <div className="tw">
-          <table>
-            <thead>
-              <tr>
-                {columns.map((column) => (
-                  <th key={column.label} className={column.right ? 'r' : undefined}>
-                    {column.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody data-state={listState}>
-              <tr className="st-tr st-loading">
-                <td colSpan={columnCount}>
-                  <ListLoading label={`正在加载${copy.title}…`} rows={4} />
-                </td>
-              </tr>
-              <tr className="st-tr st-error">
-                <td colSpan={columnCount}>
-                  <ListError
-                    title={`${copy.title}加载失败`}
-                    error={list.error ?? null}
-                    onRetry={() => void list.refetch()}
-                  />
-                </td>
-              </tr>
-              <tr className="st-tr st-empty">
-                <td colSpan={columnCount}>
-                  <ListEmpty
-                    title={filtered ? '没有符合条件的记录' : copy.empty.title}
-                    hint={filtered ? '换个关键词，或清除筛选条件。' : copy.empty.hint}
-                  />
-                </td>
-              </tr>
-              {rows.map((item) => (
-                <tr
-                  key={item.id}
-                  className="r-row click"
-                  tabIndex={0}
-                  aria-label={`查看${item.name}详情`}
-                  onClick={() => setDetail(item)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      setDetail(item);
-                    }
-                  }}
-                >
-                  <td className="mono">{readNumber(item, kind) ?? '—'}</td>
-                  <td>
-                    <b>{item.name}</b>
-                  </td>
-                  {kind === 'products' && 'specification' in item ? (
-                    <>
-                      <td>{item.specification ?? '—'}</td>
-                      <td className="r num">
-                        {/* #432 必做点 6：没有 view_price 时金额显示「—」（与稿子 `money()` 同口径），
-                            原因放 title，不用长句撑爆 4 列里的钱列。 */}
-                        {item.defaultSalePrice === null ? (
-                          <span className="cell-none" title={formatPrice(null)}>
-                            —
-                          </span>
-                        ) : (
-                          `¥${item.defaultSalePrice}`
-                        )}
-                      </td>
-                    </>
-                  ) : kind === 'customers' ? (
-                    <>
-                      <td>{contactCell(item)}</td>
-                      <td>{gapCell(GAP_TITLE.priceList)}</td>
-                      <td className="r num">{gapCell(GAP_TITLE.histSales)}</td>
-                    </>
-                  ) : kind === 'suppliers' ? (
-                    <>
-                      <td>{contactCell(item)}</td>
-                      <td className="r num">{gapCell(GAP_TITLE.histPurchase)}</td>
-                    </>
-                  ) : (
-                    <>
-                      <td>{contactCell(item)}</td>
-                      <td className="r num">{gapCell(GAP_TITLE.histProcessing)}</td>
-                      <td className="r num">{gapCell(GAP_TITLE.quotes)}</td>
-                    </>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/*
-          页脚条（稿子 `.tf`：左汇总、右分页）。
-          分页用共享的 `BatchPager`：主数据是 `PageQuerySchema` 游标分页、后端不返回 total，
-          所以画「上一批 / 第 N 批 / 下一批」，不编「共 N 条」与页码（TODO #341）。
-          `.list-card` 在非 filled 态会自动收起右侧分页（`app-v30.css`）。
-        */}
-        <div className="tf">
-          <span>本页 {rows.length} 条</span>
-          <BatchPager
-            batch={pageIndex + 1}
-            hasPrev={pageIndex > 0}
-            hasNext={nextCursor !== null}
-            onPrev={() => setPageIndex((index) => Math.max(0, index - 1))}
-            onNext={() => {
-              if (!nextCursor) return;
-              setCursors((items) => [...items.slice(0, pageIndex + 1), nextCursor]);
-              setPageIndex((index) => index + 1);
-            }}
-            label={`翻${copy.title}`}
+            onChange={setCompanyId}
+            options={[
+              { value: '', label: '全部公司' },
+              ...companyIds.map((id) => ({ value: id, label: companyLabel(id) })),
+            ]}
           />
-        </div>
-      </div>
+        ) : undefined
+      }
+      columns={uiColumns}
+      rows={rows}
+      rowKey={(item) => item.id}
+      onRowClick={(item) => setDetail(item)}
+      state={listState}
+      empty={
+        filtered ? (
+          <ListEmpty
+            title="没有符合条件的记录"
+            hint="换个关键词，或清除筛选条件。"
+            icon="filter"
+            action={
+              <Button
+                onClick={() => {
+                  setKeyword('');
+                  setCompanyId('');
+                }}
+              >
+                清除筛选
+              </Button>
+            }
+          />
+        ) : (
+          <ListEmpty title={copy.empty.title} hint={copy.empty.hint} />
+        )
+      }
+      onRetry={() => void list.refetch()}
+      /*
+        页脚：稿子 `tableCard()` 是「共 N 条 · <foot>」。主数据是游标分页、拿不到 total，
+        所以只有确实没有下一批时才敢写「共」。
+      */
+      footerLeft={`${nextCursor === null ? '共' : '本页'} ${rows.length} 条 · ${DETAIL_HINT[kind]}`}
+      footerRight={
+        <BatchPager
+          batch={pageIndex + 1}
+          hasPrev={pageIndex > 0}
+          hasNext={nextCursor !== null}
+          onPrev={() => setPageIndex((index) => Math.max(0, index - 1))}
+          onNext={() => {
+            if (!nextCursor) return;
+            setCursors((items) => [...items.slice(0, pageIndex + 1), nextCursor]);
+            setPageIndex((index) => index + 1);
+          }}
+          label={`翻${copy.title}`}
+        />
+      }
+      beforeCard={
+        <>
+          {formOpen && (
+            <EntityForm
+              kind={kind}
+              form={form}
+              editing={editing}
+              companyIds={companyIds}
+              companyLabel={companyLabel}
+              canViewPrice={canViewPrice}
+              busy={save.isPending}
+              issues={issues}
+              domain={domain}
+              onChange={(field, value) => setForm((current) => ({ ...current, [field]: value }))}
+              onSubmit={(event) => {
+                event.preventDefault();
+                save.mutate();
+              }}
+              onCancel={() => {
+                setFormOpen(false);
+                setEditing(null);
+                save.reset();
+              }}
+            />
+          )}
 
-      <p className="detail-why">
-        点击行查看详情{kind === 'processors' ? '、报价与对接人' : '与对接人'}。
-      </p>
-
+          {save.error && issues.length === 0 && <Alert kind="bad">{errorText(save.error)}</Alert>}
+          {disable.error && <Alert kind="bad">{deleteErrorText(disable.error)}</Alert>}
+        </>
+      }
+    >
       {detail && (
         <MasterDetail
           kind={kind}
@@ -1373,7 +1328,7 @@ export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
           onClose={() => setDetail(null)}
         />
       )}
-    </section>
+    </ListPage>
   );
 }
 

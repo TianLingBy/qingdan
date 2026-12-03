@@ -43,8 +43,29 @@ export function PageHeader({ title, subtitle, actions = [], allows }: PageHeader
   );
 }
 
-export function Card({ children }: { readonly children: ReactNode }) {
-  return <div className="card">{children}</div>;
+export interface CardProps {
+  readonly children: ReactNode;
+  /**
+   * 追加类名（如列表卡片要的 `list-card`）。
+   *
+   * 为什么必须有这个口子：`.list-card` 不是装饰，它带着表头粘性、首末列内边距、
+   * `.list-card:not([data-state="filled"]) .tf .pager{display:none}` 等一整组规则；
+   * 骨架只画 `div.card` 的话，列表页拿不到这些，第 7 关（ui:dom）也会因为没有
+   * `div.card.list-card` 这个节点直接对不上。
+   */
+  readonly className?: string;
+  /** 稿子把 `data-state` 同时挂在卡片上（另一种是挂 tbody），列表卡片两处都挂。 */
+  readonly dataState?: 'filled' | 'empty' | 'loading' | 'error';
+}
+
+export function Card({ children, className, dataState }: CardProps) {
+  return (
+    // 注意属性名必须写成 `'data-state'`：写成 `dataState={...}` 时 React 会把驼峰名
+    // 原样输出成 `dataState="filled"`，CSS 的 `[data-state]` 一条也匹配不上。
+    <div className={['card', className].filter(Boolean).join(' ')} {...(dataState ? { 'data-state': dataState } : {})}>
+      {children}
+    </div>
+  );
 }
 
 export interface CardHeaderProps {
@@ -93,7 +114,7 @@ export function Table<T>({ columns, rows, rowKey, onRowClick, state = 'filled' }
         <tbody>
           {state === 'filled' &&
             rows.map((row) => (
-              <tr key={rowKey(row)} className={onRowClick ? 'r-row' : undefined} onClick={onRowClick ? () => onRowClick(row) : undefined}>
+              <tr key={rowKey(row)} className={onRowClick ? 'r-row click' : undefined} onClick={onRowClick ? () => onRowClick(row) : undefined}>
                 {columns.map((column) => (
                   <td key={column.key} className={[column.align === 'right' ? 'r' : '', column.mono ? 'mono' : ''].filter(Boolean).join(' ') || undefined}>
                     {column.render(row)}
