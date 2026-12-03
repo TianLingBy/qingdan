@@ -82,7 +82,7 @@ export function ChipGroup({ children }: ChipGroupProps) {
   return <div className="chips">{children}</div>;
 }
 
-export type StatusKind = 'now' | 'transit' | 'ok' | 'warn' | 'bad' | 'low' | 'idle';
+export type StatusKind = 'now' | 'transit' | 'ok' | 'warn' | 'bad' | 'low' | 'idle' | 'cancel';
 
 export interface StatusProps {
   readonly children: ReactNode;
