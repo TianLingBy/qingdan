@@ -12,6 +12,7 @@ import {
   TrendBars,
 } from '../../components/ReportChrome';
 import { TableFooter, TableRow, TableScroll } from '../../components/TableChrome';
+import { useActiveCompany } from '../../layouts/company-switcher';
 import {
   compareDecimal,
   formatMoneySigned,
@@ -87,6 +88,46 @@ export interface ReportMonthRow extends MonthWindow {
 }
 
 /**
+ * 每个月要发的查询条件 —— **当前公司必须在这里落地**。
+ *
+ * 2026-12-02 验收打回的第一条：顶栏切到甲公司，报表仍按全部公司汇总，
+ * 既没有新请求、查询里也没有 `companyIds`。原因就是这一页从来没读过顶栏的当前公司。
+ * 现在公司进 `filters` → 既是请求参数（`profit-report-api` 把 `companyId` 翻成
+ * `companyIds: [id]`），也是 react-query 的缓存键（`profitReportQueryKeys.report(filters)`），
+ * 所以切公司必然换 key、必然重新取数，不会拿「全部公司」的旧结果冒充。
+ *
+ * `companyId` 传 `''` 表示「全部公司」：不传 `companyIds`，后端按调用者可见范围汇总。
+ */
+export function monthFilters(
+  windows: readonly MonthWindow[],
+  companyId: string,
+): readonly ProfitReportFilters[] {
+  return windows.map((window) => ({
+    periodStart: window.periodStart,
+    periodEnd: window.periodEnd,
+    companyId: companyId === '' ? undefined : companyId,
+  }));
+}
+
+/** 这一行到底有没有结算单：0 张的月份不是「已结算 ¥0」，是「这个月没单」。 */
+function settledCountOf(row: ReportMonthRow): number {
+  return row.report?.settledOrderCount ?? 0;
+}
+
+/**
+ * 顶栏选中的公司要不要采用：**只认授权集里有的**。
+ *
+ * sessionStorage 里可能留着上一会话 / 别人的公司 id（`qingdan.activeCompanyId`），
+ * 直接发出去等于让前端把口径扩到没授权的公司。不在 `me.companyIds` 里就当「全部公司」。
+ */
+export function effectiveCompanyId(
+  stored: string,
+  authorizedCompanies: readonly string[],
+): string {
+  return stored !== '' && authorizedCompanies.includes(stored) ? stored : '';
+}
+
+/**
  * 金额统一走列表口径（D9-B：稿子 `money()` 不补尾零）+ 稿子的负号写法（U+2212）。
  * 报表页是全站第一处「负数金额」，符号不是 ASCII 连字符这件事在这里才第一次有影响。
  */
@@ -122,17 +163,26 @@ export function ProfitReportView({
 }: ProfitReportViewProps) {
   const periodLabel = PERIODS.find((item) => item.value === period)?.label ?? '近 6 个月';
 
+  /*
+  2026-12-02 验收打回的第二条：`settledOrderCount` 全是 0 时，页面照样给每个月画一行
+  「已结算」—— 那是把「这个月一张结算单都没有」说成了「这个月已结算、毛利 ¥0」。
+  现在只认**该月实际结算单数**：0 张的月份进「无结算」、金额画「—」，
+  并且整个期间一张都没有时，走面板页空态（不是六行假数据）。
+  */
+  const settledRows = rows.filter((row) => settledCountOf(row) > 0);
+  const settledCount = settledRows.reduce((sum, row) => sum + settledCountOf(row), 0);
+
   // 序列按月份升序传入（柱状图从左到右是时间），表格照稿子**倒序**（最新月在上）。
-  const gross = rows.map((row) => row.report?.grossProfit ?? null);
+  // KPI 只统计**有结算单**的月份：没有单的月份参与平均/合计只会稀释真实口径。
+  const gross = settledRows.map((row) => row.report?.grossProfit ?? null);
   const totalGross = sumOrNull(gross);
-  const totalNet = sumOrNull(rows.map((row) => row.report?.netProfit ?? null));
-  const totalLoss = sumOrNull(rows.map((row) => row.report?.fullLossAmount ?? null));
-  const settledCount = rows.reduce((sum, row) => sum + (row.report?.settledOrderCount ?? 0), 0);
+  const totalNet = sumOrNull(settledRows.map((row) => row.report?.netProfit ?? null));
+  const totalLoss = sumOrNull(settledRows.map((row) => row.report?.fullLossAmount ?? null));
   const negatives = gross.filter((value) => value !== null && isNegativeDecimal(value)).length;
 
   /** 最好 / 最差月份只比较非空金额；全脱敏时两者都是 `null`。 */
   const ranked = gross
-    .map((value, index) => ({ value, row: rows[index]! }))
+    .map((value, index) => ({ value, row: settledRows[index]! }))
     .filter((item): item is { value: string; row: ReportMonthRow } => item.value !== null)
     .sort((left, right) => compareDecimal(left.value, right.value));
   const worst = ranked[0] ?? null;
@@ -205,7 +255,8 @@ export function ProfitReportView({
                 <TrendBars
                   items={rows.map((row) => ({
                     label: row.label,
-                    value: row.report?.grossProfit ?? null,
+                    // 无结算的月份不落柱子：0 高的柱子看着像「毛利为 0」。
+                    value: settledCountOf(row) > 0 ? (row.report?.grossProfit ?? null) : null,
                   }))}
                 />
               </div>
@@ -228,7 +279,9 @@ export function ProfitReportView({
                     </thead>
                     <tbody data-state={rows.length > 0 ? 'filled' : 'empty'}>
                       {[...rows].reverse().map((row, index) => {
-                        const value = row.report?.grossProfit ?? null;
+                        const settled = settledCountOf(row);
+                        // 没有结算单的月份不画金额：`¥0` 会被读成「这个月结算了、毛利是 0」。
+                        const value = settled > 0 ? (row.report?.grossProfit ?? null) : null;
                         const negative = value !== null && isNegativeDecimal(value);
                         return (
                           <TableRow key={row.periodStart} index={index}>
@@ -239,9 +292,13 @@ export function ProfitReportView({
                               <SignedAmount value={value} />
                             </td>
                             <td>
-                              <span className={negative ? 'st bad' : 'st ok'}>
-                                {negative ? '负毛利' : '已结算'}
-                              </span>
+                              {settled === 0 ? (
+                                <span className="st idle">无结算</span>
+                              ) : (
+                                <span className={negative ? 'st bad' : 'st ok'}>
+                                  {negative ? '负毛利' : '已结算'}
+                                </span>
+                              )}
                             </td>
                           </TableRow>
                         );
@@ -309,21 +366,28 @@ export function ProfitReportPage() {
       (entry) => entry.domain === 'profit_report' && entry.actions.includes('view_price'),
     ) ?? false;
 
+  /**
+   * 顶栏「当前公司」必须进报表查询（2026-12-02 验收打回的第一条）。
+   *
+   * 两道校验，缺一不可：
+   * - `companyId` 只在 `me.companyIds`（授权集）里才采用 —— sessionStorage 里可能留着
+   *   上一会话/别人选过的公司 id，直接发出去等于让前端扩大口径；
+   * - `''` 表示「全部公司」，不传 `companyIds`（后端按调用者可见范围汇总）。
+   */
+  const activeCompany = useActiveCompany();
+  const companyIds = me.data?.companyIds ?? [];
+  const companyId = effectiveCompanyId(activeCompany.companyId, companyIds);
+
   // `new Date()` 只在挂载时取一次：翻页/刷新不该让「近 6 个月」在月边界上抖。
   const windows = useMemo(() => monthWindows(new Date(), period), [period]);
+  const filters = useMemo(() => monthFilters(windows, companyId), [windows, companyId]);
   const reports = useQueries({
-    queries: windows.map((window) => {
-      const filters: ProfitReportFilters = {
-        periodStart: window.periodStart,
-        periodEnd: window.periodEnd,
-      };
-      return {
-        queryKey: profitReportQueryKeys.report(filters),
-        queryFn: () => profitReportApi.get(filters),
-        // 没有看价权限时后端一律回 null，请求纯属浪费；脱敏卡片不需要任何数据。
-        enabled: canViewPrice,
-      };
-    }),
+    queries: filters.map((filter) => ({
+      queryKey: profitReportQueryKeys.report(filter),
+      queryFn: () => profitReportApi.get(filter),
+      // 没有看价权限时后端一律回 null，请求纯属浪费；脱敏卡片不需要任何数据。
+      enabled: canViewPrice,
+    })),
   });
 
   const rows: readonly ReportMonthRow[] = windows.map((window, index) => ({
@@ -331,10 +395,14 @@ export function ProfitReportPage() {
     report: reports[index]?.data ?? null,
   }));
 
+  // 一张结算单都没有的期间 = 空态，不是「六行已结算 ¥0」（2026-12-02 打回的第二条）。
+  const settledTotal = rows.reduce((sum, row) => sum + settledCountOf(row), 0);
+
   const state = resolveListState({
     isPending: canViewPrice && reports.some((query) => query.isPending),
     hasError: reports.some((query) => query.isError),
-    isEmpty: rows.length === 0,
+    // 无看价权限时不取数，settledTotal 恒为 0 —— 那时该显示脱敏卡，不能当空态。
+    isEmpty: canViewPrice && settledTotal === 0,
   });
 
   const firstError = reports.find((query) => query.isError)?.error ?? null;

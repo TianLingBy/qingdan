@@ -4,14 +4,18 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../api/query';
 import { canAccessPage } from '../../lib/access';
+import { ActiveCompanyProvider } from '../../layouts/company-switcher';
 import { isImplementedPage } from '../../router/implemented';
 import { authKeys } from '../auth/auth-api';
 import {
+  effectiveCompanyId,
+  monthFilters,
   monthWindows,
   ProfitReportPage,
   ProfitReportView,
   type ReportMonthRow,
 } from './ProfitReportPage';
+import { profitReportQueryKeys } from './profit-report-api';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 
@@ -84,8 +88,7 @@ describe('monthWindows（期间 → 月份）', () => {
   });
 });
 
-describe('利润报表页（照稿子三段：KPI / 趋势 / 月度表）', () => {
-  it('页头有统计周期三档，默认选中「近 6 个月」', () => {
+describe('利润报表页（照稿子三段：KPI / 趋势 / 月度表）', () => {  it('页头有统计周期三档，默认选中「近 6 个月」', () => {
     const html = renderView();
 
     expect(html).toContain('利润报表');
@@ -163,7 +166,9 @@ describe('利润报表页（照稿子三段：KPI / 趋势 / 月度表）', () =
     });
     const html = renderToStaticMarkup(
       <QueryClientProvider client={client}>
-        <ProfitReportPage />
+        <ActiveCompanyProvider>
+          <ProfitReportPage />
+        </ActiveCompanyProvider>
       </QueryClientProvider>,
     );
 
@@ -171,5 +176,99 @@ describe('利润报表页（照稿子三段：KPI / 趋势 / 月度表）', () =
     expect(html).toContain('统计周期');
     expect(html).toContain('期间毛利合计');
     expect(html).not.toContain('金额已脱敏');
+  });
+});
+
+/**
+ * 2026-12-02 验收打回的两条，各留一组回归。
+ *
+ * 1. 顶栏切公司后报表没跟着切（请求既不是 6 次重复、也没有 companyIds）；
+ * 2. `settledOrderCount` 全是 0 时，六行都写着「已结算」。
+ */
+describe('利润报表：当前公司进查询（2026-12-02 复验）', () => {
+  const windows = monthWindows(new Date(2026, 11, 2), '3');
+
+  it('只有授权集里的公司才采用，别的一律按「全部公司」', () => {
+    expect(effectiveCompanyId(COMPANY_ID, [COMPANY_ID])).toBe(COMPANY_ID);
+    // sessionStorage 里残留别人/别的会话选的公司 → 不采用
+    expect(effectiveCompanyId('另一个公司', [COMPANY_ID])).toBe('');
+    // 没选公司 = 全部公司
+    expect(effectiveCompanyId('', [COMPANY_ID])).toBe('');
+  });
+
+  it('选了公司：每个月的 filters 都带 companyId', () => {
+    const filters = monthFilters(windows, COMPANY_ID);
+    expect(filters).toHaveLength(3);
+    expect(filters.every((filter) => filter.companyId === COMPANY_ID)).toBe(true);
+  });
+
+  it('换公司 = 换缓存键，不会拿「全部公司」的旧结果冒充', () => {
+    const all = monthFilters(windows, '');
+    const a = monthFilters(windows, COMPANY_ID);
+    const b = monthFilters(windows, '00000000-0000-4000-8000-000000000002');
+
+    expect(all[0]?.companyId).toBeUndefined();
+    expect(profitReportQueryKeys.report(all[0]!)).not.toEqual(
+      profitReportQueryKeys.report(a[0]!),
+    );
+    expect(profitReportQueryKeys.report(a[0]!)).not.toEqual(
+      profitReportQueryKeys.report(b[0]!),
+    );
+  });
+});
+
+describe('利润报表：零结算单不是「已结算」（2026-12-02 复验）', () => {
+  const zero = (label: string): ReportMonthRow => ({
+    ...rowOf(label, 2026, '0', '0', 0),
+  });
+
+  it('整段期间 0 张单：页面走空态，一个月都不说「已结算」', () => {
+    const html = renderView({ rows: [zero('10月'), zero('11月')], state: 'empty' });
+
+    expect(html).toContain('data-state="empty"');
+    expect(html).toContain('这段期间还没有已结算的 C 单');
+    expect(html).not.toContain('>已结算<');
+    // 没有结算单的月份连金额都不画（¥0 会被读成「结算了、毛利是 0」）
+    expect(html).not.toContain('¥0');
+  });
+
+  it('有的月份有单、有的没有：没单的那行写「无结算」', () => {
+    const html = renderView({ rows: [zero('10月'), rowOf('11月', 2026, '42600')] });
+
+    expect(html).toContain('无结算');
+    expect(html).toContain('已结算');
+    // KPI 只算有单的月份：合计就是 11 月那 42,600，没有被 10 月的 0 稀释
+    expect(html).toContain('¥42,600');
+    // 负毛利月份的分母仍按期间月份数（0 / 2 个月）
+    expect(html).toContain('0<small>/ 2 个月</small>');
+  });
+});
+
+describe('利润报表页：期间空态由结算单数决定（2026-12-02 复验）', () => {
+  it('六个月都回 settledOrderCount: 0 → 页面 data-state=empty', () => {
+    const client = createQueryClient();
+    client.setQueryData(authKeys.me, {
+      employeeId: 'employee-1',
+      tenantId: 't1',
+      displayName: '财务',
+      companyIds: [COMPANY_ID],
+      scope: [{ domain: 'profit_report', actions: ['read', 'view_price'] }],
+    });
+    // 页面用「挂载那一刻」的日期算月份，这里按同一口径种数据（全部公司 = 不传 companyId）
+    for (const filter of monthFilters(monthWindows(new Date(), '6'), '')) {
+      client.setQueryData(profitReportQueryKeys.report(filter), reportOf('0', '0', 0));
+    }
+
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <ActiveCompanyProvider>
+          <ProfitReportPage />
+        </ActiveCompanyProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(html).toContain('data-state="empty"');
+    expect(html).toContain('这段期间还没有已结算的 C 单');
+    expect(html).not.toContain('>已结算<');
   });
 });
