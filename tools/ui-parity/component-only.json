@@ -5,7 +5,7 @@
     "apps/web/src/pages/api-integration/ApiIntegrationPage.tsx": 7,
     "apps/web/src/pages/audit/AuditLogsPage.tsx": 0,
     "apps/web/src/pages/auth/LoginPage.tsx": 5,
-    "apps/web/src/pages/companies/CompaniesPage.tsx": 22,
+    "apps/web/src/pages/companies/CompaniesPage.tsx": 0,
     "apps/web/src/pages/employees/EmployeesPage.tsx": 13,
     "apps/web/src/pages/flow/FlowPage.tsx": 4,
     "apps/web/src/pages/internal-trades/InternalTradeOrdersPage.tsx": 36,
