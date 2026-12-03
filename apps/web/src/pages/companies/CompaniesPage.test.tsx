@@ -8,7 +8,7 @@ import { ActiveCompanyProvider } from '../../layouts/company-switcher';
 import { authKeys } from '../auth/auth-api';
 import { ApiIntegrationPage } from '../api-integration/ApiIntegrationPage';
 import { AuditLogsPage } from '../audit/AuditLogsPage';
-import { CompaniesPage, invalidateCompanyQueries } from './CompaniesPage';
+import { CompaniesPage, invalidateCompanyQueries, resolveRenameConflict } from './CompaniesPage';
 import { PermissionsPage } from '../permissions/PermissionsPage';
 
 /**
@@ -176,6 +176,30 @@ describe('公司管理页（#144）', () => {
     expect(spy).toHaveBeenCalledWith({ queryKey: ['admin', 'companies'] });
     expect(spy).toHaveBeenCalledWith({ queryKey: companyDirectoryQueryKey });
     expect(spy).toHaveBeenCalledWith({ queryKey: authKeys.me });
+  });
+});
+
+describe('改名 409（#565）', () => {
+  const EDITING = { id: COMPANY.id, code: COMPANY.code, name: '用户刚敲的新名', version: 2 };
+
+  it('取回最新版本时保留用户输入的名字，只换 version', () => {
+    const next = resolveRenameConflict(EDITING, { ...COMPANY, name: '别人改成的新名', version: 5 });
+    expect(next.editing.name).toBe('用户刚敲的新名');
+    expect(next.editing.version).toBe(5);
+    expect(next.editing.code).toBe(COMPANY.code);
+  });
+
+  it('提示里念出服务端现名，用户才知道要不要覆盖', () => {
+    const next = resolveRenameConflict(EDITING, { ...COMPANY, name: '别人改成的新名', version: 5 });
+    expect(next.message).toContain('别人改成的新名');
+    expect(next.message).toContain('v5');
+    expect(next.message).toContain('你输入的名字保留着');
+  });
+
+  it('服务端现名与用户输入相同时不啰嗦，只说版本已接上', () => {
+    const next = resolveRenameConflict(EDITING, { ...COMPANY, name: EDITING.name, version: 5 });
+    expect(next.message).toContain('v5');
+    expect(next.message).not.toContain('你输入的名字保留着');
   });
 });
 
