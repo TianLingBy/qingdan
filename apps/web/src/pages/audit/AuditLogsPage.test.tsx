@@ -4,10 +4,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../api/query';
 import { authKeys } from '../auth/auth-api';
-import { AuditLogsPage, filterAuditLogs } from './AuditLogsPage';
+import { AuditLogsPage, filterAuditLogs, formatAuditTime } from './AuditLogsPage';
 
 /**
- * #434 操作日志页 v3.0：四态 / 游标翻页 / 客户端筛选（关键字·结果·来源）/ 敏感读标识。
+ * 操作日志页（#431 第八页，`ui/ListPage` 骨架）：四态 / 游标翻页 / 客户端筛选（关键字·结果·来源）。
  * 模式同 CompaniesPage.test.tsx —— renderToStaticMarkup + 预置 query 数据。
  */
 
@@ -58,40 +58,60 @@ function seedLogs(client: ReturnType<typeof createQueryClient>, items: AuditLog[
   client.setQueryData(['admin', 'audit-logs', null], { items, nextCursor });
 }
 
-describe('操作日志页（v3.0 四态 / 翻页，#434）', () => {
+describe('操作日志页（v3.0 四态 / 翻页，#431）', () => {
   it('首屏未取数：data-state=loading 且不含数据行', () => {
     const html = render(() => {});
     expect(html).toContain('data-state="loading"');
-    expect(html).not.toContain('r-row');
+    expect(html).not.toContain('platform.company.create');
   });
 
-  it('空列表：data-state=empty 且给出空态文案', () => {
+  it('空列表：data-state=empty，文案逐字照稿子 emptyFor(\'audit-logs\')', () => {
     const html = render((client) => seedLogs(client, [], null));
     expect(html).toContain('data-state="empty"');
-    expect(html).toContain('还没有操作记录');
+    expect(html).toContain('还没有操作日志');
+    expect(html).toContain('谁在什么时候从哪来、对谁做了什么、成没成，都会记在这里。');
   });
 
-  it('有数据：data-state=filled，渲染动作 / 结果', () => {
+  it('有数据：data-state=filled，动作 / 来源 / 结果都画出来', () => {
     const html = render((client) => seedLogs(client, [log()], null));
     expect(html).toContain('data-state="filled"');
-    expect(html).toContain('r-row');
     expect(html).toContain('platform.company.create');
-    expect(html).toContain('成功');
+    expect(html).toContain('>Web<');
+    expect(html).toContain('>成功<');
+    expect(html).toContain('st ok');
   });
 
-  it('保留「敏感读」标识（D54②：查询本身会被记录）', () => {
+  it('失败记录走 bad 色档，文案是「被拒绝」', () => {
+    const html = render((client) => seedLogs(client, [log({ result: 'fail' })], null));
+    expect(html).toContain('>被拒绝<');
+    expect(html).toContain('st bad');
+  });
+
+  it('页脚写「共 N 条 · 只追加不修改」，与稿子 tableCard 的 foot 一致', () => {
     const html = render((client) => seedLogs(client, [log()], null));
-    expect(html).toContain('敏感读');
+    expect(html).toContain('共 1 条 · 只追加不修改');
   });
 
-  it('分页条「下一批」由 nextCursor 决定可点与否（游标翻页入口）', () => {
+  it('游标翻页：「下一批」由 nextCursor 决定可点与否', () => {
     const withNext = render((client) => seedLogs(client, [log()], 'cursor-2'));
     const withoutNext = render((client) => seedLogs(client, [log()], null));
-    expect(withNext).toContain('下一批');
-    expect(withoutNext).toContain('下一批');
-    // 无 nextCursor 时「下一批」按钮禁用；有 nextCursor 时可点
-    expect(/<button[^>]*disabled[^>]*>下一批<\/button>/.test(withoutNext)).toBe(true);
-    expect(/<button[^>]*disabled[^>]*>下一批<\/button>/.test(withNext)).toBe(false);
+    expect(withNext).toContain('aria-label="下一批"');
+    // 无 nextCursor 时禁用；有 nextCursor 时可点
+    expect(/<button[^>]*aria-label="下一批"[^>]*disabled/.test(withoutNext)).toBe(true);
+    expect(/<button[^>]*aria-label="下一批"[^>]*disabled/.test(withNext)).toBe(false);
+    expect(withoutNext).toContain('第 1 批');
+  });
+
+  it('条数只在「首批且没有更早的」时画（D10：游标分页拿不到总数就不画）', () => {
+    const complete = render((client) => seedLogs(client, [log(), log({ id: 'a2', result: 'fail' })], null));
+    const partial = render((client) => seedLogs(client, [log()], 'cursor-2'));
+    expect(complete).toContain('成功<b>1</b>');
+    expect(partial).not.toContain('<b>1</b>');
+  });
+
+  it('副说明里点明「本页会实时记录」（D54② 敏感读）', () => {
+    const html = render((client) => seedLogs(client, [log()], null));
+    expect(html).toContain('本页会实时记录你的操作');
   });
 
   it('无 audit.read 时整块不渲染，显示无权限态', () => {
@@ -109,7 +129,23 @@ describe('操作日志页（v3.0 四态 / 翻页，#434）', () => {
       </QueryClientProvider>,
     );
     expect(html).toContain('没有查看权限');
-    expect(html).not.toContain('r-row');
+    expect(html).toContain('audit.read');
+    expect(html).not.toContain('platform.company.create');
+  });
+});
+
+describe('formatAuditTime 本地时区', () => {
+  it('把 UTC ISO 转成本地 YYYY-MM-DD HH:mm:ss', () => {
+    const iso = '2026-11-09T10:00:00.000Z';
+    const at = new Date(iso);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const expected = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`;
+    expect(formatAuditTime(iso)).toBe(expected);
+    expect(formatAuditTime(iso)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  });
+
+  it('解析不了就原样返回，不抛错', () => {
+    expect(formatAuditTime('not-a-date')).toBe('not-a-date');
   });
 });
 

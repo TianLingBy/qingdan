@@ -2294,8 +2294,13 @@ export function ProcessingOrdersPage() {
         </div>
 
         <div className="tf">
-          {/* 批次号由 BatchPager 显示，这里只写条数，别把「第 1 批」写两遍 */}
-          <span>共 {rows.length} 条</span>
+          {/*
+            批次号由 BatchPager 显示，这里只写条数，别把「第 1 批」写两遍。
+            文案必须整串插值：`共 {n} 条` 会被 JSX 切成「共」「N」「条」三个文本节点，
+            `ui:dom` 逐叶子比文本时和稿子的单节点「共 53 条」对不上（这一页第 7 关的
+            1 处残差就是这么来的）。
+          */}
+          <span>{`共 ${rows.length} 条`}</span>
           <BatchPager
             batch={pageIndex + 1}
             hasPrev={pageIndex > 0}

@@ -58,3 +58,59 @@ describe('workbench-api', () => {
     expect((await b.todos()).items).toEqual([]);
   });
 });
+
+describe('workbench-api.todoDocs（#525 单据级待办）', () => {
+  const emptyDeps = {
+    settlements: async () => ({ items: [] }),
+    stocktakes: async () => ({ items: [] }),
+    customerReturns: async () => ({ items: [] }),
+    supplierReturns: async () => ({ items: [] }),
+    processing: async () => ({ items: [] }),
+    alerts: async () => ({ items: [] }),
+    costAdjustments: null,
+  } as const;
+
+  it('count=0 的类别不发请求（不空拉）', async () => {
+    let calls = 0;
+    const api = createWorkbenchApi(new ApiClient({ baseUrl: '/api/v1', fetchImpl: () => Promise.resolve(jsonResponse({ items: [] })) }));
+    const out = await api.todoDocs('c1', [{ kind: 'settlement_pending', title: 'x', count: 0, hint: '', routeId: 'settlements' }], {
+      ...emptyDeps,
+      settlements: async () => { calls += 1; return { items: [] }; },
+    });
+    expect(out).toEqual([]);
+    expect(calls).toBe(0);
+  });
+
+  it('结算待办解出单号 + 来源 + 动作', async () => {
+    const api = createWorkbenchApi(new ApiClient({ baseUrl: '/api/v1', fetchImpl: () => Promise.resolve(jsonResponse({ items: [] })) }));
+    const out = await api.todoDocs('c1', [{ kind: 'settlement_pending', title: 'x', count: 2, hint: '', routeId: 'settlements' }], {
+      ...emptyDeps,
+      settlements: async () => ({ items: [{ id: 's1', orderNo: 'C-001', sourceDocType: 'E 销售单' }] }),
+    });
+    expect(out[0]).toMatchObject({ kind: 'settlement_pending', docNo: 'C-001', party: '来源 E 销售单', action: '去审批', routeId: 'settlements' });
+  });
+
+  it('单类抛错（403/网络）静默跳过，不影响其它类', async () => {
+    const api = createWorkbenchApi(new ApiClient({ baseUrl: '/api/v1', fetchImpl: () => Promise.resolve(jsonResponse({ items: [] })) }));
+    const out = await api.todoDocs(
+      'c1',
+      [
+        { kind: 'settlement_pending', title: 'x', count: 1, hint: '', routeId: 'settlements' },
+        { kind: 'processing_pending', title: 'y', count: 1, hint: '', routeId: 'processing-orders' },
+      ],
+      {
+        ...emptyDeps,
+        settlements: async () => { throw new Error('403'); },
+        processing: async () => ({ items: [{ id: 'p1', orderNo: 'B-002', processorName: '嘉兴分装厂' }] }),
+      },
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ kind: 'processing_pending', docNo: 'B-002', party: '嘉兴分装厂' });
+  });
+
+  it('cost_adjustment_pending 不硬拼（无公司级列表端点）', async () => {
+    const api = createWorkbenchApi(new ApiClient({ baseUrl: '/api/v1', fetchImpl: () => Promise.resolve(jsonResponse({ items: [] })) }));
+    const out = await api.todoDocs('c1', [{ kind: 'cost_adjustment_pending', title: '成本调整', count: 3, hint: '', routeId: 'inventory' }], emptyDeps);
+    expect(out).toEqual([]);
+  });
+});

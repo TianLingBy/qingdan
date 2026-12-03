@@ -115,6 +115,15 @@
   - **撤回成本**：把这两处调用换回 `formatMoney` 即可，不涉及样式与契约。
   - **若财务要求一律两位**：这是 A，删掉 `formatMoneyCompact` 与两处调用即可，
     单测里有对应的 4 条断言（`purchase-api.test.ts`「列表口径」describe）一并删。
+- **补记（2026-12-02）**：B 已经扩到**全部照搬页**——加工 B / 销售 E / 内贸 N / 结算 C
+  四页的金额列与合计行、以及利润报表的 KPI 与月度表，全部走 `formatMoneyCompact`。
+  「哪些页用 compact」这个问题因此有了明确答案：**列表与报表用 compact，详情面板用两位**，
+  与稿子 `money()` / `money2()` 的分工一致。
+- **补记二（2026-12-02，负号）**：稿子 `money()` 的负号是 `−¥`（U+2212），
+  不是 ASCII 连字符。此前六页只有正数，这个差异没暴露；利润报表（毛利可负）是第一次。
+  新增 `formatMoneySigned()`（同文件，= `formatMoneyCompact` + 负号归一），
+  只在报表页用。**不要**改 `formatMoneyCompact` 本身——那会连带改掉 A/B/E/N/C 五页的
+  文本叶子，而它们已经过第 7 关。
 
 ---
 
@@ -162,6 +171,100 @@ const sts = ['bad','now','transit','ok','cancel'].filter(s => base.some(o => o.s
 
 ---
 
+## D11 · 列表页骨架换到 `ui/ListPage` 之后，四态 DOM 与第 6 关口径谁说了算
+
+**背景**：`#546–#548` 合入 `apps/web/src/ui/`（`ListPage` / `DetailPage` / `FormModal`）与
+`docs/ui/page-recipes.md`。说明书写明「拿到一页就照表填 props，**不要照稿子重画**」，第 3 关
+（`component-only`）也因为 `ui/` 落地而**由告警转为硬拦**。但前五张单据页与利润报表都是
+「照稿子把 DOM 搬进 tsx」的手写骨架，且写在页面里的类名正是第 6 关认的「结构签名」。
+
+两条口径在三个点上正面冲突：
+
+| 冲突点 | 照稿子手写（前六页） | 填 `ListPage`（本页起） |
+| --- | --- | --- |
+| 列表四态 | 稿子 `tableCard()`：`tbody` 里三行 `st-tr` 常驻 | 骨架 `StateBlock`：四个 `.st-block` 并列常驻 |
+| 第 3 关 | 页面必须写 `card` / `tools` / `chip` / `tf`…，额度只能靠 baseline 记账 | 页面必须**不写**任何原语，额度可降到 0 |
+| 第 6 关 | 页面写了才认，缺口能收敛 | 骨架替页面画，缺口永远收不干净 |
+
+**这一页怎么处理的**：按新口径填 `ListPage`（第 3 关 7 → 0，第 6 关 12 → 7 且全在 baseline），
+四态换成 `.st-block`，并在 `api-integration.md` 里把两处 DOM 差异登记成「有意差异」。
+
+**需要拍板的三件事**：
+
+1. **A / B / E / N / C / 报表六页要不要迁到 `ui/`**？迁 = 六页四态 DOM 全变、第 7 关基线全部重跑；
+   不迁 = 仓库里长期两套骨架，且这六页只要再动一下就会被第 3 关硬拦。
+   建议：**下一批一次性迁完**，一页一 PR，每个 PR 同时下调该页 `component-only.json` 的额度。
+2. **第 6 关怎么改**？建议让 `structure.mjs` 顺着 import 解析到 `apps/web/src/ui/**`
+   （或给骨架组件标一份「我产出哪些类名」的清单），否则「照说明书填表」这条路永远过不了这一关。
+   在工具改之前，**不要**把类名抄回页面换绿灯 —— 那等于把刚拆掉的零件又拼回去。
+3. **`ui/` 的缺口谁来补**？本页用到三处骨架没有的能力：
+   - `ListPage` 原来不透 `error`，页面没法说「403 缺哪个权限点」。本 PR 给它加了可选 `error`（3 行，向后兼容）；
+   - `Button` 的 `variant` 是单值，做不出稿子的 `btn sm danger`（行内「吊销」），
+     本页暂时用全高 `danger`。要么给 `Button` 加 `size`，要么让 `variant` 收数组；
+   - `Search` 画的是 `.search`、稿子工具栏是 `.field`，且 `.search input` 没有宽度规则 ——
+     实测 1440 宽下占位符「搜索密钥名称、授权范围…」被截断（稿子 `.field input{width:200px}`）。
+     建议 `Search` 补 `width: 200px`，并决定工具栏统一用 `.field` 还是 `.search`。
+
+4. **后续两批继续撞到的缺口**（`/audit-logs` #554、主数据四页 #555 追加）：
+
+   | 缺口 | 后果 | 现状 |
+   | --- | --- | --- |
+   | `Tag` 只有裸 `.tag` | 做不出稿子的 `.tag.primary`（对接人带星标） | #555 已加可选 `tone` |
+   | `Table` 行可点只加 `r-row` | 没有 `.click` 就没有 `cursor:pointer` 与 hover 高亮 | #555 已补 |
+   | `ListPage` 没有插槽 | 主数据「新建表单在表格上方、详情面板在下方」的内联块放不进去 | #555 已加 `beforeCard` / `children` |
+   | `Button` 缺 `sm` 尺寸 | 稿子 `btn sm`（详情面板头部的编辑 / 删除）画不出来 | **仍缺** |
+   | `Card` 缺「带 `.card-h` 的头」形态 | 内联表单卡只能手写 `card form-card` + `card-h` | **仍缺** |
+
+   最后两项是主数据四页剩下 **21 处**额度的全部来源（`EntityForm` 与 `MasterDetail`）。
+   补上它们，这四页的额度就能打到 0。
+
+**撤回成本**：四态 DOM 差异是本页最大的一处；若负责人判定「列表页必须保持 `tbody` 三行」，
+把这一页退回手写骨架即可（`api-integration.md` 里有改前改后对照），
+同时把 `component-only.json` 里本页的额度从 7 保持不动。
+
+---
+
+## D12 · 骨架 DOM 与稿子差两层 wrapper；第 7 关在 `ListPage` 页面上第一次有了实测数字
+
+**背景**：2026-12-02 验收要求「有后端和登录态的环境补跑本页 DOM 与像素检查」。
+2026-12-03 起本地联调环境（`apps/api` + pglite 演示种子 + `vite dev` + `login.mjs` 真登录态）
+第一次把第 7/8 关跑在了 `ListPage` 页面上。
+
+**实测（api-integration，`tools/ui-parity/dom.mjs --only api-integration`）**：
+
+- 未改工具时直接 **FAIL「实现里找不到 main .page / main > section」** ——
+  稿子的根是 `main.page`，手写页是 `main > section.page-body`，而 `ListPage` 的根是
+  `div.wrap`，`cases.json` 的 `appRoot` 里没有这个选择器，等于**整个页面根本没被比**；
+  → 已把该场景的 `appRoot` 补成 `main .page, main > section, main > .wrap`
+  （只加了「找到根」的一条路，没有放宽任何判定；`tools/` 归负责人，此处登记）。
+- 补上选择器后：**8 处差异，全部在骨架形状，不在页面逻辑**：
+  1. 稿子 `main.page > div#dyn[data-state] > (div.tools, div#tbl > div.card.list-card)`，
+     骨架是 `div.wrap > (div.ph, div.tools, div.card)` —— **少两层匿名 div**，逐节点比对时
+     从 `/1/0` 起整棵子树错位（期望 `div`，实得 `label`）；
+  2. 列表页四态：稿子 `data-state` 挂 `tbody`、状态写成 `tbody` 里的三条 `tr.st-tr.st-*`，
+     骨架统一用面板页的 `.st-block` 四分支（D11 已登记的那一条）；
+  3. 附加控件：本页工具栏多一个「加载下一批」（游标续批的入口），稿子没有——属功能性新增。
+
+**顺带修掉的一处真视觉问题**：`Card` 只画 `div.card`，缺稿子的 `list-card` 类，
+于是 `.list-card thead th:first-child{padding-left:20px}`、表头粘性、
+`font-size` 这一组规则全都没生效。本 PR 给 `Card` 加了可选 `className` / `dataState`，
+`ListPage` 现在画 `div.card.list-card[data-state]`（像素关的数字也因此变了，见下）。
+
+**要负责人定的**：
+
+| 选项 | 做法 | 代价 |
+| --- | --- | --- |
+| A（建议）| **骨架 v2**：`ListPage` 加 `div[data-state]` + 内层 `div` 两层匿名 wrapper，列表四态改回稿子的 `tbody` 三行（`Table` 接 `empty/loading/error` 节点，`ui/state` 补行内形态） | 动 `ui/` 三个文件；#554 / #555 要跟着 rebase；第 7 关从此对列表页有判别力 |
+| B | 保持现状，把这 8 处记进 `dom-known.json` 当已知差异 | 第 7 关对六张填表页继续「看不出来」，等于这道关在填表轮失效 |
+| C | 六页退回手写骨架（D11 的撤回路径） | 第 3 关额度回不去，`component-only` 硬拦下不来 |
+
+**第 8 关的数字**：`pixel.mjs` 原口径 45.04%（截图落在 loading 骨架：
+它等 `table` 选择器 + 600ms，本页有两个查询）；等数据落表后重跑 **44.61%**。
+差异主要在左侧栏（稿子这一页是「系统」分组 + 角标 16，实现是全量 22 页导航），
+记录值 11.098% 来自部署环境，两者不可比 —— 与 README 里「第 8 关判别力为零」的结论一致。
+
+---
+
 ## 一句话版
 
 | 编号 | 事项 | 建议 | 谁定 |
@@ -176,3 +279,5 @@ const sts = ['bad','now','transit','ok','cancel'].filter(s => base.some(o => o.s
 | D8 | 待审批状态 | 保持 waiver | 负责人 |
 | D9 | 金额小数位（稿子整数 vs 本仓两位） | 已按 B 落实（仅采购单列表页，可一键撤回） | 负责人 + 财务 |
 | D10 | 统计片条数（稿子全量真数 vs 我们只有本页） | 已落实：片恒四档 + 只在能算准时画数 | 负责人 |
+| D11 | 列表页骨架换 `ui/ListPage`（四态 DOM 变化 + 第 6 关盲区 + 六页是否迁移 + `ui/` 七个缺口） | 六页下一批一次性迁；先改 `structure.mjs` 认组件（补丁即 #553）；`ui/` 还差 `Button.sm` 与带头 `Card` | 负责人 + 工具维护者 |
+| D12 | 骨架 DOM 少两层 wrapper、列表四态用 `.st-block`（第 7 关实测 8 处；`Card` 缺 `list-card` 已修） | A：骨架 v2 按稿子画（`tbody` 三行 + 两层匿名 div），#554/#555 跟着 rebase | 负责人 + 工具维护者 |

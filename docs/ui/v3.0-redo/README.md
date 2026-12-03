@@ -66,6 +66,7 @@ node .tmp/e2e-v013/shoot-detail-redo.mjs purchase 进行中
 | 3 | 销售单 E | #534 | #533 分支 | 60 处 | — | `sales.md` |
 | 4 | 内部交易单 N | #535 | #534 分支 | 51 处 = 38 数据 + 7 页码 + 3 表头 + 2 合计 + 1 统计片 | 8.26% | `internal.md` |
 | 5 | 结算单 C | #536 | #534 分支 | 53 处 = 40 数据 + 7 页码 + 3 表头 + 2 合计 + 1 提成按钮 | 17.46% | `settlement.md` |
+| 6 | 利润报表 | 待开 PR | `main` | 待补跑（本机无 pg/服务） | 待补跑（棘轮基线需重设） | `profit-report.md` |
 
 **第 7 关的数字要先拆开看**：`dom.mjs` L115 有 `if (diffs.length >= 12) return;`，
 日志里的「12 处」其实是「至少 12」，整棵子树被剪掉。把上限临时改成 9999 跑一次再还原工具，
@@ -77,3 +78,43 @@ node .tmp/e2e-v013/shoot-detail-redo.mjs purchase 进行中
 
 合入顺序：`#516 → #533 → #534 →（#535 / #536 并行，各自改基到 main）`。
 #530（演示库种子）合入后，第 7 关的数据错位才有条件真正收敛。
+
+---
+
+# 面板页（2026-12-02 起）
+
+前五页都是列表页，四态在 `tbody` 上。**利润报表是第一张面板页**，四态走另一套：
+`dynHTML()`（L1491）= `#dyn[data-state]` → `.st-block.st-filled`（正文）+ 三个并列
+`.st-block.st-empty/.st-loading/.st-error`，靠 `[data-state] > .st-block{display:none}` 显隐。
+以后工作台、权限、公司管理、API 集成这些面板页都照这个包。
+
+面板页还有个共同点：**没有 `tableCard` 也要有表**时（比如报表的月度表），
+表仍按 `tableCard()` 的结构写（`card.list-card` → `tw` → `table` → 三行 `st-tr` → `tf`），
+只是它自己的 `data-state` 只看「有没有行」，页面的加载 / 错误交给外层 `.st-block`。
+
+---
+
+# 填表轮（2026-12-02 起，`ui/ListPage` 骨架）
+
+`#546–#548` 合入 `apps/web/src/ui/`（`ListPage` / `DetailPage` / `FormModal` + 22 页填表说明书）
+之后，口径又从「照稿子把 DOM 搬进页面」改成 **「页面 = 填 `ListPage` 的 props」**：
+
+- `docs/ui/page-recipes.md` 是逐页真源（表头 / 状态片 / 右上按钮 / 页脚），改的是「填哪几格」；
+- 第 3 关（`component-only`）因为 `ui/` 已落地而**转为硬拦**：页面里出现
+  `card` / `btn` / `table` / `thead` / `chip` 等原语即红，旧的「照搬」写法不再合规；
+- 第 6 关（`structure`）扫的是**页面源码里的字符串**，认不出组件内部的类名，于是
+  「骨架替页面画的类名」会被算成缺口 —— 这是工具侧的已知盲区，别把类名抄回页面去骗它。
+
+| 序 | 页 | PR | 骨架 | 第 3 关 | 第 6 关 | 第 7 关 | 记录 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | API 与集成（第 22 页） | #550 | `ListPage` + `FormModal` | 额度 7 → 实际 **0** | 缺口 12 → 7（全在 baseline） | **8 处**（全在骨架形状，见 D12） | `api-integration.md` |
+
+`#550` 复验（2026-12-03）把第 7 关第一次跑在了 `ListPage` 页面上：先补了 `cases.json`
+该场景的 `appRoot`（原来连页面根 `div.wrap` 都找不到，等于没比），再跑出 8 处差异 ——
+**全部是骨架与稿子的形状差**（少两层匿名 div、列表四态用了面板页的 `.st-block`），
+要改是「骨架 v2」的事，登记在 `decisions.md` **D12**。同一次复验里发现 `Card` 缺
+`list-card` 类（表头粘性 / 首末列内边距 / 字号都不生效），已在本 PR 修掉。
+
+前五张单据页（A / B / E / N / C）与利润报表仍是手写骨架，待统一迁到 `ui/`：
+迁移时**同时**下调 `tools/ui-parity/component-only.json` 的额度，并在 PR 里登记
+第 6 关的「组件层缺口」（见 `api-integration.md`「第 6 关还缺的 7 个类名」）。
