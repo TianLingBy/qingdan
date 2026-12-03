@@ -91,3 +91,30 @@ node .tmp/e2e-v013/shoot-detail-redo.mjs purchase 进行中
 面板页还有个共同点：**没有 `tableCard` 也要有表**时（比如报表的月度表），
 表仍按 `tableCard()` 的结构写（`card.list-card` → `tw` → `table` → 三行 `st-tr` → `tf`），
 只是它自己的 `data-state` 只看「有没有行」，页面的加载 / 错误交给外层 `.st-block`。
+
+---
+
+# 填表轮（2026-12-02 起，`ui/ListPage` 骨架）
+
+`#546–#548` 合入 `apps/web/src/ui/`（`ListPage` / `DetailPage` / `FormModal` + 22 页填表说明书）
+之后，口径又从「照稿子把 DOM 搬进页面」改成 **「页面 = 填 `ListPage` 的 props」**：
+
+- `docs/ui/page-recipes.md` 是逐页真源（表头 / 状态片 / 右上按钮 / 页脚），改的是「填哪几格」；
+- 第 3 关（`component-only`）因为 `ui/` 已落地而**转为硬拦**：页面里出现
+  `card` / `btn` / `table` / `thead` / `chip` 等原语即红，旧的「照搬」写法不再合规；
+- 第 6 关（`structure`）扫的是**页面源码里的字符串**，认不出组件内部的类名，于是
+  「骨架替页面画的类名」会被算成缺口 —— 这是工具侧的已知盲区，别把类名抄回页面去骗它。
+
+| 序 | 页 | PR | 骨架 | 第 3 关 | 第 6 关 | 第 7 关 | 记录 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | API 与集成（第 22 页） | #550 | `ListPage` + `FormModal` | 额度 7 → 实际 **0** | 缺口 12 → 7（全在 baseline） | **8 处**（全在骨架形状，见 D12） | `api-integration.md` |
+
+`#550` 复验（2026-12-03）把第 7 关第一次跑在了 `ListPage` 页面上：先补了 `cases.json`
+该场景的 `appRoot`（原来连页面根 `div.wrap` 都找不到，等于没比），再跑出 8 处差异 ——
+**全部是骨架与稿子的形状差**（少两层匿名 div、列表四态用了面板页的 `.st-block`），
+要改是「骨架 v2」的事，登记在 `decisions.md` **D12**。同一次复验里发现 `Card` 缺
+`list-card` 类（表头粘性 / 首末列内边距 / 字号都不生效），已在本 PR 修掉。
+
+前五张单据页（A / B / E / N / C）与利润报表仍是手写骨架，待统一迁到 `ui/`：
+迁移时**同时**下调 `tools/ui-parity/component-only.json` 的额度，并在 PR 里登记
+第 6 关的「组件层缺口」（见 `api-integration.md`「第 6 关还缺的 7 个类名」）。

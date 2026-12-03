@@ -57,8 +57,11 @@ export function createPlatformAdminApi(client: ApiClient = apiClient) {
       }),
 
     // —— API Token（domain: api_integration，列表敏感读）——
-    listApiTokens: () =>
-      client.get<PageResult<ApiToken>>('/api-tokens', { query: { limit: 100 } }),
+    // 游标分页：`PageQuerySchema` 只有 `limit` / `cursor`，没有 `total`（故页面不做页码器）。
+    listApiTokens: (cursor?: string | null) =>
+      client.get<PageResult<ApiToken>>('/api-tokens', {
+        query: { limit: 100, cursor: cursor ?? undefined },
+      }),
     createApiToken: (input: {
       name: string;
       employeeId: string;
