@@ -114,7 +114,7 @@ export function Table<T>({ columns, rows, rowKey, onRowClick, state = 'filled' }
         <tbody>
           {state === 'filled' &&
             rows.map((row) => (
-              <tr key={rowKey(row)} className={onRowClick ? 'r-row' : undefined} onClick={onRowClick ? () => onRowClick(row) : undefined}>
+              <tr key={rowKey(row)} className={onRowClick ? 'r-row click' : undefined} onClick={onRowClick ? () => onRowClick(row) : undefined}>
                 {columns.map((column) => (
                   <td key={column.key} className={[column.align === 'right' ? 'r' : '', column.mono ? 'mono' : ''].filter(Boolean).join(' ') || undefined}>
                     {column.render(row)}

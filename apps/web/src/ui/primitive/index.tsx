@@ -97,11 +97,16 @@ export function Status({ children, kind = 'idle' }: StatusProps) {
 export interface TagProps {
   readonly children: ReactNode;
   readonly icon?: IconName;
+  /**
+   * 色调。`primary` 对应稿子的 `.tag.primary`（对接人这种「有值且要突出」的标签，
+   * 主数据四页的对接人列就是它，带星标）。
+   */
+  readonly tone?: 'default' | 'primary';
 }
 
-export function Tag({ children, icon }: TagProps) {
+export function Tag({ children, icon, tone = 'default' }: TagProps) {
   return (
-    <span className="tag">
+    <span className={tone === 'primary' ? 'tag primary' : 'tag'}>
       {icon && <Icon name={icon} size={14} />}
       {children}
     </span>
