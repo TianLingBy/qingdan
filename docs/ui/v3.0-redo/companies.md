@@ -58,8 +58,29 @@
 | 4 Tailwind 死色 | `pnpm ui:tailwind --files CompaniesPage.tsx` | ✓ 无新增（改前的 `bg-emerald-50` / `space-y-4` 一并清了） |
 | 5 文字锚点 | `pnpm ui:parity companies` | ✓ PASS（标题 + 表头三列逐字） |
 | 6 结构签名 | `pnpm ui:structure CompaniesPage.tsx` | ✓ PASS，**缺口 0**（baseline 里的 `ok` `st` `st-block` `st-filled` 现在都由组件画） |
-| 7 结构序列 | `pnpm ui:dom --only companies` | 待跑（要有联调环境 + 浏览器） |
-| 8 像素 | `pnpm ui:pixel --only companies` | 待跑（同上） |
+| 7 结构序列 | `pnpm ui:dom --only companies` | **28 处**，全部是已登记差异（见下） |
+| 8 像素 | `pnpm ui:pixel --only companies` | ✓ **3.994%**（棘轮记录 6.529%，只许降） |
+
+### 第 7 关：28 处差异的分布
+
+先修了一处**场景配置**：`cases.json` 里 `companies-light` 的 `appRoot` 是
+`main .page, main > section`，而这页换骨架后的根节点是 `main > div.wrap` —— 和 `#550`
+给 `api-integration` 补的那一处同因（`ui/ListPage` 的根是 `.wrap`）。
+所以补成 `main .page, main > section, main > .wrap`。**这是改 `tools/ui-parity/cases.json`，
+按 #444 的规矩知会负责人**（不改的话这页等于没被第 7 关看过）。
+
+补上之后 28 处，逐类拆：
+
+| 类别 | 处数 | 说明 |
+| --- | --- | --- |
+| 骨架形状 | 12 | 稿子 `card.list-card` 直挂 `tableCard()`；`ui/ListPage` 中间多了 `div[data-state]` 与 `.st-block`（D12），另外加载 / 空 / 错三个分支常驻 DOM 也算「多出来的节点」 |
+| 演示数据 vs 库里数据 | 11 | 稿子 `PG.companies` 演示 `XC` / `HD`、2026-11-18；库里是 `0001` / `0002`、今天 |
+| 本页多出来的入口 | 2 | 右上「新建子公司」（稿子 `head()` 没传第三参）、每行「操作」列的「改名」 |
+| 页脚文案 | 1 | 稿子「共 N 条」；本页「共 N 家 · D15/D51」 |
+| 名称列 `当前` 徽标 | 1 | 只在顶栏选中某一家时出现，截图那次是「全部公司」 |
+| 行类名 | 1 | 稿子每行都是 `tr.r-row`；`ui/Table` 只在行可点时挂 `r-row click`，本页行不可点（改名走按钮），所以没有这个类 |
+
+列没串、表头没错字 —— 28 处没有一处是错位。
 
 ## 测试
 

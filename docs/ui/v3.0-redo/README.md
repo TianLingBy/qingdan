@@ -110,7 +110,7 @@ node .tmp/e2e-v013/shoot-detail-redo.mjs purchase 进行中
 | 1 | API 与集成（第 22 页） | #550 | `ListPage` + `FormModal` | 额度 7 → 实际 **0** | 缺口 12 → 7（全在 baseline） | **8 处**（全在骨架形状，见 D12） | `api-integration.md` |
 | 2 | 操作日志（第 21 页） | #554 | `ListPage` | 额度 25 → 实际 **0** | 缺口 5 → 1（`field`，在 baseline；需 #553 的工具口径） | 待跑 | `audit-logs.md` |
 | 3 | 主数据四页（商品 / 客户 / 供应商 / 加工厂） | #555 | `ListPage` + `beforeCard` / `children` 插槽 | 额度 37 → **21**（余量在内联表单与详情面板） | 四页缺口 2（`field` `tools`，在 baseline） | 待跑 | `masterdata.md` |
-| 4 | 公司管理 | 本轮 | `ListPage` + `FormModal` | 额度 22 → 实际 **0** | 缺口 **0** | 待跑 | `companies.md` |
+| 4 | 公司管理 | 本轮 | `ListPage` + `FormModal` | 额度 22 → 实际 **0** | 缺口 **0** | **28 处**（骨架 12 + 数据 11 + 入口/文案 5；见 `companies.md`）；像素 3.99%（记录 6.53%） | `companies.md` |
 
 填表轮的分支是**一条链**：`#553`（工具口径）→ `#550` → `#554` → `#555` → 公司管理。
 后一层把前一层当基线，每层只给 `ListPage` 加自己需要的那一个插槽
