@@ -108,6 +108,7 @@ node .tmp/e2e-v013/shoot-detail-redo.mjs purchase 进行中
 | 序 | 页 | PR | 骨架 | 第 3 关 | 第 6 关 | 第 7 关 | 记录 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | API 与集成（第 22 页） | #550 | `ListPage` + `FormModal` | 额度 7 → 实际 **0** | 缺口 12 → 7（全在 baseline） | **8 处**（全在骨架形状，见 D12） | `api-integration.md` |
+| 2 | 员工（第 16 页） | 待合 | `ListPage` | 额度 13 → 实际 **0** | 缺口 **0** | **5 处**（工具条 4 + 卡片外套 1；卡内真实差异 39 处，见 `employees.md`）；像素 17.28%（记录 17.96%） | `employees.md` |
 
 `#550` 复验（2026-12-03）把第 7 关第一次跑在了 `ListPage` 页面上：先补了 `cases.json`
 该场景的 `appRoot`（原来连页面根 `div.wrap` 都找不到，等于没比），再跑出 8 处差异 ——
@@ -118,3 +119,8 @@ node .tmp/e2e-v013/shoot-detail-redo.mjs purchase 进行中
 前五张单据页（A / B / E / N / C）与利润报表仍是手写骨架，待统一迁到 `ui/`：
 迁移时**同时**下调 `tools/ui-parity/component-only.json` 的额度，并在 PR 里登记
 第 6 关的「组件层缺口」（见 `api-integration.md`「第 6 关还缺的 7 个类名」）。
+
+员工页顺手补了两个**组件缺口**（页面照稿子画不出来、不补就得自己拼类名）：
+`Table` 右列补 `num`（稿子是 `class="r num "`，`num` = tabular-nums，缺了金额列会跳）、
+`Status` 补 `cancel` 档（稿子停用是 `st cancel`；v3 样式表里没有这条规则，
+渲染成默认灰与稿子一致）。两处都只加不改，对所有 `ListPage` 页生效，详见 `employees.md`。

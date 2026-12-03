@@ -116,7 +116,20 @@ export function Table<T>({ columns, rows, rowKey, onRowClick, state = 'filled' }
             rows.map((row) => (
               <tr key={rowKey(row)} className={onRowClick ? 'r-row click' : undefined} onClick={onRowClick ? () => onRowClick(row) : undefined}>
                 {columns.map((column) => (
-                  <td key={column.key} className={[column.align === 'right' ? 'r' : '', column.mono ? 'mono' : ''].filter(Boolean).join(' ') || undefined}>
+                  <td
+                    key={column.key}
+                    className={
+                      [
+                        // 稿子 `tableCard()` 的右对齐单元格是 `class="r num "`：
+                        // `r` 右对齐，`num` 是 tabular-nums（数字等宽，列不跳）。
+                        // 少了 `num`，金额/数量列每行宽度不一，看着像没对齐。
+                        column.align === 'right' ? 'r num' : '',
+                        column.mono ? 'mono' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ') || undefined
+                    }
+                  >
                     {column.render(row)}
                   </td>
                 ))}
