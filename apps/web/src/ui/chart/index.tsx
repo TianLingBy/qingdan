@@ -97,18 +97,30 @@ export interface TodoRowProps {
   readonly title: string;
   readonly hint?: string;
   readonly action: string;
+  /** 右侧笔数（类别级行用；单据级行不传）。 */
+  readonly count?: number;
+  /** 左侧圆点色变量名，如 `accent` / `warn`（稿子 `--c`）。 */
+  readonly color?: string;
   readonly onClick?: () => void;
 }
 
-export function TodoRow({ title, hint, action, onClick }: TodoRowProps) {
+export function TodoRow({ title, hint, action, count, color, onClick }: TodoRowProps) {
   return (
-    <button type="button" className="todo" onClick={onClick}>
+    <button
+      type="button"
+      className="todo"
+      style={color ? { ['--c' as string]: `var(--${color})` } : undefined}
+      onClick={onClick}
+    >
       <i />
       <div>
         <b>{title}</b>
         {hint && <small>{hint}</small>}
       </div>
-      <span>{action} →</span>
+      <span>
+        {action}
+        {count !== undefined ? ` · ${count} 笔` : ''} →
+      </span>
     </button>
   );
 }
