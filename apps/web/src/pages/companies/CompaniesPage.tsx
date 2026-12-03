@@ -17,21 +17,26 @@ export type CompanyEdit = { id: string; code: string; name: string; version: num
 /**
  * 409/428 之后怎么接着改（#565）。
  *
- * 只接上服务端的 `version`，**不动用户刚敲的名字**：旧写法把 `name` 一起换成服务端现值，
- * 用户输入被静默丢掉，再点保存等于把别人的改动又改回去（`#565` 报的就是这个）。
- * 同时把服务端现名念出来，让用户自己判断要不要覆盖。
+ * 只把服务端最新的 `id/code/version` 并到**此刻的草稿**上，`name` 永远取草稿里的值：
+ * 旧写法在请求发出时就把当时的草稿快照存下来，等 `refetch()` 返回才写回 state —— 用户在
+ * 这段等待里继续敲的字会被那份旧快照盖掉（2026-12-04 验收实测到的正是这个）。
+ * 所以合并必须发生在 `setEditing(current => …)` 里，用 current，而不是请求时的快照。
  */
-export function resolveRenameConflict(
-  current: CompanyEdit,
+export function mergeConflictIntoDraft(
+  draft: CompanyEdit,
   latest: Pick<Company, 'id' | 'code' | 'name' | 'version'>,
-): { editing: CompanyEdit; message: string } {
-  const sameName = latest.name === current.name;
-  return {
-    editing: { id: latest.id, code: latest.code, name: current.name, version: latest.version },
-    message: sameName
-      ? `这家公司刚被别人改过，已取回最新版本（v${latest.version}），核对后再点保存。`
-      : `这家公司刚被别人改过，服务端现名「${latest.name}」。已取回最新版本（v${latest.version}），你输入的名字保留着，确认后再点保存。`,
-  };
+): CompanyEdit {
+  return { ...draft, id: latest.id, code: latest.code, version: latest.version };
+}
+
+/** 409 的提示文案：把服务端现名念出来，让用户自己判断要不要覆盖。 */
+export function describeRenameConflict(
+  submittedName: string,
+  latest: Pick<Company, 'name' | 'version'>,
+): string {
+  return latest.name === submittedName.trim()
+    ? `这家公司刚被别人改过，已取回最新版本（v${latest.version}），核对后再点保存。`
+    : `这家公司刚被别人改过，服务端现名「${latest.name}」。已取回最新版本（v${latest.version}），你输入的名字保留着，确认后再点保存。`;
 }
 
 /**
@@ -98,13 +103,17 @@ export function CompaniesPage() {
     onError: async (e) => {
       // 409/428 = 手里这个 version 过期了。关掉重开还是同一个错，所以直接取回最新版本接上，
       // 让人「核对后再点一次保存」就能过（D60 强制 If-Match）；用户已输入的名字保留（#565）。
-      if (isStaleVersionError(e) && editing) {
+      const submitted = editing;
+      if (isStaleVersionError(e) && submitted) {
         const fresh = await listQuery.refetch();
-        const latest = fresh.data?.items.find((item) => item.id === editing.id);
+        const latest = fresh.data?.items.find((item) => item.id === submitted.id);
         if (latest) {
-          const next = resolveRenameConflict(editing, latest);
-          setEditing(next.editing);
-          setEditError(next.message);
+          // 关键：合并到「刷新返回这一刻」的草稿上。用 submitted（请求时的快照）会让
+          // 用户在等待期间敲的字被旧文本覆盖（2026-12-04 验收实测）。
+          setEditing((current) =>
+            current && current.id === latest.id ? mergeConflictIntoDraft(current, latest) : current,
+          );
+          setEditError(describeRenameConflict(submitted.name, latest));
           return;
         }
       }
