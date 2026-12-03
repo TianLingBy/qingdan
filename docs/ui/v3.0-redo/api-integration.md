@@ -101,13 +101,17 @@ node tools/ui-parity/pixel.mjs --only api-integration --app-base http://127.0.0.
 
 ## 数据口径
 
-- **列表**：`GET /api/v1/api-tokens?limit=100`（敏感读，必记审计）。契约是游标分页
-  （`pageSchema` 只有 `items` + `nextCursor`，没有 `total`），所以：
+- **列表**：`GET /api/v1/api-tokens?limit=100`（敏感读，必记审计），**游标续批**：
+  - `useInfiniteQuery` + `getNextPageParam = nextCursor`，`cursor` 原样带给后端；
   - 不做页码器（`page-recipes.md` 本页页脚也只写「共 N 条」）；
-  - 状态片条数只在 `nextCursor === null`（一次装下了全部）且未按状态筛时画（D10）；
-  - 真有第 101 枚时页脚补「（仅显示最近 100 枚）」，不假装全量。
-- **搜索**是**前端过滤**（名称 + 授权范围串）：后端 `PageQuerySchema` 没有 keyword，
-  按 100 枚的规模前端过滤够用；将来后端加 `q` 再换成服务端过滤。
+  - 状态片条数只在全部批都加载完（`nextCursor === null`）且未按状态筛时画（D10）；
+  - 有未加载的批时，页脚写「（已加载 N 枚，还有更早的未加载）」，工具栏给「加载下一批」。
+- **搜索/状态筛选**只在这**已加载的批**里生效（后端 `PageQuerySchema` 没有 keyword / status）：
+  - 本批没命中而后面还有批 → **自动续批**（上限 20 批，防呆；到顶把方向盘交回用户）；
+  - 空态分两支：还有未加载的批 → 「已加载的 N 枚里没有…」+「加载下一批继续找」；
+    全部加载完 → 「没有符合条件的记录」+「已加载全部 N 枚」。
+  - 2026-12-02 验收打回的就是这一条：目标在第 2 批时页面说「没有符合条件的记录」，
+    且没有任何入口能翻过去（见下面「复验」）。
 - **创建**：`POST /api/v1/api-tokens`，`scope` = 勾中域 × 我在该域持有的动作，
   服务端仍会校验「⊆ 创建人授权」。明文 `secret` 只在这一次响应里出现。
 - **吊销**：`DELETE /api/v1/api-tokens/{id}` + `If-Match`（`version`）。428 / 409 / 403
@@ -115,12 +119,44 @@ node tools/ui-parity/pixel.mjs --only api-integration --app-base http://127.0.0.
 
 ## 测试
 
-`apps/web/src/pages/api-integration`：**7 passed**（SSR 静态渲染）。
+`apps/web/src/pages/api-integration`：**11 passed**（SSR 静态渲染）。
 
 - 首屏未取数：`data-state="loading"` 且无 `r-row`；
 - 六列表头 + 三档状态片逐字（`anchors.json` 真源，改了会连带第 5 关一起红）；
 - 一行数据：名称 / `inventory_qty.read` / 生效中 / `2027-03-31` / 「共 1 条」/ 统计片 `<b>1</b>`；
 - 已吊销行只出「新建」、不出「吊销」；
-- `nextCursor` 非空时统计片不画数、页脚标「仅显示最近 100 枚」；
+- `nextCursor` 非空时统计片不画数、页脚写「已加载 1 枚，还有更早的未加载」并给加载入口；
 - 空列表：`data-state="empty"` + 稿子 `EMPTY['api-integration']` 两句原文；
-- 无 `api_integration.create` 时「新建密钥」置灰。
+- 无 `api_integration.create` 时「新建密钥」置灰；
+- **跨批回归（2026-12-02 复验新增）**：两批拼接后下一页的密钥照常出现 / `filterTokens` 能在
+  已加载的批里命中第 2 批的目标 / 目标未加载时不说「没有」而是给入口 / `listApiTokens('c2')`
+  把 cursor 原样带给后端。
+
+## 复验（2026-12-03，联调环境）
+
+环境：本地起 `apps/api`（pglite + 演示种子）+ `vite dev`，`login.mjs` 拿到真实登录态；
+造 121 枚密钥（目标「目标密钥（在第 2 批）」最早创建 → 落在第 2 批）。
+
+| 验什么 | 结果 | 证据 |
+| --- | --- | --- |
+| 首屏 | 100 枚、页脚「共 100 条（已加载 100 枚，还有更早的未加载）」、工具栏「加载下一批」 | `api-integration-tokens-1.png` |
+| 搜第 2 批的目标 | 自动续批后命中，`共 1 条`，统计片变为 121 / 121 / 0 | `api-integration-tokens-2.png` |
+| 搜不存在的词 | 扫完 121 枚后「没有符合条件的记录 / 已加载全部 121 枚」 | `api-integration-tokens-3.png` |
+| 两段式吊销 | 未回归（本 PR 未动这段） | — |
+| 第 7 关 `dom.mjs` | **8 处差异**，全部在骨架层（见下） | `decisions.md` D12 |
+| 第 8 关 `pixel.mjs` | 45.04%（原口径）/ 44.61%（等数据落表后重跑） | `api-integration-pixel.png` |
+
+**第 7 关的 8 处差异不在这页的列表逻辑里**，是 `ui/ListPage` 与稿子的形状差：
+
+1. 稿子是 `main.page > div#dyn[data-state] > (div.tools, div#tbl > div.card.list-card)`，
+   骨架只有 `div.wrap > (div.ph, div.tools, div.card)` —— **少两层匿名 div**，
+   于是第 7 关逐节点比对时整棵子树错位（`/1/0` 起，期望 `div` 实得 `label`）；
+2. 列表页四态：稿子把 `data-state` 挂 `tbody`、三个状态写在 `tbody` 里的 `st-tr` 行，
+   骨架统一用面板页的 `.st-block` 四分支（D11 已登记）。
+
+这两条都不是本 PR 引入的（`ui/ListPage` 是 #548 的产物），要改是**骨架 v2**的事，
+会同时影响 #554 / #555 两张未合的单，所以按 D12 报负责人，不在本页里塞 wrapper 骗过工具。
+
+**第 8 关的数字要先拆开看**：稿子基线的左侧栏是「系统」分组（操作日志 / API 与集成 / 设置中心、
+角标 16），实现是全量 22 页导航（角标 13 / 6 / 1）——整页比像素时左侧 200px 全部算差异。
+记录值 11.098% 是部署环境的数，联调环境外壳不同，两者不可比；这个关只用来发现「整块塌掉」。

@@ -19,7 +19,7 @@
   { "id": "companies-light", "route": "/companies", "refHash": "companies", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
   { "id": "profit-report-light", "route": "/profit-report", "refHash": "profit-report", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table, .card" },
   { "id": "audit-logs-light", "route": "/audit-logs", "refHash": "audit-logs", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
-  { "id": "api-integration-light", "route": "/api-integration", "refHash": "api-integration", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table, .card" },
+  { "id": "api-integration-light", "route": "/api-integration", "refHash": "api-integration", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section, main > .wrap", "ready": "table, .card" },
   { "id": "settings-light", "route": "/settings", "refHash": "settings", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": ".card, main" },
   { "id": "stocktakes-dark", "route": "/stocktakes", "refHash": "stocktakes", "theme": "dark", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
   { "id": "workbench-dark", "route": "/workbench", "refHash": "workbench", "theme": "dark", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": ".card" }

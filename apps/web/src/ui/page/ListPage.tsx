@@ -104,6 +104,12 @@ export function ListPage<T>({
     <div className="wrap">
       <PageHeader title={title} subtitle={subtitle} actions={actions} allows={allows} />
 
+      {/*
+        注意：稿子的这一层是 `div[data-state]`（工具条 + `#tbl` 的父节点），
+        本骨架没有复刻这两层匿名 div —— 见 docs/ui/v3.0-redo/decisions.md D12：
+        2026-12-03 在联调环境跑第 7 关，缺这两层会让整棵子树错位（8 处差异，内容一条没错）。
+        这是**已登记的口径差异**，不在页面里各自补 wrapper 去骗它。
+      */}
       {(search || (chips && chips.length > 0) || seg || extra) && (
         <div className="tools">
           {search && (
@@ -129,7 +135,7 @@ export function ListPage<T>({
         </div>
       )}
 
-      <Card>
+      <Card className="list-card" dataState={state}>
         {(cardTitle || cardHint) && <CardHeader title={cardTitle} hint={cardHint} />}
         <StateBlock
           state={state}
@@ -139,7 +145,9 @@ export function ListPage<T>({
               {(footerLeft || pager) && (
                 <TableFooter
                   left={footerLeft}
-                  right={pager ? <Pager page={pager.page} pageCount={pager.pageCount} onChange={pager.onChange} /> : undefined}
+                  right={
+                    pager ? <Pager page={pager.page} pageCount={pager.pageCount} onChange={pager.onChange} /> : undefined
+                  }
                 />
               )}
             </>

@@ -215,6 +215,47 @@ const sts = ['bad','now','transit','ok','cancel'].filter(s => base.some(o => o.s
 
 ---
 
+## D12 · 骨架 DOM 与稿子差两层 wrapper；第 7 关在 `ListPage` 页面上第一次有了实测数字
+
+**背景**：2026-12-02 验收要求「有后端和登录态的环境补跑本页 DOM 与像素检查」。
+2026-12-03 起本地联调环境（`apps/api` + pglite 演示种子 + `vite dev` + `login.mjs` 真登录态）
+第一次把第 7/8 关跑在了 `ListPage` 页面上。
+
+**实测（api-integration，`tools/ui-parity/dom.mjs --only api-integration`）**：
+
+- 未改工具时直接 **FAIL「实现里找不到 main .page / main > section」** ——
+  稿子的根是 `main.page`，手写页是 `main > section.page-body`，而 `ListPage` 的根是
+  `div.wrap`，`cases.json` 的 `appRoot` 里没有这个选择器，等于**整个页面根本没被比**；
+  → 已把该场景的 `appRoot` 补成 `main .page, main > section, main > .wrap`
+  （只加了「找到根」的一条路，没有放宽任何判定；`tools/` 归负责人，此处登记）。
+- 补上选择器后：**8 处差异，全部在骨架形状，不在页面逻辑**：
+  1. 稿子 `main.page > div#dyn[data-state] > (div.tools, div#tbl > div.card.list-card)`，
+     骨架是 `div.wrap > (div.ph, div.tools, div.card)` —— **少两层匿名 div**，逐节点比对时
+     从 `/1/0` 起整棵子树错位（期望 `div`，实得 `label`）；
+  2. 列表页四态：稿子 `data-state` 挂 `tbody`、状态写成 `tbody` 里的三条 `tr.st-tr.st-*`，
+     骨架统一用面板页的 `.st-block` 四分支（D11 已登记的那一条）；
+  3. 附加控件：本页工具栏多一个「加载下一批」（游标续批的入口），稿子没有——属功能性新增。
+
+**顺带修掉的一处真视觉问题**：`Card` 只画 `div.card`，缺稿子的 `list-card` 类，
+于是 `.list-card thead th:first-child{padding-left:20px}`、表头粘性、
+`font-size` 这一组规则全都没生效。本 PR 给 `Card` 加了可选 `className` / `dataState`，
+`ListPage` 现在画 `div.card.list-card[data-state]`（像素关的数字也因此变了，见下）。
+
+**要负责人定的**：
+
+| 选项 | 做法 | 代价 |
+| --- | --- | --- |
+| A（建议）| **骨架 v2**：`ListPage` 加 `div[data-state]` + 内层 `div` 两层匿名 wrapper，列表四态改回稿子的 `tbody` 三行（`Table` 接 `empty/loading/error` 节点，`ui/state` 补行内形态） | 动 `ui/` 三个文件；#554 / #555 要跟着 rebase；第 7 关从此对列表页有判别力 |
+| B | 保持现状，把这 8 处记进 `dom-known.json` 当已知差异 | 第 7 关对六张填表页继续「看不出来」，等于这道关在填表轮失效 |
+| C | 六页退回手写骨架（D11 的撤回路径） | 第 3 关额度回不去，`component-only` 硬拦下不来 |
+
+**第 8 关的数字**：`pixel.mjs` 原口径 45.04%（截图落在 loading 骨架：
+它等 `table` 选择器 + 600ms，本页有两个查询）；等数据落表后重跑 **44.61%**。
+差异主要在左侧栏（稿子这一页是「系统」分组 + 角标 16，实现是全量 22 页导航），
+记录值 11.098% 来自部署环境，两者不可比 —— 与 README 里「第 8 关判别力为零」的结论一致。
+
+---
+
 ## 一句话版
 
 | 编号 | 事项 | 建议 | 谁定 |
@@ -230,3 +271,4 @@ const sts = ['bad','now','transit','ok','cancel'].filter(s => base.some(o => o.s
 | D9 | 金额小数位（稿子整数 vs 本仓两位） | 已按 B 落实（仅采购单列表页，可一键撤回） | 负责人 + 财务 |
 | D10 | 统计片条数（稿子全量真数 vs 我们只有本页） | 已落实：片恒四档 + 只在能算准时画数 | 负责人 |
 | D11 | 列表页骨架换 `ui/ListPage`（四态 DOM 变化 + 第 6 关盲区 + 六页是否迁移 + `ui/` 七个缺口） | 六页下一批一次性迁；先改 `structure.mjs` 认组件（补丁即 #553）；`ui/` 还差 `Button.sm` 与带头 `Card` | 负责人 + 工具维护者 |
+| D12 | 骨架 DOM 少两层 wrapper、列表四态用 `.st-block`（第 7 关实测 8 处；`Card` 缺 `list-card` 已修） | A：骨架 v2 按稿子画（`tbody` 三行 + 两层匿名 div），#554/#555 跟着 rebase | 负责人 + 工具维护者 |
