@@ -24,6 +24,32 @@ pnpm install
 `install-hooks.ps1` 会把 `tools/pre-commit` 装进 `.git/hooks`。不想装也能开发，但提交前请自己跑一次
 `pwsh -NoProfile -File tests\run.ps1`，CI 跑的是同一个入口。
 
+### 环境变量模板：开发只抄 `.env.dev.example`
+
+仓库里有两个模板，按场景二选一，不要混：
+
+| 场景 | 模板 | 关键组合 |
+| --- | --- | --- |
+| 本地开发 | `.env.dev.example` | `NODE_ENV=development` + `PUBLIC_BASE_URL=http://localhost:5173` + 本机 PostgreSQL |
+| 生产 / Docker Compose | `.env.example` | `NODE_ENV=production` + 必须是真实 https 域名 |
+
+```powershell
+Copy-Item .env.dev.example .env
+```
+
+注意：**API 不读 `.env` 文件**（没有 dotenv 依赖，见第四节末尾）。复制出来的 `.env` 只给
+`docker compose` / 读取 `env_file` 的工具用；直接 `pnpm -C apps/api dev` 时，把模板值导入当前 shell：
+
+```powershell
+Get-Content .env.dev.example | Where-Object { $_ -match '^[A-Z]' } |
+  ForEach-Object { $k, $v = $_ -split '=', 2; Set-Item "env:$k" $v }
+```
+
+`NODE_ENV=production` + 本机地址（`localhost` / `127.0.0.1` / `0.0.0.0` / `::1`）会被
+`apps/api/src/platform/config.ts` 的 `assertPublicBaseUrl` 直接拒绝启动——所以生产模板里
+`PUBLIC_BASE_URL` 是 `https://qingdan.example.com` 占位，**部署前必须换成最终域名**。
+模板本身的自检在 `tools/check-env-templates.mjs`（CI 里由 `tests/deploy-config.test.ps1` 调起）。
+
 ## 三、数据库与种子数据
 
 ```powershell
