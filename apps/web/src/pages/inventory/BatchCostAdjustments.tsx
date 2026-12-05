@@ -8,6 +8,8 @@ import { useState } from 'react';
 import { ApiError } from '../../api/client';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { formatMoney, isPositiveDecimal } from '../../lib/decimal';
+import { resolveListState } from '../../lib/list-state';
+import { StateBlock } from '../../ui';
 import {
   COST_ADJUSTMENT_STATUS_LABEL,
   COST_ADJUSTMENT_TIER_LABEL,
@@ -194,6 +196,12 @@ export function BatchCostAdjustments({
   if (!canRead) return null;
 
   const items = list.data?.items ?? [];
+  // 四态交给 StateBlock（data-state 常驻，表头不随状态挂卸）。
+  const listState = resolveListState({
+    isPending: list.isPending,
+    hasError: list.isError,
+    isEmpty: items.length === 0,
+  });
   const rejectingItem = items.find((item) => item.id === rejectingId);
 
   const submitCreate = () => {
@@ -322,18 +330,19 @@ export function BatchCostAdjustments({
       ) : null}
 
       <div className="cost-table-wrap">
-        {list.isPending ? (
-          <ListLoading label="成本更正历史加载中…" />
-        ) : list.isError ? (
-          <ListError
-            title="成本更正历史加载失败"
-            error={list.error}
-            message={costAdjustmentErrorText(list.error, '成本更正历史加载失败')}
-            onRetry={() => void list.refetch()}
-          />
-        ) : items.length === 0 ? (
-          <ListEmpty title="暂无成本更正记录。只有确实需要修正批次锁价时才发起。" />
-        ) : (
+        <StateBlock
+          state={listState}
+          loading={<ListLoading label="成本更正历史加载中…" />}
+          error={(
+            <ListError
+              title="成本更正历史加载失败"
+              error={list.error}
+              message={costAdjustmentErrorText(list.error, '成本更正历史加载失败')}
+              onRetry={() => void list.refetch()}
+            />
+          )}
+          empty={<ListEmpty title="暂无成本更正记录。只有确实需要修正批次锁价时才发起。" />}
+          filled={(
           <table className="cost-table">
             <thead>
               <tr>
@@ -423,7 +432,8 @@ export function BatchCostAdjustments({
               ))}
             </tbody>
           </table>
-        )}
+          )}
+        />
       </div>
 
       {rejectingItem ? (
