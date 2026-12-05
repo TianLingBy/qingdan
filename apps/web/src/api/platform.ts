@@ -40,7 +40,7 @@ export interface MeResult {
   readonly scope: readonly { domain: string; actions: readonly string[] }[];
 }
 
-/** 岗位（权限模板，契约 positions.ts；#156 上线前此端点 501，面板需降级）。 */
+/** 岗位（权限模板，契约 positions.ts；端点已上线（platform.position.list），面板需降级）。 */
 export interface PositionSummary {
   readonly id: string;
   readonly name: string;

@@ -328,19 +328,25 @@ export function FlowView({ scope, loading, error, onRetry, onOpen }: FlowViewPro
           <h2 className="text-sm font-semibold text-amber-900">链路断点（{BROKEN_LINKS.length} 处）</h2>
           <span className="text-xs text-amber-700/80">断点不是单据，所以没有入口，也不能点</span>
         </div>
-        <ul className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {BROKEN_LINKS.map(({ link, fromName, toName }) => (
-            <li
-              key={`${link.from}-${link.to}`}
-              className="rounded-lg border border-dashed border-amber-300 bg-white/70 p-3"
-            >
-              <p className="text-xs font-medium text-amber-900">
-                {fromName} → {toName}：{link.gap?.label}
-              </p>
-              <p className="mt-1 text-xs leading-relaxed text-amber-800/80">{link.gap?.detail}</p>
-            </li>
-          ))}
-        </ul>
+        {BROKEN_LINKS.length === 0 ? (
+          <p className="mt-3 text-xs leading-relaxed" style={{ color: 'var(--ok)' }}>
+            主链已打通：A 完成生成入库批次（D5）、B 完成产出成品批次并结转损耗（F3）、E 完成自动生成 C 草稿。
+          </p>
+        ) : (
+          <ul className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {BROKEN_LINKS.map(({ link, fromName, toName }) => (
+              <li
+                key={`${link.from}-${link.to}`}
+                className="rounded-lg border border-dashed border-amber-300 bg-white/70 p-3"
+              >
+                <p className="text-xs font-medium text-amber-900">
+                  {fromName} → {toName}：{link.gap?.label}
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-amber-800/80">{link.gap?.detail}</p>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section className="panel">
@@ -423,7 +429,7 @@ export function FlowView({ scope, loading, error, onRetry, onOpen }: FlowViewPro
         <h2 className="text-sm font-semibold text-slate-900">怎么看这张图</h2>
         <ul className="mt-2 space-y-1 text-xs leading-relaxed text-slate-500">
           <li>· 箭头只表示单据的业务先后，不代表系统会自动跑批；每一步都要有人开单或确认。</li>
-          <li>· 「已通」= 这张单的核心动作接口都在；「缺动作」= 单能开，但有关键动作还返回 501。</li>
+          <li>· 「已通」= 这张单的核心动作接口都在；「缺动作」= 核心动作还缺（见卡片上的缺口说明）。</li>
           <li>· 灰色卡片是你没有权限进入的单据；图本身不拦人，接口会拦（D15 / D27）。</li>
           <li>· 金额一律以接口返回为准；图上不写示例数字，避免和真实账目混淆。</li>
         </ul>

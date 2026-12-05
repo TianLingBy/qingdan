@@ -45,7 +45,7 @@ export function EmployeesPage() {
     queryKey: ['me'],
     queryFn: fetchMe,
   });
-  // 岗位模板用于覆盖面板的基线列；端点未上线（501）时降级为无基线对照。
+  // 岗位模板用于覆盖面板的基线列；岗位目录已上线，用于覆盖面板的基线列。
   const positionsQuery = useQuery({
     queryKey: ['positions'],
     queryFn: fetchPositions,
