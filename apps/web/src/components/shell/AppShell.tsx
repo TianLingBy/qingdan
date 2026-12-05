@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Icon } from '../icons/Icon';
 import { SidebarNav } from '../nav/SidebarNav';
 import type { RouteSpec } from '../../router/routes';
-import { applyTheme, readStoredMode, type ThemeMode } from '../../lib/theme';
+import { applyTheme, readStoredMode, subscribeTheme, type ThemeMode } from '../../lib/theme';
 
 /**
  * 应用外壳（#503）：按 design/v3.0/index.html 的 `.app > .sb + .main` 逐块照抄。
@@ -30,6 +30,9 @@ export interface AppShellProps {
 /** 顶栏太阳/月亮 + 主题切换；三态 system→light→dark→system 循环。 */
 function ThemeToggle() {
   const [mode, setMode] = useState<ThemeMode>(() => readStoredMode());
+  // 订阅实际生效值变化：跟随系统时，系统换色后图标与文案要跟着变。
+  const [, setTick] = useState(0);
+  useEffect(() => subscribeTheme(() => setTick((n) => n + 1)), []);
   const dark = mode === 'dark' || (mode === 'system' && typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
 
   function next() {

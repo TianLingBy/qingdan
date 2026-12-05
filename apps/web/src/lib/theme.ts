@@ -128,13 +128,36 @@ export function applyTheme(mode: ThemeMode, options: ApplyThemeOptions = {}): Re
       /* 存不了就算了，本次会话仍然生效 */
     }
   }
+  // 只要当前是「跟随系统」就确保监听已挂上（会话中途切过去也能实时跟）。
+  if (mode === 'system') watchSystem();
   return resolved;
 }
 
 let watching = false;
 
-/** 跟随系统的实时监听（只挂一次）。 */
-function watchSystem(onChange: () => void): void {
+/** 主题实际生效值变化时的订阅者（会话中途切「跟随系统」后系统换色也要能重渲染）。 */
+const themeListeners = new Set<() => void>();
+
+/** 订阅「实际生效的亮/暗」变化；返回取消订阅函数。 */
+export function subscribeTheme(listener: () => void): () => void {
+  themeListeners.add(listener);
+  return () => {
+    themeListeners.delete(listener);
+  };
+}
+
+function emitThemeChange(): void {
+  for (const listener of themeListeners) listener();
+}
+
+/**
+ * 跟随系统的实时监听（只挂一次）。
+ *
+ * 2026-12-05 修：原先只在 `initTheme` 且启动时偏好已是 `system` 才挂，
+ * 用户在会话里从亮色切到「跟随系统」不会挂上——之后系统换色界面不动，
+ * 与本文件承诺的「实时跟随」相反。现在由 `applyTheme` 按需挂。
+ */
+function watchSystem(): void {
   if (watching || typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return;
   }
@@ -144,7 +167,7 @@ function watchSystem(onChange: () => void): void {
       return;
     }
     applyTheme('system', { persist: false });
-    onChange();
+    emitThemeChange();
   };
   if (typeof mq.addEventListener === 'function') {
     mq.addEventListener('change', handler);
@@ -155,14 +178,10 @@ function watchSystem(onChange: () => void): void {
 }
 
 /**
- * 启动时调用一次：按已保存的偏好定主题，并在「跟随系统」时挂上系统变更监听。
+ * 启动时调用一次：按已保存的偏好定主题（「跟随系统」的监听由 applyTheme 负责挂上）。
  */
 export function initTheme(options: ApplyThemeOptions = {}): ResolvedTheme {
   const env = { ...defaultEnv(), ...options.env };
   const mode = readStoredMode(env.storage);
-  const resolved = applyTheme(mode, { ...options, persist: false, env });
-  if (mode === 'system') {
-    watchSystem(() => undefined);
-  }
-  return resolved;
+  return applyTheme(mode, { ...options, persist: false, env });
 }
