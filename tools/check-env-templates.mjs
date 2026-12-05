@@ -11,7 +11,8 @@
  *    `apps/api/src/platform/config.ts` 的规则（这里镜像同一套判定，不 import TS 源码）；
  * 2. 真实：如果 `apps/api/dist/platform/config.js` 存在（本地或构建后的 CI），
  *    用子进程跑真正的 `loadConfig(模板值)`，确认模板 + schema 默认值能被解析。
- *    CI 的 tests job 不构建 apps/api，此时打印 SKIP；本地验收先 `pnpm -C apps/api build`。
+ *    CI 会先构建 apps/api，所以 CI 里缺 dist 一律算失败（不允许静默 SKIP）；
+ *    只有在本地未构建时才跳过，并提示先 `pnpm -C apps/api build`。
  *
  * 用法：node tools/check-env-templates.mjs（退出码 0 = 全部通过）
  */
@@ -173,8 +174,14 @@ if (existsSync(distConfig)) {
     }
   }
 } else {
-  console.log('SKIP  dist 真实 parseConfig：apps/api/dist/platform/config.js 不存在');
-  console.log('      静态层已按 assertPublicBaseUrl 同款规则校验；本地验收先 pnpm -C apps/api build 再跑本脚本');
+  // #560 的根因就是这个分支在 CI 里静默跳过：没有 dist 时守卫永远绿。
+  check(!process.env.CI, 'dist 真实 parseConfig：apps/api/dist/platform/config.js 存在（CI 不允许 SKIP）');
+  if (!process.env.CI) {
+    console.log('SKIP  dist 真实 parseConfig：apps/api/dist/platform/config.js 不存在');
+    console.log('      静态层已按 assertPublicBaseUrl 同款规则校验；本地验收先 pnpm -C apps/api build 再跑本脚本');
+  } else {
+    console.error('      CI 必须先构建 apps/api：pnpm --filter "@qingdan/api..." build');
+  }
 }
 
 if (failed > 0) {

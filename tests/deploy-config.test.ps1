@@ -105,7 +105,7 @@ $mainText = Read-Text 'apps/api/src/main.ts'
 Assert-True ($mainText -notmatch 'runMigrations') 'apps/api/src/main.ts 启动时不跑迁移'
 
 # 7) 模板自检（#560）：dev / prod 模板能通过 config.ts 的 NODE_ENV + PUBLIC_BASE_URL 组合校验。
-#    脚本在 dist 存在时会额外跑真实 loadConfig；CI 的 tests job 不构建，此时只跑静态层。
+#    脚本在 dist 存在时会额外跑真实 loadConfig；CI 的 tests job 会先构建，缺 dist 直接判失败。
 $templatesTool = Join-Path $root 'tools/check-env-templates.mjs'
 Assert-True (Test-Path $templatesTool) '存在 tools/check-env-templates.mjs'
 & node $templatesTool
