@@ -329,7 +329,7 @@ export function FlowView({ scope, loading, error, onRetry, onOpen }: FlowViewPro
           <span className="text-xs text-amber-700/80">断点不是单据，所以没有入口，也不能点</span>
         </div>
         {BROKEN_LINKS.length === 0 ? (
-          <p className="mt-3 text-xs leading-relaxed" style={{ color: 'var(--ok)' }}>
+          <p className="mt-3 text-xs leading-relaxed">
             主链已打通：A 完成生成入库批次（D5）、B 完成产出成品批次并结转损耗（F3）、E 完成自动生成 C 草稿。
           </p>
         ) : (
