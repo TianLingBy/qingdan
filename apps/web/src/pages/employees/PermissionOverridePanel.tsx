@@ -5,6 +5,7 @@ import {
   type MeResult,
   type PermissionOverrideEntry,
   type PositionSummary,
+  type DryRunResult,
 } from '../../api/platform';
 import { ApiError } from '../../api/client';
 import { ACTION_WORDS, DOMAIN_WORDS, describeDeny, hasFullScope } from './domain-words';
@@ -31,6 +32,30 @@ interface OverridePanelProps {
 /** 勾选状态键：`domain.action`。 */
 function entryKey(domain: string, action: string): string {
   return `${domain}.${action}`;
+}
+
+/**
+ * 把 dryRun 结果翻成界面提示 —— **纯函数，单测直接锁**。
+ *
+ * 这是 2026-12-05 修的那个 bug 的核心：服务端 dryRun 不抛错，
+ * 越权 / 版本冲突收进 `200 + {valid:false, errors}`。只要不读 `valid`，
+ * 就会把「被拒绝」显示成「预览通过」——权限界面上最危险的假成功。
+ */
+export function describeDryRunResult(result: DryRunResult): {
+  readonly kind: 'ok' | 'error';
+  readonly text: string;
+} {
+  if (!result.valid) {
+    const detail = result.errors.map((e) => e.message).join('；');
+    return {
+      kind: 'error',
+      text: `预览未通过：${detail || '服务端拒绝，详见审计'}`,
+    };
+  }
+  return {
+    kind: 'ok',
+    text: `预览通过：${result.changes.length} 项变更可提交（未落库）。`,
+  };
 }
 
 export function PermissionOverridePanel({
@@ -103,20 +128,26 @@ export function PermissionOverridePanel({
     setBusy(dryRun ? 'preview' : 'save');
     setMessage(null);
     try {
+      if (dryRun) {
+        // 预览不会抛错：服务端把越权 / 版本冲突收进 200 的 valid:false + errors，
+        // 必须自己看 valid，否则会把"被拒绝"显示成"预览通过"。
+        const result = await updatePermissionOverrides(employee.id, payload, {
+          dryRun: true,
+          etag: lastEtag ?? undefined,
+        });
+        setMessage(describeDryRunResult(result));
+        return;
+      }
       await updatePermissionOverrides(employee.id, payload, {
-        dryRun,
+        dryRun: false,
         etag: lastEtag ?? undefined,
         onSuccess: (etag) => {
-          if (!dryRun && etag) setLastEtag(etag);
+          if (etag) setLastEtag(etag);
         },
       });
-      if (dryRun) {
-        setMessage({ kind: 'ok', text: `预览通过：${payload.length} 项变更可提交（未落库）。` });
-      } else {
-        setApplied([...applied, ...payload]);
-        setSelection(new Map());
-        setMessage({ kind: 'ok', text: `已保存 ${payload.length} 项覆盖，立即生效。` });
-      }
+      setApplied([...applied, ...payload]);
+      setSelection(new Map());
+      setMessage({ kind: 'ok', text: `已保存 ${payload.length} 项覆盖，立即生效。` });
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) {
         setMessage({ kind: 'error', text: describeDeny(error.details) });
