@@ -8,7 +8,12 @@ import { formatLocalDateTime } from '../../lib/time';
 import { authKeys } from '../auth/auth-api';
 import { ApiIntegrationPage } from '../api-integration/ApiIntegrationPage';
 import { AuditLogsPage } from '../audit/AuditLogsPage';
-import { CompaniesPage } from './CompaniesPage';
+import {
+  CompaniesPage,
+  describeRenameConflict,
+  mergeConflictIntoDraft,
+  messageForSession,
+} from './CompaniesPage';
 import { PermissionsPage } from '../permissions/PermissionsPage';
 
 /**
@@ -101,6 +106,7 @@ describe('公司管理页（#144）', () => {
     expect(html).toContain('0002');
     expect(html).toContain('华南分公司');
     expect(html).toContain('共 1 家');
+    expect(html).toContain('公司码不可修改（D16）');
     // 稿子的 `.card.list-card` 是表头粘性 / 首末列内边距的前提，不能只剩 `.card`
     expect(html).toContain('card list-card');
   });
@@ -169,6 +175,62 @@ describe('公司管理页（#144）', () => {
     expect(html).toContain('改名');
     expect(html).toContain('需要 company.update 权限');
     expect(html).toContain('disabled');
+  });
+});
+
+describe('改名 409（#565）', () => {
+  const SUBMITTED = { id: COMPANY.id, code: COMPANY.code, name: '用户刚敲的新名', version: 2 };
+
+  it('合并最新版本时保留草稿里的名字，只换 id/code/version', () => {
+    const merged = mergeConflictIntoDraft(SUBMITTED, { ...COMPANY, name: '别人改成的新名', version: 5 });
+    expect(merged.name).toBe('用户刚敲的新名');
+    expect(merged.version).toBe(5);
+    expect(merged.code).toBe(COMPANY.code);
+  });
+
+  it('合并用的是「刷新返回这一刻」的草稿，不是请求时的快照（2026-12-04 验收回归）', () => {
+    // 用户在等 refetch 期间又敲了字：草稿已经是「用户刚敲的新名（继续输入）」
+    const typedWhileWaiting = { ...SUBMITTED, name: '用户刚敲的新名（继续输入）' };
+    const merged = mergeConflictIntoDraft(typedWhileWaiting, {
+      ...COMPANY,
+      name: '别人改成的新名',
+      version: 5,
+    });
+    expect(merged.name).toBe('用户刚敲的新名（继续输入）');
+    expect(merged.name).not.toBe(SUBMITTED.name);
+    expect(merged.version).toBe(5);
+  });
+
+  it('提示里念出服务端现名、版本和服务端返回的冲突信息', () => {
+    const { text, detail } = describeRenameConflict(
+      SUBMITTED.name,
+      { ...COMPANY, name: '别人改成的新名', version: 5 },
+      '公司名称已被修改（code=VERSION_CONFLICT）',
+    );
+    expect(text).toContain('别人改成的新名');
+    expect(text).toContain('v5');
+    expect(text).toContain('你输入的名字保留着');
+    expect(detail).toContain('VERSION_CONFLICT');
+  });
+
+  it('服务端现名与用户提交的名字相同时不啰嗦，只说版本已接上', () => {
+    const { text } = describeRenameConflict(SUBMITTED.name, {
+      ...COMPANY,
+      name: SUBMITTED.name,
+      version: 5,
+    });
+    expect(text).toContain('v5');
+    expect(text).not.toContain('你输入的名字保留着');
+  });
+
+  it('异步结果只对发起它的编辑会话有效：关了重开 / 换公司都不显示（2026-12-04 验收缺口）', () => {
+    const message = { session: 1, kind: 'conflict' as const, text: 'A 的冲突提示', detail: null };
+    // 同一会话 → 显示
+    expect(messageForSession(message, 1)).toBe(message);
+    // 关掉重开同一家公司 = 新会话号 → 不显示
+    expect(messageForSession(message, 2)).toBeNull();
+    // 已关闭（没有会话）→ 不显示
+    expect(messageForSession(message, null)).toBeNull();
   });
 });
 

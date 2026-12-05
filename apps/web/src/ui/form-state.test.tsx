@@ -29,8 +29,13 @@ describe('ui/form（#510 PR-2）', () => {
     expect(html(<Field label="原因" wide><Input value="" onChange={() => {}} /></Field>)).toContain('class="w"');
   });
 
-  it('Alert 角色 alert', () => {
-    expect(html(<Alert>出错了</Alert>)).toContain('role="alert"');
+  it('Alert 角色 alert，且用可显示的 .alert 类而不是登录页的 .lg-alert', () => {
+    const out = html(<Alert>出错了</Alert>);
+    expect(out).toContain('role="alert"');
+    expect(out).toContain('class="alert alert-warn"');
+    expect(out).not.toContain('lg-alert');
+    expect(html(<Alert kind="bad">失败</Alert>)).toContain('alert alert-bad');
+    expect(html(<Alert kind="ok">成功</Alert>)).toContain('alert alert-ok');
   });
 });
 
