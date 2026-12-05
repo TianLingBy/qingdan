@@ -60,9 +60,28 @@ export async function fetchMe(): Promise<MeResult> {
   return apiClient.get<MeResult>('/auth/me');
 }
 
-export async function fetchEmployees(): Promise<{ items: EmployeeSummary[]; nextCursor: string | null }> {
+/** 员工列表筛选（对应 `EmployeeListQuerySchema`，全部服务端过滤）。 */
+export interface EmployeeListFilters {
+  readonly keyword?: string;
+  readonly status?: '在职' | '停用';
+  readonly companyId?: string;
+  readonly positionId?: string;
+  readonly cursor?: string;
+  readonly limit?: number;
+}
+
+export async function fetchEmployees(
+  filters: EmployeeListFilters = {},
+): Promise<{ items: EmployeeSummary[]; nextCursor: string | null }> {
   return apiClient.get<{ items: EmployeeSummary[]; nextCursor: string | null }>('/employees', {
-    query: { limit: 100 },
+    query: {
+      limit: filters.limit ?? 100,
+      ...(filters.keyword ? { keyword: filters.keyword } : {}),
+      ...(filters.status ? { status: filters.status } : {}),
+      ...(filters.companyId ? { companyId: filters.companyId } : {}),
+      ...(filters.positionId ? { positionId: filters.positionId } : {}),
+      ...(filters.cursor ? { cursor: filters.cursor } : {}),
+    },
   });
 }
 
