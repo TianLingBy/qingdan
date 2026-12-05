@@ -26,12 +26,14 @@
  *
  * 退出码：0 通过 / 1 断言失败 / 2 缺少依赖或环境（SKIP）。跑完会把公司名还原，不留脏数据。
  */
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 
 const APP_BASE = process.env.APP_BASE ?? 'http://127.0.0.1:8899';
 const AUTH = process.env.AUTH ?? 'tools/ui-parity/.auth/state.json';
 const EXPECT = process.env.EXPECT ?? 'fixed';
 const REFETCH_DELAY_MS = Number(process.env.REFETCH_DELAY_MS ?? 4000);
+const SHOT_DIR = process.env.SHOT_DIR ?? 'tools/ui-parity/.auth/shots-565';
+mkdirSync(SHOT_DIR, { recursive: true });
 
 if (!existsSync(AUTH)) {
   console.log(`SKIP rename-conflict —— 没有登录态 ${AUTH}（先跑 tools/ui-parity/login.mjs）。`);
@@ -71,6 +73,17 @@ const patches = [];
 page.on('request', (request) => {
   if (request.method() === 'PATCH' && request.url().includes('/api/v1/companies/')) {
     patches.push(request.postData() ?? '');
+  }
+});
+// 同时记状态码：用来证明第一次保存是**真 409**，不是靠提示文案推断。
+const patchResponses = [];
+page.on('response', (response) => {
+  if (response.request().method() === 'PATCH' && response.url().includes('/api/v1/companies/')) {
+    patchResponses.push({
+      url: response.url(),
+      status: response.status(),
+      body: response.request().postData() ?? '',
+    });
   }
 });
 // 按**完整名字**计数：'用户输入A' 是 '用户输入AXYZ' 的前缀，子串匹配会把重试那次也算进去。
@@ -142,13 +155,30 @@ const dialogText = async () =>
   ((await dialog().textContent()) ?? '').replace(/\s+/g, ' ');
 
 const clickDialogButton = (label) =>
-  page.evaluate((text) => {
-    const button = Array.from(document.querySelectorAll('[role="dialog"] button')).find(
-      (item) => item.textContent.trim() === text,
-    );
-    if (!button) throw new Error(`改名弹窗里找不到「${text}」`);
-    button.click();
-  }, label);
+  dialog().getByRole('button', { name: label, exact: true }).click();
+
+/** 冲突提示条（Alert 组件，role="alert"）。 */
+const conflictAlert = () => dialog().getByRole('alert');
+
+/**
+ * 记录提示条的真实计算样式。只看 DOM 里有没有文字是不够的：
+ * 旧实现的 `.lg-alert` 在登录表单外是 `display: none`，脚本直接调 DOM
+ * `button.click()` 照样能拿到 200，于是「提示和重试都看不见」被误判通过。
+ */
+const alertPaint = () =>
+  conflictAlert().evaluate((el) => {
+    const style = getComputedStyle(el);
+    const box = el.getBoundingClientRect();
+    return {
+      display: style.display,
+      visibility: style.visibility,
+      opacity: style.opacity,
+      background: style.backgroundColor,
+      color: style.color,
+      width: Math.round(box.width),
+      height: Math.round(box.height),
+    };
+  });
 
 /** 按公司名找到行（名字在验收过程中会变，所以用 code 定位更稳）。 */
 const openRenameByCode = async (code) => {
@@ -214,19 +244,52 @@ try {
   const s1Text = await dialogText();
 
   if (EXPECT === 'fixed') {
+    const s1AlertVisible = await conflictAlert().isVisible();
+    const s1RetryVisible = await dialog().getByRole('button', { name: '重试', exact: true }).isVisible();
+    const s1Paint = await alertPaint();
+    await page.screenshot({ path: `${SHOT_DIR}/s1-409-conflict.png` });
+
     check('S1 刷新返回后新输入仍在', '用户输入AXYZ', s1Value);
     check('S1 提示点名服务端现名', true, s1Text.includes('服务端现名'));
     check('S1 提示带最新版本号', true, /v\d+/.test(s1Text));
     check('S1 提示带服务端返回的冲突信息', true, s1Text.includes('服务端返回'));
     check('S1 给出「再想想」与「重试」', true, s1Text.includes('再想想') && s1Text.includes('重试'));
+    const firstSave = patchResponses.find((item) => item.body.includes('"name":"用户输入A"'));
+    check('S1 第一次保存返回真 409', 409, firstSave?.status ?? null);
+    check('S1 409 来自正确的公司', true, firstSave?.url.includes(a.id) ?? false);
+    check('S1 409 后冲突提示可见（非 display:none）', true, s1AlertVisible);
+    check('S1 409 后「重试」按钮可见', true, s1RetryVisible);
+    check('S1 提示条有实际尺寸', true, s1Paint.width > 0 && s1Paint.height > 0);
+    check(
+      'S1 提示条未被 CSS 隐藏',
+      true,
+      s1Paint.display !== 'none' && s1Paint.visibility !== 'hidden' && s1Paint.opacity !== '0',
+    );
+    console.log(`INFO S1 提示条计算样式 ${JSON.stringify(s1Paint)}`);
 
-    await clickDialogButton('重试');
+    // 「重试」必须用 Playwright 的 locator.click()：它自带 actionability 检查
+    // （元素可见、未被遮挡、能接收指针事件），点不动就会抛错而不是假通过。
+    const beforeRetry = await listCompanies();
+    const retryVersion = beforeRetry.find((item) => item.id === a.id).version;
+    const [retryResponse] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          response.url().includes(`/api/v1/companies/${a.id}`),
+        { timeout: 15000 },
+      ),
+      clickDialogButton('重试'),
+    ]);
     await page.waitForTimeout(1800);
     const savedA = (await listCompanies()).find((item) => item.id === a.id);
+    check('S1 重试请求返回 200', 200, retryResponse.status());
+    check('S1 重试请求发给正确的公司', true, retryResponse.request().url().includes(a.id));
+    check('S1 重试带刷新后的 If-Match', `"${retryVersion}"`, retryResponse.request().headers()['if-match']);
     check('S1 重试后写入用户当前草稿', '用户输入AXYZ', savedA.name);
     check('S1 重试后公司码不变', a.code, savedA.code);
     check('S1 第一次保存只发一次请求', 1, patchCountFor('用户输入A'));
     check('S1 重试只发一次请求', 1, patchCountFor('用户输入AXYZ'));
+    await page.screenshot({ path: `${SHOT_DIR}/s1-retry-200.png` });
   } else {
     check('S1 旧实现：刷新返回后新输入被覆盖', true, s1Value !== '用户输入AXYZ');
     await page.keyboard.press('Escape');
