@@ -60,9 +60,9 @@ export type PurchaseOrderSort = 'orderNo' | 'totalAmount' | 'createdAt';
 /** 页码模式的列表响应：比游标模式多 `total`/`page`/`pageSize`。 */
 export interface PagedPurchaseOrders {
   readonly items: PurchaseOrder[];
-  readonly total: number;
-  readonly page: number;
-  readonly pageSize: number;
+  readonly total: number | null;
+  readonly page: number | null;
+  readonly pageSize: number | null;
   readonly nextCursor: string | null;
 }
 

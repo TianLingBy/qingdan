@@ -78,13 +78,40 @@ export async function fetchPositions(): Promise<{ items: PositionSummary[]; next
  * - 成功 204 无响应体，通过 `onSuccess` 拿响应头里的 `ETag`（新版本）；
  * - 失败 403：`details.reason` ∈ TARGET_IS_OWNER / TARGET_IS_MANAGER / TARGET_IS_FINANCE /
  *   SELF_ESCALATION_DENIED，或 `details.denied` 列出超出调用者权限的项。
+ *
+ * **dryRun 的坑（2026-12-05 修）**：`dryRun=true` 时服务端不会抛错，而是把
+ * 越权 / 版本冲突 / 目标不可改等原因**收进 200 响应体的 `valid:false` + `errors`**。
+ * 旧实现声明 `Promise<void>` 把 body 整个丢了，导致「预览」在服务端拒绝时仍显示通过。
+ * 现在 dryRun 返回 `DryRunResult`，保存路径返回 `null`，调用方必须看 `valid`。
  */
+export interface DryRunIssue {
+  readonly code: string;
+  readonly message: string;
+}
+
+export interface DryRunResult {
+  readonly dryRun: true;
+  readonly valid: boolean;
+  readonly changes: readonly unknown[];
+  readonly errors: readonly DryRunIssue[];
+}
+
+export async function updatePermissionOverrides(
+  employeeId: string,
+  overrides: readonly PermissionOverrideEntry[],
+  options: { dryRun: true; etag?: string; onSuccess?: (etag: string | null) => void },
+): Promise<DryRunResult>;
+export async function updatePermissionOverrides(
+  employeeId: string,
+  overrides: readonly PermissionOverrideEntry[],
+  options?: { dryRun?: false; etag?: string; onSuccess?: (etag: string | null) => void },
+): Promise<null>;
 export async function updatePermissionOverrides(
   employeeId: string,
   overrides: readonly PermissionOverrideEntry[],
   options: { dryRun?: boolean; etag?: string; onSuccess?: (etag: string | null) => void } = {},
-): Promise<void> {
-  await apiClient.request<void>(`/employees/${employeeId}/permissions`, {
+): Promise<DryRunResult | null> {
+  const result = await apiClient.request<DryRunResult | undefined>(`/employees/${employeeId}/permissions`, {
     method: 'PATCH',
     body: { overrides },
     headers: options.etag ? { 'If-Match': options.etag } : undefined,
@@ -94,4 +121,5 @@ export async function updatePermissionOverrides(
       options.onSuccess?.(etag);
     },
   });
+  return options.dryRun ? (result ?? { dryRun: true, valid: false, changes: [], errors: [{ code: 'EMPTY_RESPONSE', message: '预览接口没有返回结果，无法确认是否可提交' }] }) : null;
 }

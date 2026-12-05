@@ -437,7 +437,7 @@ export function SettlementsPage() {
       }
       if (
         globalThis.confirm?.(
-          `确认撤销 ${fresh.orderNo} 的结算吗？\\n\\n撤销后：\\n· 状态退回「待确认」\\n· 提成快照作废，需重新确认\\n· 会在审计里留下这条原因`
+          `确认撤销 ${fresh.orderNo} 的结算吗？\n\n撤销后：\n· 状态退回「待确认」\n· 提成快照作废，需重新确认\n· 会在审计里留下这条原因`
         ) === false
       ) {
         return;
