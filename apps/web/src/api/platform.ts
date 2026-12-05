@@ -6,7 +6,7 @@ import { apiClient } from './client';
  * 端点对齐 `packages/contracts/src/employees.ts` / `domains.ts`（D44/D50/D52）：
  * - `GET /employees`：员工列表（手机号脱敏，D15/D50）；
  * - `GET /auth/me`：当前身份 + 生效权限矩阵（D52.1②，每请求现算）；
- * - `GET /positions`：岗位列表（权限模板，#121/#156 补齐；未上线时面板降级）；
+ * - `GET /positions`：岗位列表（权限模板，已上线；读取失败时面板降级为无基线）；
  * - `PATCH /employees/{employeeId}/permissions`：个人级权限覆盖（D50），
  *   成功 204 + 响应头 `ETag: "<新版本>"`；If-Match 选填。
  */

@@ -65,6 +65,9 @@ jobs:
       - name: 不许自己拼零件（页面/外壳禁写原语类名与行内颜色）
         if: steps.changed.outputs.src != ''
         run: node tools/ui-parity/component-only.mjs --files "${{ steps.changed.outputs.src }}"
+      - name: 能力断言（前端「说没有」的东西后端到底有没有，#563）
+        if: steps.changed.outputs.src != ''
+        run: node tools/ui-parity/frontend-claims.mjs --files "${{ steps.changed.outputs.src }}"
       - name: 文字锚点比对（标题 / 表头 / 筛选项）
         if: steps.changed.outputs.files != ''
         run: node tools/ui-parity/check.mjs --files "${{ steps.changed.outputs.files }}"

@@ -168,7 +168,7 @@ export function PermissionOverridePanel({
         )}
         {positionsUnavailable && (
           <div className="border-b border-slate-200 bg-slate-50 px-5 py-2 text-xs text-slate-500">
-            岗位模板接口（GET /positions）尚未上线，基线列暂不可对照；覆盖提交不受影响。
+            岗位模板读取失败，基线列暂不可对照；覆盖提交不受影响。
           </div>
         )}
 
