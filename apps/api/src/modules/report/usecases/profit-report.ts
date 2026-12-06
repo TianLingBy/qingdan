@@ -61,6 +61,9 @@ function requireContext(ctx: ProfitReportContext): {
 } {
   const principal = ctx.request.principal;
   if (!principal) throw new AppError('UNAUTHENTICATED');
+  if (!allowsScope(principal.scope, 'profit_report', 'read')) {
+    throw new AppError('FORBIDDEN', '缺少 profit_report.read 权限');
+  }
   if (!ctx.database) {
     throw new AppError('NOT_IMPLEMENTED', '利润报表数据库未配置', {
       operationId: 'profit_report.read',

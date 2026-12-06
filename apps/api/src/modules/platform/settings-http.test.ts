@@ -368,4 +368,44 @@ describe('设置中心第 2 块（#298 / D97）', () => {
     for (const row of tokenRows.rows) expect(raw).not.toContain(row.token_hash);
     expect(raw).not.toContain('qingdan_session');
   });
+
+  it('⑧ 改手机号确认连续输错 5 次锁定并作废待确认记录，第 6 次连正确码也拒绝', async () => {
+    const attemptPhone = '13900003333';
+    const requestRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/employees/me/phone/request',
+      headers: authHeaders(managerCookie, 'req-settings-phone-attempts-req'),
+      payload: { phone: attemptPhone },
+    });
+    expect(requestRes.statusCode).toBe(200);
+
+    for (let i = 1; i <= 5; i++) {
+      const wrong = await app.inject({
+        method: 'POST',
+        url: '/api/v1/employees/me/phone/confirm',
+        headers: authHeaders(managerCookie, `req-settings-phone-attempts-wrong-${i}`),
+        payload: { code: '999999' },
+      });
+      expect(wrong.statusCode).toBe(422);
+    }
+
+    const pendingAfter5 = await test.database.query<{
+      pending_phone: string | null;
+      pending_phone_code_hash: string | null;
+    }>(
+      `SELECT pending_phone, pending_phone_code_hash FROM employee WHERE id = $1`,
+      [DEMO_IDS.managerEmployeeId],
+    );
+    expect(pendingAfter5.rows[0]!.pending_phone).toBeNull();
+    expect(pendingAfter5.rows[0]!.pending_phone_code_hash).toBeNull();
+
+    const sixthWithRightCode = await app.inject({
+      method: 'POST',
+      url: '/api/v1/employees/me/phone/confirm',
+      headers: authHeaders(managerCookie, 'req-settings-phone-attempts-6th'),
+      payload: { code: '000000' },
+    });
+    expect(sixthWithRightCode.statusCode).toBe(422);
+    expect(sixthWithRightCode.json()).toMatchObject({ code: 'VALIDATION_FAILED' });
+  });
 });

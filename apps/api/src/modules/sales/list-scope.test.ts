@@ -251,4 +251,30 @@ describe('销售单列表 scope=mine|all（D106）', () => {
     expect(response.body).toContain(othersOrder.orderNo);
     expect(response.body).not.toContain(mineOrder.orderNo);
   });
+
+  it('D106 详情 / 打印 / 收款记录同口径：无 read_all 可读自己的、读他人的 → 403；老板均可读', async () => {
+    for (const suffix of ['', '/print', '/receipts']) {
+      const ownRes = await app.inject({
+        method: 'GET',
+        url: `/api/v1/sales-orders/${mineOrder.id}${suffix}`,
+        headers: { cookie: salesCookie, 'x-request-id': nextRequestId(`own-${suffix}`) },
+      });
+      expect(ownRes.statusCode).toBe(200);
+
+      const otherRes = await app.inject({
+        method: 'GET',
+        url: `/api/v1/sales-orders/${othersOrder.id}${suffix}`,
+        headers: { cookie: salesCookie, 'x-request-id': nextRequestId(`other-${suffix}`) },
+      });
+      expect(otherRes.statusCode).toBe(403);
+      expect(otherRes.json()).toMatchObject({ code: 'FORBIDDEN' });
+
+      const ownerOtherRes = await app.inject({
+        method: 'GET',
+        url: `/api/v1/sales-orders/${mineOrder.id}${suffix}`,
+        headers: { cookie: ownerCookie, 'x-request-id': nextRequestId(`owner-${suffix}`) },
+      });
+      expect(ownerOtherRes.statusCode).toBe(200);
+    }
+  });
 });

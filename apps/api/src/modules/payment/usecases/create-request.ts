@@ -211,6 +211,12 @@ export async function createPaymentRequest(
       if (!order) {
         throw new AppError('NOT_FOUND', '销售单不存在或不在你可访问的公司内', { orderId });
       }
+      if (order.status === '已取消') {
+        throw new AppError('VALIDATION_FAILED', '已取消的销售单不可发起收款', {
+          orderId,
+          status: order.status,
+        });
+      }
 
       const receivable = receivableMicros(order);
       if (receivable <= 0n) {
