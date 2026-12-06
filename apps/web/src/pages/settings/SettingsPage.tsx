@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ACTIONS, DOCUMENT_TYPES, DOMAINS, type SettingsOverview } from '@qingdan/contracts';
 import { ApiError } from '../../api/client';
-import { applyTheme, readStoredMode, type ThemeMode } from '../../lib/theme';
+import { applyAccent, applyTheme, readStoredAccent, readStoredMode, DEFAULT_ACCENT, type AccentKey, type ThemeMode } from '../../lib/theme';
 import { SessionsBlock } from './SessionsBlock';
 import { settingsApi } from './settings-api';
 
@@ -30,6 +30,14 @@ function isForbidden(error: unknown): boolean {
   return error instanceof ApiError && error.status === 403;
 }
 
+/** 强调色四档：key 与 theme.ts 的 AccentKey、CSS 的 html[data-accent=…] 一一对应。 */
+const ACCENT_OPTIONS: readonly { readonly key: AccentKey; readonly hex: string; readonly label: string }[] = [
+  { key: 'orange', hex: '#dc4a26', label: '橙（默认）' },
+  { key: 'blue', hex: '#2f5bd8', label: '蓝' },
+  { key: 'green', hex: '#12805c', label: '绿' },
+  { key: 'violet', hex: '#6d4fd1', label: '紫' },
+];
+
 export function SettingsPage() {
   const query = useQuery({
     queryKey: ['settings', 'overview'],
@@ -40,6 +48,7 @@ export function SettingsPage() {
 
   const state = query.isPending ? 'loading' : query.isError ? 'error' : 'filled';
   const [themeMode, setThemeMode] = useState<ThemeMode>(readStoredMode);
+  const [accent, setAccent] = useState<AccentKey>(readStoredAccent);
 
   const themeOptions: ReadonlyArray<readonly [ThemeMode, string]> = [
     ['system', '跟随系统'],
@@ -89,8 +98,19 @@ export function SettingsPage() {
                 <small>用于选中态、徽标与焦点</small>
               </div>
               <div className="sw">
-                {['#dc4a26', '#2f5bd8', '#12805c', '#6d4fd1'].map((color) => (
-                  <button key={color} type="button" style={{ ['--c' as string]: color }} title={color} aria-label={color} />
+                {ACCENT_OPTIONS.map((option) => (
+                  <button
+                    key={option.key}
+                    type="button"
+                    style={{ ['--c' as string]: option.hex }}
+                    title={option.label}
+                    aria-label={option.label}
+                    aria-pressed={accent === option.key}
+                    onClick={() => {
+                      applyAccent(option.key);
+                      setAccent(option.key);
+                    }}
+                  />
                 ))}
               </div>
             </div>
@@ -105,6 +125,9 @@ export function SettingsPage() {
                 onClick={() => {
                   setThemeMode('system');
                   applyTheme('system');
+                  // 外观偏好包含强调色，一并回默认（副标题承诺的是「清除本机保存的外观偏好」）
+                  applyAccent(DEFAULT_ACCENT);
+                  setAccent(DEFAULT_ACCENT);
                 }}
               >
                 恢复默认
