@@ -746,4 +746,78 @@ describe('sales 销售单用例（PGlite + seed 演示租户）', () => {
       reason: 'already_cancelled',
     });
   });
+
+  it('B3：改单修改行明细时同事务释放旧批次待执行占用并重占新批次待执行占用', async () => {
+    const pendingOf = async (batchId: string): Promise<string> => {
+      const res = await test.database.query<{ pending_execution_qty: string }>(
+        `SELECT trim_scale(pending_execution_qty) AS pending_execution_qty
+           FROM inventory_batch WHERE id = $1::uuid`,
+        [batchId],
+      );
+      return res.rows[0]!.pending_execution_qty;
+    };
+
+    const beforeA = Number(await pendingOf(BATCH_A_ID));
+    const beforeB = Number(await pendingOf(BATCH_B_ID));
+
+    const order = await createOne({
+      lines: [
+        {
+          productId: PRODUCT_ID,
+          batchIds: [BATCH_A_ID],
+          qty: '4',
+          unitPrice: '15',
+          amount: '60',
+        },
+      ],
+      fees: [],
+    });
+    expect(Number(await pendingOf(BATCH_A_ID))).toBe(beforeA + 4);
+    expect(Number(await pendingOf(BATCH_B_ID))).toBe(beforeB);
+
+    const updated = await updateSalesOrder(
+      writeCtx({}, {
+        params: { id: order.id },
+        headers: { 'if-match': '"1"' },
+        body: {
+          lines: [
+            {
+              productId: PRODUCT_ID,
+              batchIds: [BATCH_B_ID],
+              qty: '6',
+              unitPrice: '25',
+              amount: '150',
+            },
+          ],
+        },
+      }).ctx,
+    );
+    expect(updated.version).toBe(2);
+    expect(Number(await pendingOf(BATCH_A_ID))).toBe(beforeA);
+    expect(Number(await pendingOf(BATCH_B_ID))).toBe(beforeB + 6);
+
+    // 若新行占用超过可用量，整个改单事务回滚，旧占用保持不丢失。
+    await expectAppError(
+      updateSalesOrder(
+        writeCtx({}, {
+          params: { id: order.id },
+          headers: { 'if-match': '"2"' },
+          body: {
+            lines: [
+              {
+                productId: PRODUCT_ID,
+                batchIds: [BATCH_A_ID],
+                qty: '99999',
+                unitPrice: '15',
+                amount: '1499985',
+              },
+            ],
+          },
+        }).ctx,
+      ),
+      'VERSION_CONFLICT',
+    );
+    expect(Number(await pendingOf(BATCH_A_ID))).toBe(beforeA);
+    expect(Number(await pendingOf(BATCH_B_ID))).toBe(beforeB + 6);
+  });
 });

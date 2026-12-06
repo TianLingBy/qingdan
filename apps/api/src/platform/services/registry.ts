@@ -245,6 +245,7 @@ export interface SalesOrderForPayment {
   readonly id: string;
   readonly tenantId: string;
   readonly companyId: string;
+  readonly status: string;
   readonly totalAmount: string;
   /** 已收款合计（含退款负数行），由 sales 侧 SQL 聚合。 */
   readonly receivedAmount: string;

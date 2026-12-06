@@ -324,18 +324,40 @@ export async function applyPaymentCallback(
       };
     }
 
+    const matchedRequest = entry.salesOrderId
+      ? null
+      : await repo.findPaymentRequestByProviderOrderNo(tx, entry.outTradeNo);
+    const requestForCompany =
+      matchedRequest &&
+      matchedRequest.companyId === entry.companyId &&
+      matchedRequest.channel === entry.channel
+        ? matchedRequest
+        : null;
+
     const order = entry.salesOrderId
       ? await salesReceiptPort().findOrderById(tx, {
           companyIds: [entry.companyId],
           orderId: entry.salesOrderId,
         })
-      : await salesReceiptPort().findOrderByNo(tx, {
-          companyId: entry.companyId,
-          orderNo: entry.outTradeNo,
-        });
+      : requestForCompany
+        ? await salesReceiptPort().findOrderById(tx, {
+            companyIds: [entry.companyId],
+            orderId: requestForCompany.salesOrderId,
+          })
+        : await salesReceiptPort().findOrderByNo(tx, {
+            companyId: entry.companyId,
+            orderNo: entry.outTradeNo,
+          });
     if (!order) {
       throw new AppError('NOT_FOUND', '支付回调对应的销售单不存在', {
         outTradeNo: entry.outTradeNo,
+      });
+    }
+    if (order.status === '已取消') {
+      throw new AppError('VALIDATION_FAILED', '已取消的销售单不可入账收款', {
+        outTradeNo: entry.outTradeNo,
+        orderId: order.id,
+        status: order.status,
       });
     }
 
@@ -387,6 +409,12 @@ export async function applyPaymentCallback(
     // 收尾与入账同事务：要么「钱进了账 + 待支付单标已付」，要么两边都没发生。
     if (entry.afterApply) {
       await entry.afterApply(tx, { receiptId, paymentTransactionId: recorded.id });
+    } else if (requestForCompany) {
+      await repo.markPaymentRequestPaid(tx, {
+        id: requestForCompany.id,
+        paidAt: new Date().toISOString(),
+        transactionId: recorded.id,
+      });
     }
 
     return {

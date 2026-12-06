@@ -530,6 +530,8 @@ export async function hasDirectDownstream(
           AND f.company_id = $2::uuid
           AND f.source_doc_id = $3::uuid
           AND f.source_doc_type IN ('A', 'purchase_order')
+        GROUP BY f.batch_id
+       HAVING COALESCE(SUM(f.delta), 0) <> 0
      ) AS exists`,
     [ctx.tenantId, state.companyId, state.id],
   );

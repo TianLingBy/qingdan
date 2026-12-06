@@ -28,6 +28,7 @@ interface OrderRow {
   id: string;
   tenant_id: string;
   company_id: string;
+  status: string;
   total_amount: string | number;
   received_amount: string | number;
 }
@@ -39,6 +40,7 @@ function decimal(value: string | number): string {
 const ORDER_COLUMNS = `o.id,
             o.tenant_id,
             o.company_id,
+            o.status,
             trim_scale(o.total_amount) AS total_amount,
             trim_scale(
               COALESCE(
@@ -70,6 +72,7 @@ async function queryOrder(
     id: row.id,
     tenantId: row.tenant_id,
     companyId: row.company_id,
+    status: row.status,
     totalAmount: decimal(row.total_amount),
     receivedAmount: decimal(row.received_amount),
   };

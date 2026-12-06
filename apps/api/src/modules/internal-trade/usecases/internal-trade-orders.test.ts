@@ -317,27 +317,24 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
 
   it('到货确认：仅在途单可确认，并原子转移关联批次', async () => {
     const created = await createOne();
-    await test.database.query(
-      `UPDATE internal_trade_order SET status = '在途', in_transit_qty = 4 WHERE id = $1`,
-      [created.id],
-    );
-    await test.database.query(
-      `UPDATE inventory_batch
-          SET in_transit_qty = 2
-        WHERE id IN ($1::uuid, $2::uuid)`,
-      [BATCH_A_ID, BATCH_B_ID],
+    await dispatchInternalTradeOrder(
+      writeCtx({}, {
+        params: { id: created.id },
+        body: { confirm: true },
+        headers: { 'if-match': '"1"' },
+      }).ctx,
     );
 
     const { ctx, state } = writeCtx({}, {
       params: { id: created.id },
       body: { confirm: true },
-      headers: { 'if-match': '"1"' },
+      headers: { 'if-match': '"2"' },
     });
     const received = await receiveInternalTradeOrder(ctx);
 
     expect(received.status).toBe('已完成');
     expect(received.inTransitQty).toBe('0');
-    expect(state.headers.ETag).toBe('"2"');
+    expect(state.headers.ETag).toBe('"3"');
     const batches = await test.database.query<{ company_id: string; in_transit_qty: string }>(
       `SELECT company_id, trim_scale(in_transit_qty) AS in_transit_qty
          FROM inventory_batch
@@ -619,22 +616,37 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     );
 
     const inTransit = await createOne();
-    await test.database.query(
-      `UPDATE internal_trade_order SET status = '在途' WHERE id = $1`,
-      [inTransit.id],
+    await dispatchInternalTradeOrder(
+      writeCtx({}, {
+        params: { id: inTransit.id },
+        body: { confirm: true },
+        headers: { 'if-match': '"1"' },
+      }).ctx,
     );
     const inTransitWrite = writeCtx(
       {},
       {
         params: { id: inTransit.id },
-        headers: { 'if-match': '"1"' },
+        headers: { 'if-match': '"2"' },
       },
     );
     const cancelledInTransit = await cancelInternalTradeOrder(
       inTransitWrite.ctx,
     );
-    expect(inTransitWrite.state.headers.ETag).toBe('"2"');
+    expect(inTransitWrite.state.headers.ETag).toBe('"3"');
     expect(cancelledInTransit.status).toBe('已取消');
+    expect(cancelledInTransit.inTransitQty).toBe('0');
+    const releasedBatches = await test.database.query<{ in_transit_qty: string }>(
+      `SELECT trim_scale(in_transit_qty) AS in_transit_qty
+         FROM inventory_batch
+        WHERE id IN ($1::uuid, $2::uuid)
+        ORDER BY id`,
+      [BATCH_A_ID, BATCH_B_ID],
+    );
+    expect(releasedBatches.rows).toEqual([
+      { in_transit_qty: '0' },
+      { in_transit_qty: '0' },
+    ]);
 
     const completed = await createOne();
     await test.database.query(
@@ -1168,5 +1180,107 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
         }).ctx,
       ),
     ).resolves.toMatchObject({ status: '已完成' });
+  });
+
+  it('B8：奇数 / 小数数量按 6 位小数均分至多批次并正确发货 / 到货确认', async () => {
+    const BATCH_C_ID = '01900000-0000-7000-8000-000000005129';
+    await test.database.query(
+      `UPDATE inventory_batch SET company_id = $1::uuid WHERE id IN ($2::uuid, $3::uuid)`,
+      [DEMO_IDS.companyId, BATCH_A_ID, BATCH_B_ID],
+    );
+    await test.database.query(
+      `INSERT INTO inventory_batch
+         (id, tenant_id, company_id, product_id, batch_no, locked_unit_cost,
+          inbound_qty, referenced_qty, in_transit_qty, pending_execution_qty, custodian_id)
+       VALUES ($1, $2, $3, $4, 'N-UNIT-C', '10', '1000', '0', '0', '0', $5)
+       ON CONFLICT (id) DO NOTHING`,
+      [BATCH_C_ID, DEMO_IDS.tenantId, DEMO_IDS.companyId, PRODUCT_ID, DEMO_IDS.ownerEmployeeId],
+    );
+
+    // 1) qty = '1' 分摊到 2 批 → 每批 0.5（旧实现整数截断为 0）
+    const halfSplit = await createOne({
+      lines: [
+        {
+          productId: PRODUCT_ID,
+          batchIds: [BATCH_A_ID, BATCH_B_ID],
+          qty: '1',
+          unitPrice: '15',
+          amount: '15',
+        },
+      ],
+    });
+    await dispatchInternalTradeOrder(
+      writeCtx({}, {
+        params: { id: halfSplit.id },
+        body: { confirm: true },
+        headers: { 'if-match': '"1"' },
+      }).ctx,
+    );
+    const halfTransit = await test.database.query<{ in_transit_qty: string }>(
+      `SELECT trim_scale(in_transit_qty) AS in_transit_qty
+         FROM inventory_batch
+        WHERE id IN ($1::uuid, $2::uuid)
+        ORDER BY id`,
+      [BATCH_A_ID, BATCH_B_ID],
+    );
+    expect(halfTransit.rows).toEqual([
+      { in_transit_qty: '0.5' },
+      { in_transit_qty: '0.5' },
+    ]);
+    await receiveInternalTradeOrder(
+      writeCtx({}, {
+        params: { id: halfSplit.id },
+        body: { confirm: true },
+        headers: { 'if-match': '"2"' },
+      }).ctx,
+    );
+    await test.database.query(
+      `UPDATE inventory_batch SET company_id = $1::uuid WHERE id IN ($2::uuid, $3::uuid)`,
+      [DEMO_IDS.companyId, BATCH_A_ID, BATCH_B_ID],
+    );
+
+    // 2) qty = '10' 分摊到 3 批 → 3.333333 + 3.333333 + 3.333334（末批承接 6 位尾差）
+    const threeWay = await createOne({
+      lines: [
+        {
+          productId: PRODUCT_ID,
+          batchIds: [BATCH_A_ID, BATCH_B_ID, BATCH_C_ID],
+          qty: '10',
+          unitPrice: '15',
+          amount: '150',
+        },
+      ],
+    });
+    await dispatchInternalTradeOrder(
+      writeCtx({}, {
+        params: { id: threeWay.id },
+        body: { confirm: true },
+        headers: { 'if-match': '"1"' },
+      }).ctx,
+    );
+    const threeTransit = await test.database.query<{ in_transit_qty: string }>(
+      `SELECT trim_scale(in_transit_qty) AS in_transit_qty
+         FROM inventory_batch
+        WHERE id IN ($1::uuid, $2::uuid, $3::uuid)
+        ORDER BY id`,
+      [BATCH_A_ID, BATCH_B_ID, BATCH_C_ID],
+    );
+    expect(threeTransit.rows).toEqual([
+      { in_transit_qty: '3.333333' },
+      { in_transit_qty: '3.333333' },
+      { in_transit_qty: '3.333334' },
+    ]);
+    const receivedThree = await receiveInternalTradeOrder(
+      writeCtx({}, {
+        params: { id: threeWay.id },
+        body: { confirm: true },
+        headers: { 'if-match': '"2"' },
+      }).ctx,
+    );
+    expect(receivedThree.status).toBe('已完成');
+    await test.database.query(
+      `UPDATE inventory_batch SET company_id = $1::uuid WHERE id IN ($2::uuid, $3::uuid, $4::uuid)`,
+      [DEMO_IDS.companyId, BATCH_A_ID, BATCH_B_ID, BATCH_C_ID],
+    );
   });
 });

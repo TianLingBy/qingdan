@@ -40,7 +40,7 @@ const OTHER_COMPANY_ID = '01900000-0000-7000-8000-000000001103';
 const FLOW_ID = '01900000-0000-7000-8000-000000001131';
 
 const FULL_SCOPE: ScopeMatrix = [
-  { domain: 'processing', actions: ['read', 'create', 'update', 'ship', 'delete', 'approve'] },
+  { domain: 'processing', actions: ['read', 'read_all', 'create', 'update', 'ship', 'delete', 'approve', 'view_price'] },
 ];
 const READ_ONLY_SCOPE: ScopeMatrix = [{ domain: 'processing', actions: ['read'] }];
 const UPDATE_ONLY_SCOPE: ScopeMatrix = [
@@ -1220,5 +1220,178 @@ describe('processing 加工单用例（PGlite + seed 演示租户）', () => {
       allowed: false,
       reason: 'already_cancelled',
     });
+  });
+
+  it('B3：改单变更投入批次时同事务释放旧批次待执行占用并重占新批次', async () => {
+    const pendingOf = async (batchId: string): Promise<string> => {
+      const res = await test.database.query<{ pending_execution_qty: string }>(
+        `SELECT trim_scale(pending_execution_qty) AS pending_execution_qty
+           FROM inventory_batch WHERE id = $1::uuid`,
+        [batchId],
+      );
+      return res.rows[0]!.pending_execution_qty;
+    };
+
+    const before1 = Number(await pendingOf(BATCH_ID));
+    const before2 = Number(await pendingOf(BATCH_2_ID));
+
+    const created = await createOne({
+      materialBatchIds: [{ batchId: BATCH_ID, qty: '25.000000' }],
+      inputQty: '25',
+    });
+    expect(Number(await pendingOf(BATCH_ID))).toBe(before1 + 25);
+    expect(Number(await pendingOf(BATCH_2_ID))).toBe(before2);
+
+    const updated = await updateProcessingOrder(
+      writeCtx({}, {
+        params: { id: created.id },
+        headers: { 'if-match': '"1"' },
+        body: {
+          materialBatchIds: [{ batchId: BATCH_2_ID, qty: '30.000000' }],
+          inputQty: '30',
+        },
+      }).ctx,
+    );
+    expect(updated.version).toBe(2);
+    expect(Number(await pendingOf(BATCH_ID))).toBe(before1);
+    expect(Number(await pendingOf(BATCH_2_ID))).toBe(before2 + 30);
+
+    await expectAppError(
+      updateProcessingOrder(
+        writeCtx({}, {
+          params: { id: created.id },
+          headers: { 'if-match': '"2"' },
+          body: {
+            materialBatchIds: [{ batchId: BATCH_ID, qty: '999999.000000' }],
+            inputQty: '999999',
+          },
+        }).ctx,
+      ),
+      'VERSION_CONFLICT',
+    );
+    expect(Number(await pendingOf(BATCH_ID))).toBe(before1);
+    expect(Number(await pendingOf(BATCH_2_ID))).toBe(before2 + 30);
+  });
+
+  it('B6：小数材料用量（1.5 / 0.5）完成与成品发运负数格式化正确，不产生 -1.-5', async () => {
+    const fractionalComplete = await createOne({
+      materialBatchIds: [{ batchId: BATCH_ID, qty: '1.500000' }],
+      inputQty: '1.5',
+      lossQty: '0.5',
+    });
+    const completed = await completeProcessingOrder(
+      writeCtx({}, {
+        params: { id: fractionalComplete.id },
+        headers: { 'if-match': '"1"' },
+        body: {
+          lossQty: '0.5',
+          auxMaterials: '零头辅料',
+          fees: [FEE],
+        },
+      }).ctx,
+    );
+    expect(completed.status).toBe('已完成');
+    expect(completed.sellableQty).toBe('1');
+
+    const matFlows = await test.database.query<{ delta: string }>(
+      `SELECT trim_scale(delta) AS delta
+         FROM inventory_flow
+        WHERE source_doc_type = 'B' AND source_doc_id = $1::uuid AND delta < 0`,
+      [fractionalComplete.id],
+    );
+    expect(matFlows.rows[0]?.delta).toBe('-1.5');
+
+    const fractionalShip = await createOne({
+      materialBatchIds: [{ batchId: BATCH_ID, qty: '0.500000' }],
+      inputQty: '0.5',
+      lossQty: null,
+    });
+    const shipped = await ship(
+      fractionalShip.id,
+      {
+        transitStage: 'finished',
+        transitTo: 'warehouse',
+        lossQty: '0',
+        custodianId: DEMO_IDS.ownerEmployeeId,
+      },
+      1,
+    );
+    expect(shipped.status).toBe('在途');
+  });
+
+  it('B10：无 processing.view_price 时列表/详情/改单/发收货/验收金额均脱敏为 null', async () => {
+    const noPriceScope: ScopeMatrix = [
+      {
+        domain: 'processing',
+        actions: ['read', 'read_all', 'create', 'update', 'ship', 'approve'],
+      },
+    ];
+    const created = await createOne({}, { scope: noPriceScope });
+    expect(created.fees[0]).toMatchObject({ unitPrice: null, amount: null });
+
+    const detail = await getProcessingOrder(
+      readCtx({ scope: noPriceScope }, { params: { id: created.id } }),
+    );
+    expect(detail.fees[0]).toMatchObject({ unitPrice: null, amount: null });
+
+    const page = await listProcessingOrders(readCtx({ scope: noPriceScope }));
+    const row = page.items.find((item) => item.id === created.id)!;
+    expect(row.fees[0]).toMatchObject({ unitPrice: null, amount: null });
+
+    const updated = await updateProcessingOrder(
+      writeCtx({ scope: noPriceScope }, {
+        params: { id: created.id },
+        headers: { 'if-match': '"1"' },
+        body: { fees: [{ feeName: '运杂费', qty: '1', unitPrice: '8', amount: '8' }] },
+      }).ctx,
+    );
+    expect(updated.fees[0]).toMatchObject({ unitPrice: null, amount: null });
+
+    const completed = await completeProcessingOrder(
+      writeCtx({ scope: noPriceScope }, {
+        params: { id: created.id },
+        headers: { 'if-match': '"2"' },
+        body: {
+          lossQty: '10',
+        },
+      }).ctx,
+    );
+    expect(completed.status).toBe('已完成');
+    expect(completed.outputBatch?.lockedUnitCost).toBeNull();
+
+    const completedDetail = await getProcessingOrder(
+      readCtx({ scope: noPriceScope }, { params: { id: created.id } }),
+    );
+    expect(completedDetail.fees[0]).toMatchObject({ unitPrice: null, amount: null });
+    expect(completedDetail.lossRecord).toMatchObject({ lossQty: '10', amount: null });
+
+    const completedPage = await listProcessingOrders(readCtx({ scope: noPriceScope }));
+    const completedRow = completedPage.items.find((item) => item.id === created.id)!;
+    expect(completedRow.fees[0]).toMatchObject({ unitPrice: null, amount: null });
+  });
+
+  it('B12：加工单发货后撤销发货，净流水归零时允许取消', async () => {
+    const created = await createOne({
+      materialBatchIds: [{ batchId: BATCH_ID, qty: '10.000000' }],
+      inputQty: '10',
+    });
+    const shipped = await ship(created.id, { transitStage: 'materials' }, 1);
+    expect(shipped.status).toBe('在途');
+
+    const revoked = await revoke(created.id, 2, '厂方设备故障退回');
+    expect(revoked.status).toBe('进行中');
+
+    const detailAfterRevoke = await getProcessingOrder(
+      readCtx({}, { params: { id: created.id } }),
+    );
+    expect(detailAfterRevoke.cancelable).toEqual({ allowed: true, reason: null });
+
+    const cancelled = await cancelProcessingOrder(
+      writeCtx({}, {
+        params: { id: created.id },
+        headers: { 'if-match': '"3"' },
+      }).ctx,
+    );
+    expect(cancelled.status).toBe('已取消');
   });
 });

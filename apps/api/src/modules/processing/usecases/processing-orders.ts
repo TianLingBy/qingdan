@@ -33,6 +33,7 @@ import {
   stockBatchInspectionPort,
   stockFlowPort,
   type StockReservationLine,
+  type StockReservationReceiptLine,
 } from '../../../platform/services/registry.js';
 import * as repo from '../repo.js';
 import {
@@ -167,13 +168,74 @@ function parseShipInput(body: unknown): ProcessingOrderShipInput {
 
 const SCALE = 1_000_000n;
 function micros(value: string): bigint {
-  const [whole, fraction = ''] = value.split('.');
-  return BigInt(whole ?? '0') * SCALE + BigInt(fraction.padEnd(6, '0'));
+  const negative = value.startsWith('-');
+  const body = negative ? value.slice(1) : value;
+  const [whole, fraction = ''] = body.split('.');
+  const scaled = BigInt(whole ?? '0') * SCALE + BigInt(fraction.padEnd(6, '0'));
+  return negative ? -scaled : scaled;
 }
 function decimal(value: bigint): string {
-  const whole = value / SCALE;
-  const fraction = (value % SCALE).toString().padStart(6, '0').replace(/0+$/, '');
-  return fraction ? whole.toString() + '.' + fraction : whole.toString();
+  const negative = value < 0n;
+  const abs = negative ? -value : value;
+  const whole = abs / SCALE;
+  const fraction = (abs % SCALE).toString().padStart(6, '0').replace(/0+$/, '');
+  const text = fraction ? `${whole}.${fraction}` : `${whole}`;
+  return negative ? `-${text}` : text;
+}
+
+function maskProcessingOrderAmounts<T extends ProcessingOrder>(
+  order: T,
+  canViewPrice: boolean,
+): T {
+  if (canViewPrice) return order;
+  return {
+    ...order,
+    fees: order.fees.map((fee) => ({
+      ...fee,
+      unitPrice: null as unknown as string,
+      amount: null as unknown as string,
+    })),
+  };
+}
+
+function maskProcessingOrderDetailAmounts(
+  detail: ProcessingOrderDetail,
+  canViewPrice: boolean,
+): ProcessingOrderDetail {
+  if (canViewPrice) return detail;
+  return {
+    ...maskProcessingOrderAmounts(detail, false),
+    lossRecord:
+      detail.lossRecord === null
+        ? null
+        : {
+            ...detail.lossRecord,
+            amount: null as unknown as string,
+          },
+  };
+}
+
+function maskProcessingCompleteResult(
+  result: ProcessingOrderCompleteResult,
+  canViewPrice: boolean,
+): ProcessingOrderCompleteResult {
+  if (canViewPrice || result.outputBatch === null) return result;
+  return {
+    ...result,
+    outputBatch: {
+      ...result.outputBatch,
+      lockedUnitCost: null as unknown as string,
+    },
+  };
+}
+
+function requireReadAllOrHandler(
+  principal: Principal,
+  handlerId: string | null,
+): void {
+  if (allowsScope(principal.scope, 'processing', 'read_all')) return;
+  if (handlerId === principal.actorId) return;
+  throw new AppError('FORBIDDEN', '缺少 processing.read_all 权限，且这张单不是你的');
 }
 
 function processingReservationLines(
@@ -371,10 +433,15 @@ export async function listProcessingOrders(
   const database = requireDatabase(ctx, 'processing.order.list.read');
   requireScope(principal, 'read');
   const query = parseListQuery(ctx.request, principal);
+  const canViewPrice = allowsScope(principal.scope, 'processing', 'view_price');
 
-  return withTenant(database, principal.tenantId, (tx) =>
+  const page = await withTenant(database, principal.tenantId, (tx) =>
     repo.listProcessingOrders(repoContext(tx, principal), query),
   );
+  return {
+    items: page.items.map((order) => maskProcessingOrderAmounts(order, canViewPrice)),
+    nextCursor: page.nextCursor,
+  };
 }
 
 /** 加工单详情（普通读，不记审计）；回读完成后的产出批次、损失快照与取消判定。 */
@@ -414,7 +481,9 @@ export async function getProcessingOrder(
     };
   });
   if (!detail) throw new AppError('NOT_FOUND', '加工单不存在');
-  return detail;
+  requireReadAllOrHandler(principal, detail.handlerId);
+  const canViewPrice = allowsScope(principal.scope, 'processing', 'view_price');
+  return maskProcessingOrderDetailAmounts(detail, canViewPrice);
 }
 
 /**
@@ -449,6 +518,7 @@ export async function getProcessingOrderForPrint(
     };
   });
   if (!source) throw new AppError('NOT_FOUND', '加工单不存在');
+  requireReadAllOrHandler(principal, source.order.handlerId);
   return { ...source, canViewPrice };
 }
 
@@ -519,7 +589,10 @@ export async function createProcessingOrder(
   });
 
   ctx.reply.status(201);
-  return order;
+  return maskProcessingOrderAmounts(
+    order,
+    allowsScope(principal.scope, 'processing', 'view_price'),
+  );
 }
 
 /** 修改加工单：If-Match 强 ETag；仅「进行中」可改；成功后回新 ETag。 */
@@ -540,16 +613,47 @@ export async function updateProcessingOrder(
 
   const order = await withAudit(database, audit, async (tx) => {
     // D106：改单多一次读，只为拿 handlerId —— 换的是「加工人改不了自己开的单」这个死态。
-    const before = await repo.loadProcessingOrderState(repoContext(tx, principal), id);
+    const context = repoContext(tx, principal);
+    const before = await repo.loadProcessingOrderState(context, id);
     if (!before) throw new AppError('NOT_FOUND', '加工单不存在');
     requireScopeOrHandler(principal, 'update', before.handlerId);
+    const previous =
+      input.materialBatchIds !== undefined ? await repo.getProcessingOrder(context, id) : null;
     const updated = await repo.updateProcessingOrder(
-      repoContext(tx, principal),
+      context,
       id,
       input,
       expectedVersion,
     );
     if (!updated) throw new AppError('NOT_FOUND', '加工单不存在');
+    let pendingReleases: readonly StockReservationReceiptLine[] = [];
+    let pendingReservations: readonly StockReservationReceiptLine[] = [];
+    if (input.materialBatchIds !== undefined && previous) {
+      if (previous.materialBatchIds.length > 0) {
+        pendingReleases = (
+          await stockFlowPort().releasePending(tx, {
+            tenantId: principal.tenantId,
+            companyId: updated.companyId,
+            sourceDocType: 'B',
+            sourceDocId: updated.id,
+            handledBy: principal.employeeId,
+            lines: processingReservationLines(previous.materialBatchIds),
+          })
+        ).lines;
+      }
+      if (updated.materialBatchIds.length > 0) {
+        pendingReservations = (
+          await stockFlowPort().reservePending(tx, {
+            tenantId: principal.tenantId,
+            companyId: updated.companyId,
+            sourceDocType: 'B',
+            sourceDocId: updated.id,
+            handledBy: principal.employeeId,
+            lines: processingReservationLines(updated.materialBatchIds),
+          })
+        ).lines;
+      }
+    }
     audit.companyId = updated.companyId;
     audit.changeSummary = {
       changedFields: Object.keys(input),
@@ -559,12 +663,18 @@ export async function updateProcessingOrder(
       lossQty: updated.lossQty,
       sellableQty: updated.sellableQty,
       feeCount: updated.fees.length,
+      ...(input.materialBatchIds !== undefined
+        ? { pendingReleases, pendingReservations }
+        : {}),
     };
     return updated;
   });
 
   ctx.reply.header('ETag', etagOf(order.version));
-  return order;
+  return maskProcessingOrderAmounts(
+    order,
+    allowsScope(principal.scope, 'processing', 'view_price'),
+  );
 }
 
 /**
@@ -633,7 +743,10 @@ export async function cancelProcessingOrder(
   });
 
   ctx.reply.header('ETag', etagOf(order.version));
-  return order;
+  return maskProcessingOrderAmounts(
+    order,
+    allowsScope(principal.scope, 'processing', 'view_price'),
+  );
 }
 
 export async function completeProcessingOrder(
@@ -745,7 +858,10 @@ export async function completeProcessingOrder(
     } satisfies ProcessingOrderCompleteResult;
   });
   ctx.reply.header('ETag', etagOf(expectedVersion + 1));
-  return result;
+  return maskProcessingCompleteResult(
+    result,
+    allowsScope(principal.scope, 'processing', 'view_price'),
+  );
 }
 
 /**
@@ -923,7 +1039,10 @@ export async function shipProcessingOrder(
   });
 
   ctx.reply.header('ETag', etagOf(shipped.version));
-  return shipped;
+  return maskProcessingOrderAmounts(
+    shipped,
+    allowsScope(principal.scope, 'processing', 'view_price'),
+  );
 }
 
 /** B 单到货：materials 回进行中；finished 完成状态机。 */
@@ -1005,7 +1124,10 @@ export async function receiveProcessingOrder(
   });
 
   ctx.reply.header('ETag', etagOf(received.version));
-  return received;
+  return maskProcessingOrderAmounts(
+    received,
+    allowsScope(principal.scope, 'processing', 'view_price'),
+  );
 }
 
 /** B 单撤销发货：materials 恢复占用；finished 反向恢复材料、占用并作废产出批次。 */
@@ -1098,5 +1220,8 @@ export async function revokeProcessingOrderShip(
   });
 
   ctx.reply.header('ETag', etagOf(revoked.version));
-  return revoked;
+  return maskProcessingOrderAmounts(
+    revoked,
+    allowsScope(principal.scope, 'processing', 'view_price'),
+  );
 }

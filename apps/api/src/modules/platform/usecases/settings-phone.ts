@@ -10,6 +10,7 @@ import { v7 as uuidv7 } from 'uuid';
 import type { FastifyRequest } from 'fastify';
 import { withAudit } from '../../../platform/audit/writer.js';
 import type { Principal } from '../../../platform/auth/principal.js';
+import { withTenant } from '../../../platform/auth/tenant-context.js';
 import type { AppConfig } from '../../../platform/config.js';
 import type { Database, SqlClient } from '../../../platform/db/client.js';
 import { requestIdFor } from '../../../platform/http/request-id.js';
@@ -39,9 +40,10 @@ const CONFIRM_ACTION = 'platform.settings.confirm_phone_change';
 
 /** 换号码有效期 10 分钟：比登录码宽一点（要开短信、看码、回来输），但不至于长期可试。 */
 const PHONE_CODE_TTL_MINUTES = 10;
-/** 与 `send-code.ts` 同阈值：同号 60 秒一条、24 小时 10 条。 */
+/** 与 `send-code.ts` 同阈值：同号 60 秒一条、24 小时 10 条、最多试错 5 次。 */
 const RESEND_SECONDS = 60;
 const MAX_DAILY_CODES = 10;
+const MAX_PHONE_CODE_ATTEMPTS = 5;
 
 export interface SettingsPhoneContext {
   readonly database: Database | null;
@@ -265,6 +267,116 @@ export async function confirmPhoneChange(
   const { code } = parseBody(SettingsPhoneChangeConfirmSchema, ctx.request.body);
   const summary: Record<string, unknown> = {};
 
+  // 先在独立提交的事务里校验验证码并累计失败次数，避免业务事务回滚把 attempts 计数一并抹掉。
+  const precheck = await withTenant(database, principal.tenantId, async (tx) => {
+    const result = await tx.query<PendingRow>(
+      `SELECT phone, pending_phone, pending_phone_code_hash, pending_phone_expires_at
+         FROM employee
+        WHERE id = $1 AND tenant_id = $2
+        FOR UPDATE`,
+      [principal.employeeId, principal.tenantId],
+    );
+    const self = result.rows[0];
+    if (!self) {
+      return { status: 'unauthenticated' as const };
+    }
+    if (!self.pending_phone || !self.pending_phone_code_hash || !self.pending_phone_expires_at) {
+      return { status: 'no_pending' as const };
+    }
+    if (new Date(self.pending_phone_expires_at).getTime() <= Date.now()) {
+      return { status: 'expired' as const };
+    }
+
+    const codeRowResult = await tx.query<{
+      id: string;
+      attempts: number;
+      consumed_at: Date | string | null;
+    }>(
+      `SELECT id, attempts, consumed_at
+         FROM login_code
+        WHERE phone = $1
+          AND purpose = 'phone_change'
+          AND code_hash = $2
+        ORDER BY created_at DESC
+        LIMIT 1
+        FOR UPDATE`,
+      [self.pending_phone, self.pending_phone_code_hash],
+    );
+    const codeRow = codeRowResult.rows[0];
+    if (codeRow && (codeRow.consumed_at !== null || codeRow.attempts >= MAX_PHONE_CODE_ATTEMPTS)) {
+      await tx.query(
+        `UPDATE employee
+            SET pending_phone = NULL,
+                pending_phone_code_hash = NULL,
+                pending_phone_expires_at = NULL
+          WHERE id = $1 AND tenant_id = $2`,
+        [principal.employeeId, principal.tenantId],
+      );
+      return { status: 'attempts_exceeded' as const };
+    }
+
+    const expected = hashLoginCode(self.pending_phone, code, ctx.config.loginCodePepper);
+    if (!safeEqualHex(expected, self.pending_phone_code_hash)) {
+      let nextAttempts = 1;
+      if (codeRow) {
+        const inc = await tx.query<{ attempts: number }>(
+          `UPDATE login_code
+              SET attempts = attempts + 1
+            WHERE id = $1
+            RETURNING attempts`,
+          [codeRow.id],
+        );
+        nextAttempts = inc.rows[0]?.attempts ?? codeRow.attempts + 1;
+      }
+      if (nextAttempts >= MAX_PHONE_CODE_ATTEMPTS) {
+        await tx.query(
+          `UPDATE employee
+              SET pending_phone = NULL,
+                  pending_phone_code_hash = NULL,
+                  pending_phone_expires_at = NULL
+            WHERE id = $1 AND tenant_id = $2`,
+          [principal.employeeId, principal.tenantId],
+        );
+      }
+      return { status: 'mismatch' as const, attempts: nextAttempts };
+    }
+
+    return {
+      status: 'matched' as const,
+      codeRowId: codeRow?.id ?? null,
+    };
+  });
+
+  if (precheck.status === 'unauthenticated') {
+    throw new AppError('UNAUTHENTICATED', '当前账号已不存在，请重新登录');
+  }
+  if (precheck.status === 'no_pending') {
+    throw new AppError('VALIDATION_FAILED', '没有待确认的换手机号申请', {
+      reason: 'NO_PENDING_PHONE_CHANGE',
+    });
+  }
+  if (precheck.status === 'expired') {
+    throw new AppError('VALIDATION_FAILED', '验证码已过期，请重新申请换手机号', {
+      reason: 'PHONE_CODE_EXPIRED',
+    });
+  }
+  if (precheck.status === 'attempts_exceeded') {
+    throw new AppError('VALIDATION_FAILED', '验证码错误次数已达上限，请重新申请换手机号', {
+      reason: 'PHONE_CODE_ATTEMPTS_EXCEEDED',
+    });
+  }
+  if (precheck.status === 'mismatch') {
+    if (precheck.attempts >= MAX_PHONE_CODE_ATTEMPTS) {
+      throw new AppError('VALIDATION_FAILED', '验证码错误次数已达上限，请重新申请换手机号', {
+        reason: 'PHONE_CODE_ATTEMPTS_EXCEEDED',
+      });
+    }
+    throw new AppError('VALIDATION_FAILED', '验证码不正确', {
+      reason: 'PHONE_CODE_MISMATCH',
+      remainingAttempts: MAX_PHONE_CODE_ATTEMPTS - precheck.attempts,
+    });
+  }
+
   return withAudit(
     database,
     settingsAuditEventOf(ctx.request, principal, CONFIRM_ACTION, summary),
@@ -272,7 +384,8 @@ export async function confirmPhoneChange(
       const result = await tx.query<PendingRow>(
         `SELECT phone, pending_phone, pending_phone_code_hash, pending_phone_expires_at
            FROM employee
-          WHERE id = $1 AND tenant_id = $2`,
+          WHERE id = $1 AND tenant_id = $2
+          FOR UPDATE`,
         [principal.employeeId, principal.tenantId],
       );
       const self = result.rows[0];
@@ -295,6 +408,15 @@ export async function confirmPhoneChange(
         throw new AppError('VALIDATION_FAILED', '验证码不正确', {
           reason: 'PHONE_CODE_MISMATCH',
         });
+      }
+
+      if (precheck.codeRowId) {
+        await tx.query(
+          `UPDATE login_code
+              SET consumed_at = now()
+            WHERE id = $1 AND consumed_at IS NULL`,
+          [precheck.codeRowId],
+        );
       }
 
       try {

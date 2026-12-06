@@ -218,4 +218,28 @@ describe('采购单列表 scope=mine|all（D106）', () => {
     expect(response.status).toBe(403);
     expect(response.code).toBe('FORBIDDEN');
   });
+
+  it('D106 详情同口径：无 read_all 可读自己的、读他人采购单详情 → 403；老板均 200', async () => {
+    const ownRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/purchase-orders/${mineOrder.id}`,
+      headers: { cookie: warehouseCookie, 'x-request-id': nextRequestId('detail-own') },
+    });
+    expect(ownRes.statusCode).toBe(200);
+
+    const otherRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/purchase-orders/${othersOrder.id}`,
+      headers: { cookie: warehouseCookie, 'x-request-id': nextRequestId('detail-other') },
+    });
+    expect(otherRes.statusCode).toBe(403);
+    expect(otherRes.json()).toMatchObject({ code: 'FORBIDDEN' });
+
+    const ownerRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/purchase-orders/${mineOrder.id}`,
+      headers: { cookie: ownerCookie, 'x-request-id': nextRequestId('detail-owner') },
+    });
+    expect(ownerRes.statusCode).toBe(200);
+  });
 });

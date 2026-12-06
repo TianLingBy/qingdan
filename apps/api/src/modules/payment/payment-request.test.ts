@@ -334,4 +334,20 @@ describe('支付发起侧（PGlite + seed）', () => {
     expect(response.statusCode).toBe(422);
     expect(response.json()).toMatchObject({ code: 'VALIDATION_FAILED' });
   });
+
+  it('⑩ 已取消销售单不允许发起收款：422', async () => {
+    const order = await createOrder('100', 'req-payreq-10');
+    const cancelled = await app.inject({
+      method: 'POST',
+      url: `/api/v1/sales-orders/${order.id}/cancel`,
+      headers: writeHeaders(ownerCookie, 'req-payreq-10-cancel', {
+        'if-match': `"${order.version}"`,
+      }),
+    });
+    expect(cancelled.statusCode).toBe(200);
+
+    const response = await createRequest(order.id, 'req-payreq-10-create');
+    expect(response.statusCode).toBe(422);
+    expect(response.json()).toMatchObject({ code: 'VALIDATION_FAILED' });
+  });
 });

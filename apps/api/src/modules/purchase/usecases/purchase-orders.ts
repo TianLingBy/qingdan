@@ -400,6 +400,12 @@ export async function getPurchaseOrder(ctx: PurchaseOrderContext): Promise<Purch
     return { ...order, cancelable: canCancel(order.status, downstream) };
   });
   if (!detail) throw new AppError('NOT_FOUND', '采购单不存在');
+  if (
+    !allowsScope(principal.scope, 'purchase', 'read_all') &&
+    detail.handlerId !== principal.actorId
+  ) {
+    throw new AppError('FORBIDDEN', '缺少 purchase.read_all 权限，且这张单不是你的');
+  }
 
   const canViewPrice = allowsScope(principal.scope, 'purchase', 'view_price');
   await recordAmountDetailRead(database, {
