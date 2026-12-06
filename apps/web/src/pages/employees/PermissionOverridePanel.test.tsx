@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { EmployeeSummary, MeResult, PositionSummary } from '../../api/platform';
 import { PermissionOverridePanel, describeDryRunResult } from './PermissionOverridePanel';
+import { ACTION_WORDS, DOMAIN_WORDS } from './domain-words';
 
 /**
  * 守卫「预览把服务端拒绝当通过」这个 bug（2026-12-05 审计发现）。
@@ -74,5 +75,39 @@ describe('PermissionOverridePanel 渲染', () => {
       />,
     );
     expect(html).toContain('权限');
+  });
+
+  it('老板的权限不给编辑入口（免配全权，覆盖不生效）', () => {
+    // 关键：调用者本身就是老板（全量 scope）。旧代码 `blockedOwner = isOwner && !callerIsOwner`
+    // 在老板视角下算出 false，面板会给出可点入口，但后端 is_owner 分支不读覆盖 → 假功能。
+    const ownerMe = {
+      employeeId: 'emp-1',
+      scope: DOMAIN_WORDS.map((d) => ({ domain: d.key, actions: ACTION_WORDS.map((a) => a.key) })),
+    } as unknown as MeResult;
+    const html = renderToStaticMarkup(
+      <PermissionOverridePanel
+        employee={{ ...employee, isOwner: true }}
+        me={ownerMe}
+        positions={positions}
+        positionsUnavailable={false}
+        onClose={() => {}}
+      />,
+    );
+    expect(html).toContain('老板默认全部权限');
+    const disabledCount = (html.match(/disabled=""/g) ?? []).length;
+    expect(disabledCount).toBeGreaterThanOrEqual(2);
+  });
+
+  it('自己也不能改自己的权限（服务端一律拒绝自我提权）', () => {
+    const html = renderToStaticMarkup(
+      <PermissionOverridePanel
+        employee={{ ...employee, id: me.employeeId }}
+        me={me}
+        positions={positions}
+        positionsUnavailable={false}
+        onClose={() => {}}
+      />,
+    );
+    expect(html).toContain('不能修改自己的权限');
   });
 });
