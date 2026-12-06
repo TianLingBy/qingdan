@@ -699,6 +699,21 @@ export async function updateEmployee(ctx: EmployeeWriteContext): Promise<Employe
             reason: 'ONLY_OWNER_GRANTS_OWNER',
           });
         }
+        // 不能把最后一个在职老板降权为非老板（与 disableEmployee 同口径，防租户 0 老板锁死）。
+        if (target.is_owner && input.isOwner === false && target.status === '在职') {
+          const activeOwners = await tx.query<{ id: string }>(
+            `SELECT id FROM employee
+              WHERE tenant_id = $1 AND is_owner AND status = '在职'
+              ORDER BY id
+              FOR UPDATE`,
+            [principal.tenantId],
+          );
+          if (!activeOwners.rows.some((row) => row.id !== id)) {
+            throw new AppError('FORBIDDEN', '不能取消最后一个在职老板的身份', {
+              reason: 'LAST_ACTIVE_OWNER',
+            });
+          }
+        }
       }
 
       if (input.phone !== undefined && input.phone !== target.phone) {
@@ -776,7 +791,13 @@ export async function disableEmployee(ctx: EmployeeWriteContext): Promise<Employ
     database,
     auditEventOf(ctx.request, principal, ACTION, id, summary),
     async (tx) => {
+      const callerIsOwner = await loadCallerIsOwner(tx, principal.employeeId, principal.tenantId);
       const target = await loadTargetRow(tx, id, principal.tenantId);
+
+      // 非老板不可停用老板账号（与 updateEmployee 保持对称，防多老板场景被有 employee.delete 的非老板停用）。
+      if (target.is_owner && !callerIsOwner) {
+        throw new AppError('FORBIDDEN', '不可停用老板账号', { reason: 'TARGET_IS_OWNER' });
+      }
 
       if (target.status === '停用') {
         // 幂等：已停用直接成功，不校验版本、不自增（客户端重试不应报冲突）。
@@ -785,12 +806,14 @@ export async function disableEmployee(ctx: EmployeeWriteContext): Promise<Employ
       }
 
       if (target.is_owner) {
-        const others = await tx.query<{ count: string }>(
-          `SELECT count(*) AS count FROM employee
-            WHERE tenant_id = $1 AND is_owner AND status = '在职' AND id <> $2`,
-          [principal.tenantId, id],
+        const activeOwners = await tx.query<{ id: string }>(
+          `SELECT id FROM employee
+            WHERE tenant_id = $1 AND is_owner AND status = '在职'
+            ORDER BY id
+            FOR UPDATE`,
+          [principal.tenantId],
         );
-        if (Number(others.rows[0]?.count ?? '0') === 0) {
+        if (!activeOwners.rows.some((row) => row.id !== id)) {
           throw new AppError('FORBIDDEN', '不能停用最后一个在职老板', {
             reason: 'LAST_ACTIVE_OWNER',
           });

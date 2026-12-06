@@ -1607,18 +1607,25 @@ async function assertOriginalSalesOrder(
   originalSalesOrderId: string,
   companyId: string,
 ): Promise<void> {
-  const result = await ctx.tx.query<{ id: string }>(
-    `SELECT id
+  const result = await ctx.tx.query<{ id: string; status: string }>(
+    `SELECT id, status
        FROM sales_order
       WHERE id = $1::uuid
         AND tenant_id = $2
         AND company_id = $3::uuid`,
     [originalSalesOrderId, ctx.tenantId, companyId],
   );
-  if (result.rows.length === 0) {
+  const row = result.rows[0];
+  if (!row) {
     throw new AppError('VALIDATION_FAILED', '原销售单不存在或不属于本公司', {
       originalSalesOrderId,
       companyId,
+    });
+  }
+  if (row.status !== '已完成') {
+    throw new AppError('VALIDATION_FAILED', '只有已完成的销售单才能创建客户退货单', {
+      originalSalesOrderId,
+      status: row.status,
     });
   }
 }
@@ -1688,6 +1695,76 @@ async function assertCustomerReturnBatches(
           },
         );
       }
+    }
+  }
+
+  // R2-5：校验退货批次确属原销售单出库批次，且累计退货数量不超过原单该商品售出数量。
+  const soldBatches = await ctx.tx.query<{ batch_id: string }>(
+    `SELECT DISTINCT lb.batch_id::text AS batch_id
+       FROM sales_order_line_batch lb
+      WHERE lb.tenant_id = $1
+        AND lb.company_id = $2::uuid
+        AND lb.order_id = $3::uuid`,
+    [ctx.tenantId, input.companyId, input.originalSalesOrderId],
+  );
+  const soldBatchSet = new Set(soldBatches.rows.map((row) => row.batch_id));
+  const foreignBatches = batchIds.filter((id) => !soldBatchSet.has(id));
+  if (foreignBatches.length > 0) {
+    throw new AppError('VALIDATION_FAILED', '退货批次不属于原销售单的出库批次', {
+      originalSalesOrderId: input.originalSalesOrderId,
+      batchIds: foreignBatches,
+    });
+  }
+
+  const productIds = [...new Set(lines.map((line) => line.productId))];
+  const soldQtyRows = await ctx.tx.query<{ product_id: string; qty: string }>(
+    `SELECT product_id::text AS product_id, COALESCE(SUM(qty), 0)::text AS qty
+       FROM sales_order_line
+      WHERE tenant_id = $1
+        AND company_id = $2::uuid
+        AND order_id = $3::uuid
+        AND product_id = ANY($4::uuid[])
+      GROUP BY product_id`,
+    [ctx.tenantId, input.companyId, input.originalSalesOrderId, productIds],
+  );
+  const returnedQtyRows = await ctx.tx.query<{ product_id: string; qty: string }>(
+    `SELECT rl.product_id::text AS product_id, COALESCE(SUM(rl.qty), 0)::text AS qty
+       FROM customer_return_line rl
+       JOIN customer_return r
+         ON r.id = rl.return_id
+        AND r.tenant_id = rl.tenant_id
+        AND r.company_id = rl.company_id
+      WHERE rl.tenant_id = $1
+        AND rl.company_id = $2::uuid
+        AND r.original_sales_order_id = $3::uuid
+        AND r.status <> '已取消'
+        AND rl.product_id = ANY($4::uuid[])
+      GROUP BY rl.product_id`,
+    [ctx.tenantId, input.companyId, input.originalSalesOrderId, productIds],
+  );
+  const toMicros = (v: string): bigint => {
+    const [w, f = ''] = v.split('.');
+    return BigInt(w ?? '0') * 1_000_000n + BigInt(f.slice(0, 6).padEnd(6, '0'));
+  };
+  const soldByProduct = new Map(soldQtyRows.rows.map((r) => [r.product_id, toMicros(r.qty)]));
+  const returnedByProduct = new Map(
+    returnedQtyRows.rows.map((r) => [r.product_id, toMicros(r.qty)]),
+  );
+  const requestedByProduct = new Map<string, bigint>();
+  for (const line of lines) {
+    requestedByProduct.set(
+      line.productId,
+      (requestedByProduct.get(line.productId) ?? 0n) + toMicros(line.qty),
+    );
+  }
+  for (const [productId, reqMicros] of requestedByProduct) {
+    const soldMicros = soldByProduct.get(productId) ?? 0n;
+    const prevMicros = returnedByProduct.get(productId) ?? 0n;
+    if (prevMicros + reqMicros > soldMicros) {
+      throw new AppError('VALIDATION_FAILED', '累计退货数量超过原销售单售出数量', {
+        originalSalesOrderId: input.originalSalesOrderId,
+        productId,
+      });
     }
   }
 }

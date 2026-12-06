@@ -536,6 +536,7 @@ export interface ServiceRegistry {
   readonly billingEntitlement?: BillingEntitlementPort;
   readonly processingReferences?: DownstreamReferenceSource;
   readonly salesReferences?: DownstreamReferenceSource;
+  readonly internalTradeReferences?: DownstreamReferenceSource;
   readonly settlementStatus?: SettlementStatusSource;
   readonly settlementProfitAggregate?: SettlementProfitAggregateSource;
   readonly processingLossAggregate?: ProcessingLossAggregateSource;
@@ -680,7 +681,11 @@ export function billingEntitlementPort(): BillingEntitlementPort {
  * 那会让已结算批次被误判成 T1 直接改成本。
  */
 export function downstreamReferencePort(): DownstreamReferencePort {
-  const sources = [registry.processingReferences, registry.salesReferences].filter(
+  const sources = [
+    registry.processingReferences,
+    registry.salesReferences,
+    registry.internalTradeReferences,
+  ].filter(
     (source): source is DownstreamReferenceSource => source !== undefined,
   );
   if (sources.length === 0) {

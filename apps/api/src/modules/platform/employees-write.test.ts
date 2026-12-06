@@ -512,4 +512,61 @@ describe('platform 员工管理写端点（PGlite + seed 演示租户）', () =>
     });
     expect(bearerAfter.statusCode).toBe(401);
   });
+
+  it('R2-4：唯一在职老板不能自我降权（LAST_ACTIVE_OWNER）；非老板即使有 employee.delete 也不可停用老板', async () => {
+    // 1) 唯一老板把自己 isOwner 改为 false → 403 LAST_ACTIVE_OWNER
+    const ownerRow = await test.database.query<{ version: number }>(
+      `SELECT version FROM employee WHERE id = $1`,
+      [DEMO_IDS.ownerEmployeeId],
+    );
+    const demoteSelf = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/employees/${DEMO_IDS.ownerEmployeeId}`,
+      headers: {
+        cookie: ownerCookie,
+        origin: PUBLIC_BASE_URL,
+        'if-match': `"${ownerRow.rows[0]!.version}"`,
+        'x-request-id': 'req-r2-4-demote-last-owner',
+      },
+      payload: { isOwner: false },
+    });
+    expect(demoteSelf.statusCode).toBe(403);
+    expect(demoteSelf.json()).toMatchObject({
+      code: 'FORBIDDEN',
+      details: { reason: 'LAST_ACTIVE_OWNER' },
+    });
+
+    // 2) 新建第二个老板，再给经理补授 employee.delete，经理停用老板仍 403 TARGET_IS_OWNER
+    const secondOwnerRes = await createEmployee(ownerCookie, 'req-r2-4-second-owner', {
+      ...CREATE_BODY,
+      phone: '10000000028',
+      name: '二号老板',
+      isOwner: true,
+    });
+    expect(secondOwnerRes.statusCode).toBe(201);
+    const secondOwner = secondOwnerRes.json() as EmployeeBody;
+
+    await test.database.query(
+      `INSERT INTO position_permission (tenant_id, position_id, domain, action, granted)
+       VALUES ($1, $2, 'employee', 'delete', true)
+       ON CONFLICT (position_id, domain, action) DO UPDATE SET granted = true`,
+      [DEMO_IDS.tenantId, MANAGER_POSITION_ID],
+    );
+    const managerCookie = await login(app, '10000000002', 'req-r2-4-manager-login');
+    const disableByNonOwner = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/employees/${secondOwner.id}`,
+      headers: {
+        cookie: managerCookie,
+        origin: PUBLIC_BASE_URL,
+        'if-match': `"${secondOwner.version}"`,
+        'x-request-id': 'req-r2-4-non-owner-disable-owner',
+      },
+    });
+    expect(disableByNonOwner.statusCode).toBe(403);
+    expect(disableByNonOwner.json()).toMatchObject({
+      code: 'FORBIDDEN',
+      details: { reason: 'TARGET_IS_OWNER' },
+    });
+  });
 });
