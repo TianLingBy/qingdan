@@ -1655,52 +1655,38 @@ export function PurchaseOrdersPage() {
     setPage(1);
   };
 
-  /**
-   * 「导出 CSV」——后端没有导出端点（#425 本期不接），所以导出的是**当前筛选结果的当前页**，
-   * 前端拼一份带 BOM 的 CSV（Excel 双击不乱码）。不做成假按钮，也不假装是全量导出。
-   */
-  function exportCurrentPageCsv() {
-    const header = ['单号', '供应商', '物料', '数量', '金额', '状态', '负责人', '日期'];
-    const body = visibleRows.map((order) => [
-      order.orderNo,
-      order.supplierName,
-      lineSummary(order, products),
-      qtySummary(order),
-      canViewPrice ? formatMoney(order.goodsAmount) : MASKED_AMOUNT,
-      order.status,
-      employeeLabel(order.handlerId),
-      formatDateOnly(order.createdAt),
-    ]);
-    const escape = (cell: string) => `"${cell.replace(/"/g, '""')}"`;
-    const csv = [header, ...body].map((line) => line.map(escape).join(',')).join('\r\n');
-    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `采购单-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-  }
+  const exportCsv = useMutation({
+    mutationFn: () => purchaseApi.exportCsv(filters),
+    onSuccess: ({ blob, filename }) => {
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      setNotice(`已导出 ${filename}（敏感读，服务端已记审计）。`);
+    },
+    onError: (error) => setNotice(`导出失败：${errorText(error)}`),
+  });
 
   return (
     <section className="page-body">
-      {/* 页头照稿子 `.ph`：一行大标题 + 一行短说明，右侧只放「+ 新建采购单」。
-          以前自写的 eyebrow、三行说明、告示条都不在稿子里，已删。 */}
+      {/* 页头照稿子 `.ph`：一行大标题 + 一行短说明，右侧放「导出 CSV」与「+ 新建采购单」。 */}
       <PageHeader
         title="采购单 A"
         subtitle={PAGE_DESCRIPTION}
         actions={
           <>
-            {/*
-              照稿子 `head()`（L1556）：导出在前、新建在后，新建是主按钮。
-              「导出 CSV」后端没有端点（#425 本期不接），导的是**当前筛选结果的当前页**，
-              由前端拼 CSV —— 按钮不是死的，也不假装成服务端全量导出。
-            */}
             <PageAction
-              label="导出 CSV"
+              label={exportCsv.isPending ? '导出中…' : '导出 CSV'}
               icon="dl"
-              onClick={exportCurrentPageCsv}
-              title="导出当前筛选结果（本页）为 CSV"
+              onClick={() => exportCsv.mutate()}
+              disabled={!can('export') || exportCsv.isPending}
+              title={
+                !can('export')
+                  ? '需要 purchase.export 权限'
+                  : '导出当前筛选下的全部单据（服务端按敏感读记审计，D54②）'
+              }
             />
             <PageAction
               label="新建采购单"
@@ -1916,6 +1902,7 @@ export function PurchaseOrdersPage() {
         <p className="alert alert-bad">{errorText(save.error)}</p>
       )}
       {actionError && <p className="alert alert-bad">{actionError}</p>}
+      {notice && <p className="alert alert-warn">{notice}</p>}
 
       {/*
         列表（v3.0 `list-card`）：容器与 tbody 挂同一个 data-state，数据行 `r-row`、

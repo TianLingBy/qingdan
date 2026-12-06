@@ -5,6 +5,8 @@ import { ApiError } from '../../api/client';
 import { describeListError } from '../../components/ListStates';
 import { Icon } from '../../components/icons/Icon';
 import { resolveListState } from '../../lib/list-state';
+import { companyDirectoryQueryKey } from '../../lib/company-directory';
+import { formatShanghaiDateTime } from '../../lib/date';
 import { authApi, authKeys } from '../auth/auth-api';
 import { allows } from '../../lib/access';
 
@@ -16,6 +18,14 @@ import { allows } from '../../lib/access';
  * - 改名：`PATCH /companies/{id}`，强 ETag If-Match。
  * - 写入口按 scope 三态：company.create / company.update；「来源」字段后端没有（#305），本页不画。
  */
+
+export function invalidateCompanyQueries(queryClient: ReturnType<typeof useQueryClient>) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['admin', 'companies'] }),
+    queryClient.invalidateQueries({ queryKey: companyDirectoryQueryKey }),
+    queryClient.invalidateQueries({ queryKey: authKeys.me }),
+  ]);
+}
 
 export function CompaniesPage() {
   const queryClient = useQueryClient();
@@ -35,7 +45,7 @@ export function CompaniesPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['admin', 'companies'] });
+  const invalidate = () => invalidateCompanyQueries(queryClient);
 
   const createMutation = useMutation({
     mutationFn: () => platformAdminApi.createCompany({ name: newName.trim() }),
@@ -150,7 +160,7 @@ export function CompaniesPage() {
                       company.name
                     )}
                   </td>
-                  <td className="mono muted">{company.updatedAt.slice(0, 19).replace('T', ' ')}</td>
+                  <td className="mono muted">{formatShanghaiDateTime(company.updatedAt)}</td>
                   <td className="text-right">
                     {editing?.id === company.id ? (
                       <span className="rowacts">

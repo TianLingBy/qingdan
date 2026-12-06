@@ -120,6 +120,7 @@ function exportQuery(
     customerId: filters.customerId,
     status: filters.status,
     keyword: filters.keyword,
+    scope: filters.scope,
   };
 }
 

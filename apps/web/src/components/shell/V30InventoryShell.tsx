@@ -159,6 +159,65 @@ function routeLabel(route: RouteSpec): string {
   return ROUTE_LABEL[route.id] ?? route.title;
 }
 
+export function buildShellNavGroups(routes: readonly RouteSpec[]): readonly ShellNavGroup[] {
+  const routeById = new Map(routes.map((route) => [route.id, route]));
+  const pick = (ids: readonly string[]) =>
+    ids
+      .map((id) => routeById.get(id))
+      .filter((route): route is RouteSpec => route !== undefined);
+
+  return [
+    {
+      key: 'public',
+      label: '公共',
+      icon: GROUP_ICON.公共,
+      routes: pick(['workbench', 'flow']),
+    },
+    {
+      key: 'documents',
+      label: '单据与结算',
+      icon: GROUP_ICON.单据与结算,
+      routes: pick([
+        'purchase-orders',
+        'processing-orders',
+        'sales-orders',
+        'internal-trades',
+        'settlements',
+        'reversals',
+      ]),
+    },
+    {
+      key: 'companies',
+      label: '公司档案',
+      icon: GROUP_ICON.主数据,
+      routes: pick(['products', 'customers', 'suppliers', 'processors', 'masterdata-dedupe']),
+    },
+    {
+      key: 'inventory',
+      label: '库存',
+      icon: GROUP_ICON.库存,
+      routes: pick(['inventory', 'inventory-flows', 'stocktakes']),
+    },
+    {
+      key: 'organization-report',
+      label: '组织与报表',
+      icon: GROUP_ICON.组织,
+      routes: pick([
+        'profit-report',
+        'employees',
+        'permissions',
+        'companies',
+      ]),
+    },
+    {
+      key: 'system',
+      label: '系统',
+      icon: GROUP_ICON.系统,
+      routes: pick(['audit-logs', 'api-integration', 'settings']),
+    },
+  ].filter((group) => group.routes.length > 0);
+}
+
 export interface V30InventoryShellProps {
   readonly routes: readonly RouteSpec[];
   readonly currentPath: string;
@@ -207,64 +266,10 @@ export function V30InventoryShell({
     (sum, count) => sum + count,
     0,
   );
-  const groups = useMemo<readonly ShellNavGroup[]>(() => {
-    const routeById = new Map(routes.map((route) => [route.id, route]));
-    const pick = (ids: readonly string[]) =>
-      ids
-        .map((id) => routeById.get(id))
-        .filter((route): route is RouteSpec => route !== undefined);
-
-    return [
-      {
-        key: 'public',
-        label: '公共',
-        icon: GROUP_ICON.公共,
-        routes: pick(['workbench', 'flow']),
-      },
-      {
-        key: 'documents',
-        label: '单据与结算',
-        icon: GROUP_ICON.单据与结算,
-        routes: pick([
-          'purchase-orders',
-          'processing-orders',
-          'sales-orders',
-          'internal-trades',
-          'settlements',
-          'reversals',
-        ]),
-      },
-      {
-        key: 'companies',
-        label: '公司档案',
-        icon: GROUP_ICON.主数据,
-        routes: pick(['products', 'customers', 'suppliers', 'processors']),
-      },
-      {
-        key: 'inventory',
-        label: '库存',
-        icon: GROUP_ICON.库存,
-        routes: pick(['inventory', 'inventory-flows', 'stocktakes']),
-      },
-      {
-        key: 'organization-report',
-        label: '组织与报表',
-        icon: GROUP_ICON.组织,
-        routes: pick([
-          'profit-report',
-          'employees',
-          'permissions',
-          'companies',
-        ]),
-      },
-      {
-        key: 'system',
-        label: '系统',
-        icon: GROUP_ICON.系统,
-        routes: pick(['audit-logs', 'api-integration', 'settings']),
-      },
-    ].filter((group) => group.routes.length > 0);
-  }, [routes]);
+  const groups = useMemo<readonly ShellNavGroup[]>(
+    () => buildShellNavGroups(routes),
+    [routes],
+  );
   const allRoutes = useMemo(
     () => [SETTINGS_ROUTE, ...routes],
     [routes],
