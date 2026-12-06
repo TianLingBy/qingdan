@@ -4,10 +4,10 @@ name: frozen-guard
 # 只要 PR 碰了冻结清单就红——没有标题豁免、没有 `[unfreeze]` 口子。
 # 真要动，得先改这个 workflow 本身，那是一次公开、可审计的动作。
 #
-# 2026-12-06 一次性解冻（#581）：审计发现 13 项 P0/P1 缺陷，按 §七 的流程
-# 申请、经负责人批准，对下面 ALLOW 里**逐文件枚举**的 38 个路径放行（不对目录放行）。
-# 约束：#580 合入后必须立刻再开一个 PR 删掉 ALLOW，恢复「碰冻结清单就红」。
-# 未列入 ALLOW 的任何 apps/api 文件，照样红。
+# 2026-12-06 一次性解冻（issue #581）**已回收**：#580 合入后，本文件里的
+# ALLOW 白名单段已删除，恢复「碰冻结清单就红」。后续再要动后端，仍按 §七
+# 走「先改本守卫 + issue 带复现与日志说明」，不做目录级或长期开口。
+# 解冻期间的取证记录留在 docs/BACKEND-FROZEN.md「七·补」。
 
 on:
   pull_request:
@@ -42,72 +42,16 @@ jobs:
             apps/mcp
             docs/api/openapi.yaml
           )
-          # ---- 一次性解冻白名单（#581）开始：删本节即恢复完全冻结 ----
-          # 只放行逐文件枚举的路径；里面没有的文件一律按冻结处理。
-          declare -A ALLOW=(
-            ["apps/api/src/modules/internal-trade/internal-trade-orders-http.test.ts"]=1
-            ["apps/api/src/modules/internal-trade/list-scope.test.ts"]=1
-            ["apps/api/src/modules/internal-trade/repo.ts"]=1
-            ["apps/api/src/modules/internal-trade/usecases/internal-trade-orders.test.ts"]=1
-            ["apps/api/src/modules/internal-trade/usecases/internal-trade-orders.ts"]=1
-            ["apps/api/src/modules/inventory/export-http.test.ts"]=1
-            ["apps/api/src/modules/inventory/services/stock-flow-create-batch.test.ts"]=1
-            ["apps/api/src/modules/inventory/services/stock-flow-reservation.test.ts"]=1
-            ["apps/api/src/modules/inventory/services/stock-flow.ts"]=1
-            ["apps/api/src/modules/inventory/usecases/batches.ts"]=1
-            ["apps/api/src/modules/inventory/usecases/export-inventory-batches.ts"]=1
-            ["apps/api/src/modules/inventory/usecases/inventory.test.ts"]=1
-            ["apps/api/src/modules/masterdata/masterdata-dedupe-merge.test.ts"]=1
-            ["apps/api/src/modules/masterdata/usecases/dedupe-merge.ts"]=1
-            ["apps/api/src/modules/payment/payment-callback.test.ts"]=1
-            ["apps/api/src/modules/payment/payment-request.test.ts"]=1
-            ["apps/api/src/modules/payment/usecases/callback.ts"]=1
-            ["apps/api/src/modules/payment/usecases/create-request.ts"]=1
-            ["apps/api/src/modules/platform/settings-http.test.ts"]=1
-            ["apps/api/src/modules/platform/usecases/settings-phone.ts"]=1
-            ["apps/api/src/modules/processing/list-scope.test.ts"]=1
-            ["apps/api/src/modules/processing/repo.ts"]=1
-            ["apps/api/src/modules/processing/usecases/processing-orders.test.ts"]=1
-            ["apps/api/src/modules/processing/usecases/processing-orders.ts"]=1
-            ["apps/api/src/modules/purchase/list-scope.test.ts"]=1
-            ["apps/api/src/modules/purchase/repo.ts"]=1
-            ["apps/api/src/modules/purchase/usecases/purchase-orders-complete.test.ts"]=1
-            ["apps/api/src/modules/purchase/usecases/purchase-orders.ts"]=1
-            ["apps/api/src/modules/report/profit-report-http.test.ts"]=1
-            ["apps/api/src/modules/report/profit-report.test.ts"]=1
-            ["apps/api/src/modules/report/usecases/profit-report.ts"]=1
-            ["apps/api/src/modules/sales/list-scope.test.ts"]=1
-            ["apps/api/src/modules/sales/sales-amount-masking.test.ts"]=1
-            ["apps/api/src/modules/sales/services/receipts-port.ts"]=1
-            ["apps/api/src/modules/sales/usecases/sales-orders.test.ts"]=1
-            ["apps/api/src/modules/sales/usecases/sales-orders.ts"]=1
-            ["apps/api/src/modules/sales/usecases/sales-receipts.ts"]=1
-            ["apps/api/src/platform/services/registry.ts"]=1
-          )
-          # ---- 一次性解冻白名单（#581）结束 ----
-
           git fetch --no-tags --quiet origin "$BASE_REF"
           changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
           hit=""
-          allowed_hit=""
           for path in "${FROZEN[@]}"; do
             while IFS= read -r file; do
-              [ -z "$file" ] && continue
               case "$file" in
-                "$path"|"$path"/*)
-                  if [ -n "${ALLOW[$file]:-}" ]; then
-                    allowed_hit="$allowed_hit"$'\n'"$file"
-                  else
-                    hit="$hit"$'\n'"$file"
-                  fi
-                  ;;
+                "$path"|"$path"/*) hit="$hit"$'\n'"$file" ;;
               esac
             done <<< "$changed"
           done
-          if [ -n "$allowed_hit" ]; then
-            echo "一次性解冻白名单（#581）放行：$allowed_hit"
-            echo ""
-          fi
           if [ -z "$hit" ]; then
             echo "没动冻结清单，放行。"
             exit 0
