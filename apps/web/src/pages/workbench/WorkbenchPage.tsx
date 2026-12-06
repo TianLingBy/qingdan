@@ -22,13 +22,14 @@
  */
 
 import type { AuditLog, ProfitReport, ScopeMatrix, TodoItem } from '@qingdan/contracts';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useMemo } from 'react';
 import { platformAdminApi } from '../../api/platform-admin';
 import { Icon } from '../../components/icons/Icon';
 import { allows } from '../../lib/access';
 import { sumDecimal } from '../../lib/decimal';
+import { formatShanghaiDateTime } from '../../lib/date';
 import { authApi, authKeys } from '../auth/auth-api';
 import { inventoryApi, inventoryQueryKeys } from '../inventory/inventory-api';
 import { processingApi, processingQueryKeys } from '../processing/processing-api';
@@ -172,9 +173,10 @@ export function objectTypeLabel(objectType: string): string {
 }
 
 export function resultLabel(result: string): string {
+  // 契约只有 success / fail（packages/contracts/src/audit.ts 的 AUDIT_RESULTS）。
+  // 旧实现按 failure / failed / denied 判，三条都是死分支，真实失败会原样显示英文 `fail`。
   if (result === 'success') return '成功';
-  if (result === 'failure' || result === 'failed') return '失败';
-  if (result === 'denied') return '无权限';
+  if (result === 'fail') return '被拒绝';
   return result;
 }
 
@@ -252,6 +254,11 @@ export interface WorkbenchViewProps {
   /** 链路右侧笔数（各页列表 total）；null = 无权限/未取数。 */
   readonly counts?: WorkbenchCounts;
   readonly onOpen: (path: string) => void;
+  /**
+   * 空态「刷新」/ 错误态「重试」的重取通道。
+   * 旧实现复用了 `onOpen('/workbench')`——路由没变，什么都不会刷。
+   */
+  readonly onRefresh?: () => void;
   /** 页面四态（与稿子一致：四个分支常驻 DOM，只靠 data-state 切换） */
   readonly state?: 'filled' | 'empty' | 'loading' | 'error';
   /** 测试注入固定时间，避免问候语随跑测时段变化。 */
@@ -288,6 +295,7 @@ export function WorkbenchView({
   feed,
   counts,
   onOpen,
+  onRefresh,
   state = 'filled',
   now = new Date(),
 }: WorkbenchViewProps) {
@@ -548,7 +556,7 @@ export function WorkbenchView({
                 <ul className="feed">
                   {feedRows.map((log) => (
                     <li key={log.id}>
-                      <time>{log.time.slice(11, 16)}</time>
+                      <time>{formatShanghaiDateTime(log.time).slice(11, 16)}</time>
                       <p>
                         {log.actorId.slice(0, 8)} · <span className="mono">{actionLabel(log.action)}</span>
                         <small>
@@ -610,8 +618,29 @@ export function WorkbenchView({
 
 /* ------------------------------ 页面（取数） ------------------------------ */
 
+/**
+ * 工作台页面四态判定 —— **纯函数，单测直接锁**。
+ *
+ * 这里有真实的坑：`WorkbenchView` 的 `state` 默认值是 `'filled'`，
+ * 只要页面忘了传，加载中/报错时都会渲染成「全部处理完了」——把故障说成"你没待办"。
+ */
+export function workbenchState(input: {
+  readonly mePending: boolean;
+  readonly meError: boolean;
+  readonly todosPending: boolean;
+  readonly todosError: boolean;
+  readonly canWorkbench: boolean;
+}): 'filled' | 'empty' | 'loading' | 'error' {
+  if (input.mePending) return 'loading';
+  if (input.meError || input.todosError) return 'error';
+  if (input.todosPending) return 'loading';
+  if (!input.canWorkbench) return 'empty';
+  return 'filled';
+}
+
 export function WorkbenchPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const me = useQuery({ queryKey: authKeys.me, queryFn: () => authApi.me() });
   const scope = me.data?.scope;
   const ready = me.data !== undefined;
@@ -623,6 +652,7 @@ export function WorkbenchPage() {
   const canProfit = allows(scope, 'profit_report', 'read');
   const canAudit = allows(scope, 'audit', 'read');
   const canInventory = allows(scope, 'inventory_qty', 'read');
+  const canWorkbench = allows(scope, 'workbench', 'read');
 
   // 待办：`GET /api/v1/todos`（workbench.read）。
   const todos = useQuery({
@@ -707,8 +737,37 @@ export function WorkbenchPage() {
 
   const loading = !ready || todos.isPending;
 
+  /**
+   * 页面四态必须真接到 `WorkbenchView` 的 `data-state` 上。
+   *
+   * 旧实现 `WorkbenchView` 的 `state` 永远吃默认值 `'filled'`：
+   * 首屏/慢网时待办卡显示「全部处理完了」，`/auth/me` 或 `/todos` 报错时也一样——
+   * `st-loading` / `st-error` / `st-empty` 三个分支是**死 DOM**。用户看到的
+   * 是一句「你没有待办」，而真实原因是还在加载或 401/500。
+   */
+  const state = workbenchState({
+    mePending: me.isPending,
+    meError: me.isError,
+    todosPending: todos.isPending,
+    todosError: todos.isError,
+    canWorkbench,
+  });
+
   return (
     <WorkbenchView
+      state={state}
+      onRefresh={() => {
+        // 空态「刷新」与错误态「重试」要真的重新取数；旧实现只是 navigate 到 /workbench，
+        // 路由没变 → 组件不重挂 → 30s staleTime 内一个请求都不会发。
+        void me.refetch();
+        void todos.refetch();
+        void transit.refetch();
+        void batches.refetch();
+        void profit.refetch();
+        void feed.refetch();
+        // 链路右侧笔数来自各页列表 pageSize=1 的 total：整体失效，别硬编码不存在的 key
+        void queryClient.invalidateQueries();
+      }}
       displayName={me.data?.displayName ?? '同事'}
       companyCount={me.data?.companyIds.length ?? 0}
       scope={scope}
