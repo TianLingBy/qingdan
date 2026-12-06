@@ -310,8 +310,15 @@ export function LoginForm({ onLogin, onSendCode, onSucceeded }: LoginFormProps) 
 
       <p className="lg-hint">
         企业注册与入企暂未开放（一期），账号由管理员统一创建。
-        <br />
-        测试环境演示账号 10000000001，验证码 000000。
+        {/* 演示账号只在开发构建里提示：生产下后端对 000000 一律拒绝
+            （login.ts 的 devCodeAccepted 带 !isProduction），把老板演示号
+            印在登录页等于泄露最高权限账号。 */}
+        {import.meta.env.DEV && (
+          <>
+            <br />
+            测试环境演示账号 10000000001，验证码 000000。
+          </>
+        )}
       </p>
     </form>
   );

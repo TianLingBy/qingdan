@@ -3,6 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { fetchMe } from '../../api/platform';
+import { authKeys } from '../auth/auth-api';
 import { platformAdminApi } from '../../api/platform-admin';
 import { Icon } from '../../components/icons/Icon';
 import { allows, type ScopeAction } from '../../lib/access';
@@ -113,7 +114,12 @@ function formatLastUsed(value: string | null): string {
 }
 
 /** 状态徽标：三态映射到稿子的 `.st` 色档（已吊销红、生效中绿、过期灰）。 */
-function TokenStatus({ status }: { readonly status: ApiToken['status'] }) {
+function TokenStatus({ status, expiresAt }: { readonly status: ApiToken['status']; readonly expiresAt: string | null }) {
+  // 后端从不把 status 落成 'expired'（认证层只惰性判过期），所以「已过期」要
+  // 前端按 expiresAt 自己算；否则过期密钥会一直显示绿色「生效中」。
+  if (status === 'active' && expiresAt !== null && Date.parse(expiresAt) <= Date.now()) {
+    return <Status>已过期</Status>;
+  }
   if (status === 'active') return <Status kind="ok">生效中</Status>;
   if (status === 'revoked') return <Status kind="bad">已吊销</Status>;
   return <Status>已过期</Status>;
@@ -154,7 +160,7 @@ export function ApiIntegrationPage() {
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
-  const meQuery = useQuery({ queryKey: ['me'], queryFn: fetchMe });
+  const meQuery = useQuery({ queryKey: authKeys.me, queryFn: fetchMe });
 
   const scope = meQuery.data?.scope as ScopeMatrix | undefined;
   const can = (action: ScopeAction) => allows(scope, 'api_integration', action);
@@ -310,7 +316,7 @@ export function ApiIntegrationPage() {
     {
       key: 'status',
       title: '状态',
-      render: (token) => <TokenStatus status={token.status} />,
+      render: (token) => <TokenStatus status={token.status} expiresAt={token.expiresAt} />,
     },
     {
       key: 'expires',
