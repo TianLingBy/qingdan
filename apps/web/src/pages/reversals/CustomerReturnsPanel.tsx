@@ -29,6 +29,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../../api/client';
+import { useCompanyLabel } from '../../lib/company-directory';
 import { formatMoney, formatQty, MASKED_AMOUNT, sumDecimal } from '../../lib/decimal';
 import {
   ONLY_REFUND_KIND_HINT,
@@ -93,6 +94,7 @@ export function CustomerReturnsPanel({
   initialDetailId = null,
 }: CustomerReturnsPanelProps) {
   const queryClient = useQueryClient();
+  const companyLabel = useCompanyLabel();
   const [status, setStatus] = useState<'' | CustomerReturnStatus>('');
   const [keyword, setKeyword] = useState('');
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
@@ -272,7 +274,7 @@ export function CustomerReturnsPanel({
           >
             {companyIds.map((id) => (
               <option key={id} value={id}>
-                {id}
+                {companyLabel(id)}
               </option>
             ))}
           </select>
@@ -314,7 +316,7 @@ export function CustomerReturnsPanel({
           <div className="form-head">
             <h2>登记客户退货</h2>
             <span className="detail-why">
-              录入岗位由服务端校验（D47：老板 / 经理 / 财务）
+              录入需要 <code>customer_return.create</code> 权限点（服务端只认权限点，不看岗位）
             </span>
           </div>
 
