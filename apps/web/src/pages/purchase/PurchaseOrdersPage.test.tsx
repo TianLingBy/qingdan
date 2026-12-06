@@ -188,6 +188,27 @@ describe('采购单 A 页面', () => {
     expect(html).toMatch(/class="btn pri"[\s\S]*?新建采购单/);
   });
 
+  it('无 export 权限时「导出 CSV」禁用并写明需要 purchase.export（F1）', () => {
+    const noExportHtml = renderPage(
+      seedClient({
+        me: { ...ME_WITH_PRICE, scope: [{ domain: 'purchase', actions: ['read'] }] },
+        orders: [ORDER],
+      }),
+    );
+    const noExportBtn = /<button[^>]*>[\s\S]*?导出 CSV<\/button>/.exec(noExportHtml)?.[0] ?? '';
+    expect(noExportBtn).toContain('disabled');
+    expect(noExportBtn).toContain('需要 purchase.export 权限');
+
+    const withExportHtml = renderPage(
+      seedClient({
+        me: { ...ME_WITH_PRICE, scope: [{ domain: 'purchase', actions: ['read', 'export'] }] },
+        orders: [ORDER],
+      }),
+    );
+    const withExportBtn = /<button[^>]*>[\s\S]*?导出 CSV<\/button>/.exec(withExportHtml)?.[0] ?? '';
+    expect(withExportBtn).not.toContain('disabled');
+  });
+
   it('无看价权限时金额全遮罩，且不把 null 当 0（D79）', () => {
     const masked: PurchaseOrder = {
       ...ORDER,

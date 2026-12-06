@@ -19,6 +19,7 @@ import {
 import { Icon } from '../../components/icons/Icon';
 import { allows, type ScopeAction } from '../../lib/access';
 import { useCompanyLabel } from '../../lib/company-directory';
+import { formatShanghaiDate, todayShanghaiDate } from '../../lib/date';
 import { resolveListState } from '../../lib/list-state';
 import { Alert, Button, ListPage, Select, Tag, type Column as UiColumn } from '../../ui';
 import { ContactDrawer } from './ContactDrawer';
@@ -491,7 +492,7 @@ export function ProcessorQuotes({
   canQuote: boolean;
 }) {
   const queryClient = useQueryClient();
-  const [quoteDate, setQuoteDate] = useState(new Date().toISOString().slice(0, 10));
+  const [quoteDate, setQuoteDate] = useState(() => todayShanghaiDate());
   const [processName, setProcessName] = useState('');
   const [unitPrice, setUnitPrice] = useState('');
   const [remark, setRemark] = useState('');
@@ -732,7 +733,7 @@ export function MasterDetail({
     });
   }
   info.push({ label: '所属公司', value: companyLabel });
-  info.push({ label: '最近更新', value: item.updatedAt.slice(0, 10), mono: true });
+  info.push({ label: '最近更新', value: formatShanghaiDate(item.updatedAt), mono: true });
 
   const contactGroups = summary.data?.contactGroups ?? [];
   const groupOf = (contactId: string) =>
@@ -751,7 +752,7 @@ export function MasterDetail({
           <>
             <span>{companyLabel}</span>
             <DetailMetaDot />
-            <span>最近更新 {item.updatedAt.slice(0, 10)}</span>
+            <span>最近更新 {formatShanghaiDate(item.updatedAt)}</span>
             <DetailMetaDot />
             <span>版本 {item.version}</span>
           </>
@@ -869,7 +870,9 @@ export function MasterDetail({
                         <td className="num">{group?.orderCount ?? '—'}</td>
                         {/* 无 view_price 时后端不给 totalAmount 键 → 占位「—」，不拿 0 顶 */}
                         <td className="num">{moneyText(group?.totalAmount)}</td>
-                        <td className="num mono">{group?.lastOrderAt?.slice(0, 10) ?? '—'}</td>
+                        <td className="num mono">
+                          {group?.lastOrderAt ? formatShanghaiDate(group.lastOrderAt) : '—'}
+                        </td>
                       </tr>
                     );
                   })}
@@ -910,7 +913,7 @@ export function MasterDetail({
                   },
                   {
                     label: '最近下单',
-                    value: summaryData.lastOrderAt?.slice(0, 10) ?? '—',
+                    value: summaryData.lastOrderAt ? formatShanghaiDate(summaryData.lastOrderAt) : '—',
                     mono: true,
                   },
                 ]}
@@ -933,7 +936,7 @@ export function MasterDetail({
                           <td className="mono">{order.orderNo}</td>
                           <td>{order.status}</td>
                           <td className="num">{moneyText(order.totalAmount)}</td>
-                          <td className="num mono">{order.createdAt.slice(0, 10)}</td>
+                          <td className="num mono">{formatShanghaiDate(order.createdAt)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -976,6 +979,13 @@ export function MasterDetail({
 }
 
 /* -------------------------------- 列表页 -------------------------------- */
+
+export function mergeUpdatedDetail(
+  current: MasterdataItem | null,
+  saved: MasterdataItem,
+): MasterdataItem | null {
+  return current?.id === saved.id ? saved : current;
+}
 
 export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
   const copy = PAGE_COPY[kind];
@@ -1107,10 +1117,11 @@ export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
         ? masterdataApi.updateProcessor(editing.id, common, editing.version)
         : masterdataApi.createProcessor({ companyId: form.companyId, ...common });
     },
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
       setForm({ ...EMPTY_FORM, companyId: companyIds[0] ?? '' });
       setEditing(null);
       setFormOpen(false);
+      setDetail((current) => mergeUpdatedDetail(current, saved));
       await queryClient.invalidateQueries({ queryKey: ['masterdata', kind] });
     },
   });
