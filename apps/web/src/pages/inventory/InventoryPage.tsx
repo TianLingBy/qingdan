@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../../components/icons/Icon';
+import { useActiveCompany } from '../../layouts/company-switcher';
 import { allows } from '../../lib/access';
 import { useCompanyLabel } from '../../lib/company-directory';
 import { formatMoney, formatQty, MASKED_AMOUNT } from '../../lib/decimal';
@@ -611,10 +612,15 @@ export function InventoryPage() {
   // 公司名簿：批次只带 companyId，直接渲染 UUID 业务用户读不懂（与单据页同口径）。
   const companyLabel = useCompanyLabel();
 
+  const activeCompany = useActiveCompany();
   const me = useQuery({
     queryKey: authKeys.me,
     queryFn: authApi.me,
   });
+  const companyIds = me.data?.companyIds ?? [];
+  const companyId = companyIds.includes(activeCompany.companyId)
+    ? activeCompany.companyId
+    : '';
   const products = useQuery({
     queryKey: PRODUCT_DIRECTORY_KEY,
     queryFn: () => masterdataApi.listProducts({ limit: 200 }),
@@ -641,6 +647,7 @@ export function InventoryPage() {
     canUpdateCostAdjustments || canApproveCostAdjustments;
 
   const filters = {
+    companyId: companyId || undefined,
     keyword: keyword.trim() || undefined,
     page,
     pageSize,
@@ -651,8 +658,9 @@ export function InventoryPage() {
     queryKey: inventoryQueryKeys.batches(filters),
     queryFn: () => inventoryApi.listBatches(filters),
   });
+  const alertCompanyIds = companyId ? [companyId] : companyIds;
   const alertQueries = useQueries({
-    queries: (me.data?.companyIds ?? []).map((id) => ({
+    queries: alertCompanyIds.map((id) => ({
       queryKey: inventoryQueryKeys.alerts(id),
       queryFn: () => inventoryApi.listAlerts(id),
     })),
@@ -660,7 +668,7 @@ export function InventoryPage() {
   useEffect(() => {
     setPage(1);
     setFilter('all');
-  }, [keyword, pageSize]);
+  }, [companyId, keyword, pageSize]);
 
   const allRows = batches.data?.items ?? [];
   const alerts = alertQueries.flatMap((query) => query.data?.items ?? []);
@@ -694,6 +702,7 @@ export function InventoryPage() {
     setExportError(null);
     try {
       const file = await inventoryApi.exportBatches({
+        companyId: companyId || undefined,
         keyword: keyword.trim() || undefined,
       });
       saveBlob(file.blob, file.filename);
@@ -842,6 +851,7 @@ function CostAdjustmentDrawer({
           <div className="st-block st-filled">
             {selected ? (
               <BatchCostAdjustments
+                key={selected.id}
                 batchId={selected.id}
                 canRead={canReadCostAdjustments}
                 canUpdate={canUpdateCostAdjustments}

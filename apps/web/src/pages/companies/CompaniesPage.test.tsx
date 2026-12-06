@@ -1,12 +1,13 @@
 import type { AuditLog, Company, Position } from '@qingdan/contracts';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createQueryClient } from '../../api/query';
+import { companyDirectoryQueryKey } from '../../lib/company-directory';
 import { authKeys } from '../auth/auth-api';
 import { ApiIntegrationPage } from '../api-integration/ApiIntegrationPage';
 import { AuditLogsPage } from '../audit/AuditLogsPage';
-import { CompaniesPage } from './CompaniesPage';
+import { CompaniesPage, invalidateCompanyQueries } from './CompaniesPage';
 import { PermissionsPage } from '../permissions/PermissionsPage';
 
 /**
@@ -90,6 +91,26 @@ describe('公司管理页（#144）', () => {
     const html = render(<CompaniesPage />, () => {});
     expect(html).toContain('data-state="loading"');
     expect(html).not.toContain('r-row');
+  });
+
+  it('F8：更新时间按 Asia/Shanghai 格式化，不直接截取 UTC', () => {
+    const html = render(<CompaniesPage />, (client) => {
+      client.setQueryData(['admin', 'companies'], {
+        items: [{ ...COMPANY, updatedAt: '2026-11-09T18:00:00.000Z' }],
+        nextCursor: null,
+      });
+    });
+    expect(html).toContain('2026-11-10 02:00:00');
+  });
+
+  it('F10：创建/改名后同步失效 companyDirectoryQueryKey 与 authKeys.me', async () => {
+    const client = createQueryClient();
+    const spy = vi.spyOn(client, 'invalidateQueries').mockResolvedValue();
+    await invalidateCompanyQueries(client);
+
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['admin', 'companies'] });
+    expect(spy).toHaveBeenCalledWith({ queryKey: companyDirectoryQueryKey });
+    expect(spy).toHaveBeenCalledWith({ queryKey: authKeys.me });
   });
 });
 
