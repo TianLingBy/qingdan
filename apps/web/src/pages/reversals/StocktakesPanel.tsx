@@ -305,7 +305,7 @@ export function StocktakesPanel({
           >
             {companyIds.map((id) => (
               <option key={id} value={id}>
-                {id}
+                {companyLabel(id)}
               </option>
             ))}
           </select>

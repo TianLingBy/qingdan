@@ -10,6 +10,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { allows } from '../../lib/access';
+import { useCompanyLabel } from '../../lib/company-directory';
+import { formatShanghaiDateTime } from '../../lib/date';
 import { resolveListState } from '../../lib/list-state';
 import { describeWriteError } from '../../lib/write-error';
 import { authApi, authKeys } from '../auth/auth-api';
@@ -66,15 +68,8 @@ function formatScore(score: number): string {
 }
 
 /** 本地时间 `YYYY-MM-DD HH:mm`；不用 `toLocaleString`，Node 与浏览器的时区/语言包可能不一致。 */
-function formatDateTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-    date.getDate(),
-  ).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(
-    date.getMinutes(),
-  ).padStart(2, '0')}`;
-}
+/** 统一走 lib/date.ts：服务端给 UTC ISO，浏览器本地时区换算会偏移（非东八区差几小时）。 */
+const formatDateTime = formatShanghaiDateTime;
 
 /**
  * 原因校验（判定 / 撤销判定共用）。
@@ -120,6 +115,8 @@ export function DedupeConsolePage() {
   const queryClient = useQueryClient();
   const me = useQuery({ queryKey: authKeys.me, queryFn: () => authApi.me(), retry: false });
   const scope = me.data?.scope;
+
+  const companyLabel = useCompanyLabel();
 
   const [companyId, setCompanyId] = useState('');
   const [kind, setKind] = useState<'' | DedupeKind>('');
@@ -286,7 +283,7 @@ export function DedupeConsolePage() {
         >
           {(me.data?.companyIds ?? []).map((id) => (
             <option key={id} value={id}>
-              {id}
+              {companyLabel(id)}
             </option>
           ))}
         </select>
