@@ -46,4 +46,20 @@ describe('applyTheme(system) 必须挂上系统变更监听', () => {
     expect(onChange).toHaveBeenCalled();
     off();
   });
+
+  it('F12：主动切换主题 applyTheme 会通知 subscribeTheme 订阅者（供设置页同步）', () => {
+    const onChange = vi.fn();
+    const off = subscribeTheme(onChange);
+
+    applyTheme('dark', {
+      env: {
+        root: { dataset: {}, style: {} },
+        storage: { getItem: () => null, setItem: () => {} },
+        prefersDark: () => false,
+      },
+    });
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    off();
+  });
 });

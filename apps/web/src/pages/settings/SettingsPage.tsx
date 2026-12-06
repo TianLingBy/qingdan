@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ACTIONS, DOCUMENT_TYPES, DOMAINS, type SettingsOverview } from '@qingdan/contracts';
 import { ApiError } from '../../api/client';
-import { applyAccent, applyTheme, readStoredAccent, readStoredMode, DEFAULT_ACCENT, type AccentKey, type ThemeMode } from '../../lib/theme';
+import { applyAccent, applyTheme, readStoredAccent, readStoredMode, subscribeTheme, DEFAULT_ACCENT, type AccentKey, type ThemeMode } from '../../lib/theme';
 import { SessionsBlock } from './SessionsBlock';
 import { settingsApi } from './settings-api';
 
@@ -49,6 +49,8 @@ export function SettingsPage() {
   const state = query.isPending ? 'loading' : query.isError ? 'error' : 'filled';
   const [themeMode, setThemeMode] = useState<ThemeMode>(readStoredMode);
   const [accent, setAccent] = useState<AccentKey>(readStoredAccent);
+
+  useEffect(() => subscribeTheme(() => setThemeMode(readStoredMode())), []);
 
   const themeOptions: ReadonlyArray<readonly [ThemeMode, string]> = [
     ['system', '跟随系统'],

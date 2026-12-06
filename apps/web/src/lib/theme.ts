@@ -130,6 +130,7 @@ export function applyTheme(mode: ThemeMode, options: ApplyThemeOptions = {}): Re
   }
   // 只要当前是「跟随系统」就确保监听已挂上（会话中途切过去也能实时跟）。
   if (mode === 'system') watchSystem();
+  if (persist) emitThemeChange();
   return resolved;
 }
 
