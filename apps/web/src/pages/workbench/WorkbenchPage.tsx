@@ -241,6 +241,8 @@ export interface WorkbenchViewProps {
   readonly transitCount: number | null;
   /** 批次可用量合计（decimal 字符串，前 200 个批次）；null = 无权限/未取数。 */
   readonly availableQty: string | null;
+  /** 批次超过一页上限（200）时为真：合计只是「前 200 批」，不是全量。 */
+  readonly availableQtyTruncated?: boolean;
   /** 本月利润报表；null = 无权限或未就绪。 */
   readonly profit: ProfitReport | null;
   /** 近 6 个月毛利（金额可能为 null = 该月无看价权限）。 */
@@ -280,6 +282,7 @@ export function WorkbenchView({
   todosLoading,
   transitCount,
   availableQty,
+  availableQtyTruncated = false,
   profit,
   trends,
   feed,
@@ -324,9 +327,12 @@ export function WorkbenchView({
       key: 'stock',
       label: '批次可用量',
       badge: 'D38',
-      value: availableQty,
+      // 超过一页上限时，合计只是「前 200 批」的下界——必须显式写 ≥，不能让人当成全量。
+      value: availableQtyTruncated ? `≥ ${availableQty}` : availableQty,
       unit: '件',
-      hint: '按批次 availableQty 合计（前 200 个批次）',
+      hint: availableQtyTruncated
+        ? '仅统计前 200 个批次（还有更多批次未计入），故为下界'
+        : '按批次 availableQty 合计（前 200 个批次）',
     });
   }
   if (canProfit && profit) {
@@ -712,6 +718,7 @@ export function WorkbenchPage() {
       availableQty={
         canInventory && batches.data ? sumDecimal(batches.data.items.map((batch) => batch.availableQty)) : null
       }
+      availableQtyTruncated={Boolean(batches.data?.nextCursor)}
       profit={canProfit ? (profit.data ?? null) : null}
       trends={canProfit ? trends : []}
       feed={feed.data?.items ?? []}

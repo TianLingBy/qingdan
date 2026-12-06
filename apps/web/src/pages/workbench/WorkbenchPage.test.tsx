@@ -269,3 +269,20 @@ describe('审计动作中文化（展示层，映射不到回退原值）', () =
     expect(resultLabel('failed')).toBe('失败');
   });
 });
+
+/** 带上 inventory_qty.read：批次可用量那张 KPI 才会渲染。 */
+const WITH_STOCK_SCOPE: ScopeMatrix = [...OWNER_SCOPE, { domain: 'inventory_qty', actions: ['read'] }];
+
+describe('批次可用量口径（前 200 批）', () => {
+  it('未截断时写明「前 200 个批次」，值不加 ≥', () => {
+    const html = view(WITH_STOCK_SCOPE, { availableQty: '1234.000000', availableQtyTruncated: false });
+    expect(html).toContain('前 200 个批次');
+    expect(html).not.toContain('≥ 1234.000000');
+  });
+
+  it('超过 200 批时值显示 ≥、口径改成「下界」，不让人当成全量', () => {
+    const html = view(WITH_STOCK_SCOPE, { availableQty: '1234.000000', availableQtyTruncated: true });
+    expect(html).toContain('≥ 1234.000000');
+    expect(html).toContain('还有更多批次未计入');
+  });
+});

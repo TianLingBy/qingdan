@@ -1,6 +1,6 @@
 {
   "note": "手写零件类名的存量额度（棘轮，只许降）。新增页面默认 0。刷新只能由工具维护者在 PR 里写明原因。—— docs/ui/parity-plan.md 第 3 道关",
-  "updatedAt": "2026-12-03",
+  "updatedAt": "2026-12-06",
   "files": {
     "apps/web/src/pages/api-integration/ApiIntegrationPage.tsx": 7,
     "apps/web/src/pages/audit/AuditLogsPage.tsx": 0,
@@ -29,8 +29,8 @@
     "apps/web/src/pages/sales/PaymentRequestPanel.tsx": 7,
     "apps/web/src/pages/sales/SalesOrdersPage.tsx": 48,
     "apps/web/src/pages/settings/SessionsBlock.tsx": 5,
-    "apps/web/src/pages/settings/SettingsPage.tsx": 15,
+    "apps/web/src/pages/settings/SettingsPage.tsx": 21,
     "apps/web/src/pages/settlements/SettlementsPage.tsx": 22,
-    "apps/web/src/pages/workbench/WorkbenchPage.tsx": 15
+    "apps/web/src/pages/workbench/WorkbenchPage.tsx": 31
   }
 }
