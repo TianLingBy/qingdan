@@ -395,6 +395,10 @@ describe('库存成本更正 HTTP（PGlite + 0025）', () => {
       approvedBy: DEMO_IDS.ownerEmployeeId,
       version: 2,
     });
+    const line = await test.database.query<{ cost: string }>(
+      'SELECT trim_scale(cost_floor)::text AS cost FROM sales_order_line WHERE id = $1', [T2_LINE_ID],
+    );
+    expect(line.rows[0]?.cost).toBe('21.5');
     expect((await batchCost(T2_BATCH_ID)).cost).toBe('21.5');
     expect(await flowCount(T2_BATCH_ID)).toBe('0');
 

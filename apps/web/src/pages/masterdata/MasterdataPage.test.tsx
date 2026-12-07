@@ -12,6 +12,7 @@ import {
   ProcessorQuotes,
   SuppliersPage,
   deleteErrorText,
+  mergeUpdatedDetail,
 } from './MasterdataPage';
 import { masterdataQueryKeys } from './masterdata-api';
 
@@ -442,5 +443,61 @@ describe('加工厂报价面板', () => {
     // 可点态 title 是「执行「X」· 需要 …」（规范 §四.3），不能再是纯缺失提示
     expect(html).toContain('执行「记录报价」· 需要 processor.create 权限');
     expect(html).not.toContain('title="需要 processor.create 权限"');
+  });
+});
+
+describe('主数据详情更新与东八区日期（F6 / F8）', () => {
+  it('F6：mergeUpdatedDetail 在同一条档案保存成功时用最新实体替换 detail，避免携带旧 version', () => {
+    const updated: Product = { ...PRODUCT, name: '新苹果', version: 2 };
+    expect(mergeUpdatedDetail(PRODUCT, updated)).toEqual(updated);
+
+    const other: Product = { ...PRODUCT, id: 'p2', version: 1 };
+    expect(mergeUpdatedDetail(PRODUCT, other)).toEqual(PRODUCT);
+    expect(mergeUpdatedDetail(null, other)).toBeNull();
+  });
+
+  it('F8：MasterDetail 的最近更新按 Asia/Shanghai 显示，不直接切片 UTC', () => {
+    const client = createQueryClient();
+    const lateUtcCustomer: Customer = {
+      ...CUSTOMER,
+      updatedAt: '2026-11-08T18:00:00.000Z',
+    };
+    client.setQueryData(['masterdata', 'customers', lateUtcCustomer.id, 'contacts'], []);
+    client.setQueryData(['masterdata', 'customers', lateUtcCustomer.id, 'summary'], {
+      orderCount: 1,
+      lastOrderAt: '2026-11-20T18:00:00.000Z',
+      recentOrders: [
+        {
+          id: 'o1',
+          orderNo: 'E-1',
+          status: '进行中',
+          createdAt: '2026-11-21T18:00:00.000Z',
+        },
+      ],
+      contacts: [],
+      contactGroups: [],
+    });
+
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <MasterDetail
+          kind="customers"
+          item={lateUtcCustomer}
+          companyLabel="星辰商贸总公司"
+          domain="customer"
+          canUpdate
+          canDelete
+          canViewPrice={false}
+          canQuote={false}
+          onEdit={() => {}}
+          onDelete={() => {}}
+          onClose={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(html).toContain('最近更新 2026-11-09');
+    expect(html).toContain('2026-11-21');
+    expect(html).toContain('2026-11-22');
   });
 });

@@ -100,6 +100,17 @@ function repoContext(tx: SqlClient, principal: Principal): repo.InventoryRepoCon
   return { tx, tenantId: principal.tenantId, companyIds: principal.companyIds };
 }
 
+function maskBatchPrice<T extends InventoryBatch>(
+  batch: T,
+  canViewPrice: boolean,
+): T {
+  if (canViewPrice) return batch;
+  return {
+    ...batch,
+    lockedUnitCost: null as unknown as string,
+  };
+}
+
 /** 批次列表：普通读，不记审计（D54②）。 */
 export async function listBatches(ctx: InventoryContext): Promise<{
   items: InventoryBatch[];
@@ -112,10 +123,15 @@ export async function listBatches(ctx: InventoryContext): Promise<{
   const database = requireDatabase(ctx, 'inventory.batch.list.read');
   requireInventoryRead(principal);
   const query = parseListQuery(ctx.request);
+  const canViewPrice = allowsScope(principal.scope, 'inventory_qty', 'view_price');
 
-  return withTenant(database, principal.tenantId, (tx) =>
+  const page = await withTenant(database, principal.tenantId, (tx) =>
     repo.listInventoryBatches(repoContext(tx, principal), query),
   );
+  return {
+    ...page,
+    items: page.items.map((batch) => maskBatchPrice(batch, canViewPrice)),
+  };
 }
 
 /** 批次详情：普通读，不记审计；跨公司 / 不存在统一 404。 */
@@ -124,10 +140,11 @@ export async function getBatch(ctx: InventoryContext): Promise<InventoryBatchDet
   const database = requireDatabase(ctx, 'inventory.batch.detail.read');
   requireInventoryRead(principal);
   const id = parseBatchId(ctx.request);
+  const canViewPrice = allowsScope(principal.scope, 'inventory_qty', 'view_price');
 
   const batch = await withTenant(database, principal.tenantId, (tx) =>
     repo.getInventoryBatch(repoContext(tx, principal), id),
   );
   if (!batch) throw new AppError('NOT_FOUND', '库存批次不存在');
-  return batch;
+  return maskBatchPrice(batch, canViewPrice);
 }

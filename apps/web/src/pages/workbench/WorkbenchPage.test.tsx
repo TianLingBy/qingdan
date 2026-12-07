@@ -10,6 +10,7 @@ import {
   objectTypeLabel,
   resultLabel,
   WorkbenchView,
+  workbenchState,
 } from './WorkbenchPage';
 
 const OWNER_SCOPE: ScopeMatrix = [
@@ -266,6 +267,75 @@ describe('审计动作中文化（展示层，映射不到回退原值）', () =
     expect(objectTypeLabel('inventory_batch')).toBe('库存批次');
     expect(objectTypeLabel('weird_type')).toBe('weird_type');
     expect(resultLabel('success')).toBe('成功');
-    expect(resultLabel('failed')).toBe('失败');
+    // 契约只有 success / fail（AUDIT_RESULTS），旧断言用的 failed 是不存在的值
+    expect(resultLabel('fail')).toBe('被拒绝');
+  });
+});
+
+/** 带上 inventory_qty.read：批次可用量那张 KPI 才会渲染。 */
+const WITH_STOCK_SCOPE: ScopeMatrix = [...OWNER_SCOPE, { domain: 'inventory_qty', actions: ['read'] }];
+
+describe('批次可用量口径（前 200 批）', () => {
+  it('未截断时写明「前 200 个批次」，值不加 ≥', () => {
+    const html = view(WITH_STOCK_SCOPE, { availableQty: '1234.000000', availableQtyTruncated: false });
+    expect(html).toContain('前 200 个批次');
+    expect(html).not.toContain('≥ 1234.000000');
+  });
+
+  it('超过 200 批时值显示 ≥、口径改成「下界」，不让人当成全量', () => {
+    const html = view(WITH_STOCK_SCOPE, { availableQty: '1234.000000', availableQtyTruncated: true });
+    expect(html).toContain('≥ 1234.000000');
+    expect(html).toContain('还有更多批次未计入');
+  });
+});
+
+
+describe('页面四态必须真接上（P1）', () => {
+  it('state="error" 时错误分支是「活」的，用户看到的是加载失败而不是「全部处理完了」', () => {
+    const html = view(OWNER_SCOPE, { state: 'error' });
+    expect(html).toContain('data-state="error"');
+    expect(html).toContain('数据加载失败');
+  });
+
+  it('state="loading" 时不再展示 filled 的「全部处理完了」文案', () => {
+    const html = view(OWNER_SCOPE, { state: 'loading', todos: [] });
+    expect(html).toContain('data-state="loading"');
+  });
+
+  it('只有 filled 才算「已就绪」', () => {
+    const html = view(OWNER_SCOPE, { state: 'filled' });
+    expect(html).toContain('data-state="filled"');
+  });
+});
+
+
+describe('workbenchState（页面四态判定，P1）', () => {
+  const base = {
+    mePending: false,
+    meError: false,
+    todosPending: false,
+    todosError: false,
+    canWorkbench: true,
+  };
+
+  it('身份还没到 → loading（不能先渲染成「全部处理完了」）', () => {
+    expect(workbenchState({ ...base, mePending: true })).toBe('loading');
+  });
+
+  it('身份或待办报错 → error，必须是错误态而不是空态', () => {
+    expect(workbenchState({ ...base, meError: true })).toBe('error');
+    expect(workbenchState({ ...base, todosError: true })).toBe('error');
+  });
+
+  it('待办还在加载 → loading', () => {
+    expect(workbenchState({ ...base, todosPending: true })).toBe('loading');
+  });
+
+  it('没有 workbench.read → empty', () => {
+    expect(workbenchState({ ...base, canWorkbench: false })).toBe('empty');
+  });
+
+  it('只有都就绪才是 filled', () => {
+    expect(workbenchState(base)).toBe('filled');
   });
 });

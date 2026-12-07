@@ -134,29 +134,39 @@ export async function consumeLoginCode(
   phone: string,
   code: string,
 ): Promise<boolean> {
-  const found = await database.query<{ id: string; code_hash: string }>(
-    `SELECT id, code_hash FROM login_code
-      WHERE phone = $1
-        AND purpose = 'login'
-        AND consumed_at IS NULL
-        AND expires_at > now()
-        AND attempts < $2
-      ORDER BY created_at DESC
-      LIMIT 1`,
-    [phone, MAX_ATTEMPTS],
-  );
-  const row = found.rows[0];
-  if (!row) return false;
+  return database.transaction(async (tx) => {
+    const found = await tx.query<{ id: string; code_hash: string }>(
+      `SELECT id, code_hash FROM login_code
+        WHERE phone = $1
+          AND purpose = 'login'
+          AND consumed_at IS NULL
+          AND expires_at > now()
+          AND attempts < $2
+        ORDER BY created_at DESC
+        LIMIT 1
+        FOR UPDATE`,
+      [phone, MAX_ATTEMPTS],
+    );
+    const row = found.rows[0];
+    if (!row) return false;
 
-  const expected = Buffer.from(hashLoginCode(phone, code, config.loginCodePepper), 'hex');
-  const actual = Buffer.from(row.code_hash, 'hex');
-  const matched = expected.length === actual.length && timingSafeEqual(expected, actual);
+    const expected = Buffer.from(hashLoginCode(phone, code, config.loginCodePepper), 'hex');
+    const actual = Buffer.from(row.code_hash, 'hex');
+    const matched = expected.length === actual.length && timingSafeEqual(expected, actual);
 
-  if (!matched) {
-    await database.query('UPDATE login_code SET attempts = attempts + 1 WHERE id = $1', [row.id]);
-    return false;
-  }
+    if (!matched) {
+      await tx.query('UPDATE login_code SET attempts = attempts + 1 WHERE id = $1', [row.id]);
+      return false;
+    }
 
-  await database.query('UPDATE login_code SET consumed_at = now() WHERE id = $1', [row.id]);
-  return true;
+    const consumed = await tx.query<{ id: string }>(
+      `UPDATE login_code
+          SET consumed_at = now()
+        WHERE id = $1
+          AND consumed_at IS NULL
+        RETURNING id`,
+      [row.id],
+    );
+    return consumed.rows.length > 0;
+  });
 }

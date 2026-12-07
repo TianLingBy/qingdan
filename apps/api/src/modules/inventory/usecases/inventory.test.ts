@@ -248,15 +248,31 @@ describe('inventory 只读用例（PGlite + 0008）', () => {
     expect(Number(batch.inTransitQty)).toBe(5);
     expect(Number(batch.pendingExecutionQty)).toBe(5);
     expect(Number(batch.availableQty)).toBe(85);
-    expect(typeof batch.lockedUnitCost).toBe('string');
+    // 无 inventory_qty.view_price 时 lockedUnitCost 脱敏为 null；有 view_price 时可见原单价。
+    expect(batch.lockedUnitCost).toBeNull();
 
     const detail = await getBatch(readCtx({}, { params: { id: BATCH_1_ID } }));
     expect(detail).toMatchObject({
       id: BATCH_1_ID,
       productName: '红富士苹果',
       productNo: 'P-001',
+      lockedUnitCost: null,
       pendingOccupancies: [],
     });
+
+    const withPriceScope: ScopeMatrix = [
+      { domain: 'inventory_qty', actions: ['read', 'view_price'] },
+      { domain: 'inventory_flow', actions: ['read'] },
+    ];
+    const pricedList = await listBatches(readCtx({ scope: withPriceScope }));
+    const pricedBatch = pricedList.items.find((item) => item.id === BATCH_1_ID)!;
+    expect(typeof pricedBatch.lockedUnitCost).toBe('string');
+    expect(Number(pricedBatch.lockedUnitCost)).toBe(12.5);
+
+    const pricedDetail = await getBatch(
+      readCtx({ scope: withPriceScope }, { params: { id: BATCH_1_ID } }),
+    );
+    expect(Number(pricedDetail.lockedUnitCost)).toBe(12.5);
   });
 
   it('批次筛选与游标分页：商品/关键字可查，两页无重叠', async () => {

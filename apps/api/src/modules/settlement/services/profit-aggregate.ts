@@ -1,3 +1,4 @@
+import { businessTimezone } from '../../../platform/business-timezone.js';
 import type { SqlClient } from '../../../platform/db/client.js';
 import type {
   ProfitAggregateQuery,
@@ -22,10 +23,6 @@ import type {
  * - 空集返回 `'0'`：报表「期间内无已结算单」是合法结果，与端口未注册（`NOT_IMPLEMENTED`）区分；
  * - 金额一律 decimal 字符串（D54），用 `trim_scale` 去掉无意义尾零。
  */
-function appTimezone(): string {
-  const value = process.env.APP_TIMEZONE?.trim();
-  return value && value.length > 0 ? value : 'Asia/Shanghai';
-}
 
 export async function aggregateSettledProfit(
   tx: SqlClient,
@@ -45,7 +42,7 @@ export async function aggregateSettledProfit(
         AND status = '已结算'
         AND settled_at >= ($3::date)::timestamp AT TIME ZONE $5
         AND settled_at <  (($4::date + 1)::timestamp) AT TIME ZONE $5`,
-    [query.tenantId, query.companyIds, query.periodStart, query.periodEnd, appTimezone()],
+    [query.tenantId, query.companyIds, query.periodStart, query.periodEnd, businessTimezone()],
   );
 
   const row = result.rows[0];

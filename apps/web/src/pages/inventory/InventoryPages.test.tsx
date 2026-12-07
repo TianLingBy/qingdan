@@ -537,8 +537,69 @@ describe('库存流水页（#143）', () => {
       '"发生时间","批次","类型","变动量","来源单据","经手人"',
     );
     expect(csv).toContain(
-      '"2026-11-10 09:30:00","P-0001","出库","−3 箱","E-2611-0007","仓管"',
+      '"2026-11-10 17:30:00","P-0001","出库","−3 箱","E-2611-0007","仓管"',
     );
+  });
+
+  it('F9：选中顶部公司时，库存数量页与库存流水页按选中公司查询批次、预警与流水', () => {
+    const C2 = '00000000-0000-4000-8000-000000000099';
+    const prevStorage = (globalThis as { sessionStorage?: Storage }).sessionStorage;
+    const store = new Map<string, string>([['qingdan.activeCompanyId', C2]]);
+    (globalThis as { sessionStorage?: unknown }).sessionStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+    try {
+      const meTwoCompanies = { ...ME, companyIds: [COMPANY_ID, C2] };
+      const c2Batch: InventoryBatch = {
+        ...BATCH,
+        id: '00000000-0000-4000-8000-000000000088',
+        companyId: C2,
+        batchNo: 'PB-0002-20261110-0009',
+      };
+      const invHtml = render(<InventoryPage />, (client) => {
+        client.setQueryData(authKeys.me, meTwoCompanies);
+        client.setQueryData(
+          inventoryQueryKeys.batches({
+            ...INVENTORY_PAGE_FILTERS,
+            companyId: C2,
+          }),
+          { items: [c2Batch], total: 1, page: 1, pageSize: 10, nextCursor: null },
+        );
+        client.setQueryData(inventoryQueryKeys.alerts(C2), { items: [] });
+      });
+      expect(invHtml).toContain('P-0009');
+
+      const c2Flow: InventoryFlow = {
+        ...FLOW,
+        id: '00000000-0000-4000-8000-000000000077',
+        companyId: C2,
+        sourceDocId: 'SALE-9999',
+      };
+      const flowHtml = render(<InventoryFlowsPage />, (client) => {
+        client.setQueryData(authKeys.me, meTwoCompanies);
+        client.setQueryData(
+          inventoryQueryKeys.flows({
+            companyId: C2,
+            batchId: undefined,
+            cursor: null,
+          }),
+          { items: [c2Flow], nextCursor: null },
+        );
+      });
+      expect(flowHtml).toContain('SALE-9999');
+    } finally {
+      if (prevStorage === undefined) {
+        delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+      } else {
+        (globalThis as { sessionStorage?: Storage }).sessionStorage = prevStorage;
+      }
+    }
   });
 
   it('四态行常驻 DOM，空流水保留表头', () => {

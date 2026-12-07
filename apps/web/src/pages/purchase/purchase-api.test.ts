@@ -237,6 +237,41 @@ describe('采购单接口封装', () => {
     expect(headerOf(calls[0]!.init, 'If-Match')).toBe('"8"');
     expect(calls[0]?.init.body).toBeUndefined();
   });
+
+  it('F1：导出 CSV 走 GET /purchase-orders/export，保留筛选与 scope，丢掉分页排序参数', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const api = createPurchaseApi(
+      new ApiClient({
+        baseUrl: '/api/v1',
+        fetchImpl: async (input, init) => {
+          calls.push({ url: String(input), init: init ?? {} });
+          return new Response('\uFEFF单号\r\n', {
+            status: 200,
+            headers: {
+              'content-type': 'text/csv; charset=utf-8',
+              'content-disposition': "attachment; filename*=UTF-8''%E9%87%87%E8%B4%AD%E5%8D%95.csv",
+            },
+          });
+        },
+      }),
+    );
+
+    const exported = await api.exportCsv({
+      companyId: 'c1',
+      status: '已完成',
+      scope: 'mine',
+      pageSize: 20,
+      page: 2,
+      sort: 'orderNo',
+    });
+
+    expect(calls[0]?.init.method).toBe('GET');
+    expect(calls[0]?.url).toBe(
+      '/api/v1/purchase-orders/export?companyId=c1&status=%E5%B7%B2%E5%AE%8C%E6%88%90&scope=mine',
+    );
+    expect(new Headers(calls[0]?.init.headers).get('Accept')).toBe('*/*');
+    expect(exported.filename).toBe('采购单.csv');
+  });
 });
 
 describe('decimal 定点运算（D54 numeric(18,6)）', () => {

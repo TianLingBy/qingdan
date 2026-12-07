@@ -347,18 +347,20 @@ export async function getSummary(
     });
   }
   const wantGroups = summaryQuery.data.groupBy === 'contact';
+  const orderDomain = ({ customer: 'sales', supplier: 'purchase', processor: 'processing' } as const)[kind];
+  const handlerId = allowsScope(principal.scope, orderDomain, 'read_all') ? null : principal.employeeId;
   const summary = await withTenant(database, principal.tenantId, async (tx) => {
     const context = repoContext(tx, principal);
-    const detail = await repo.aggregateSummary(context, kind, ownerId, companyId);
+    const detail = await repo.aggregateSummary(context, kind, ownerId, companyId, handlerId);
     const groups = wantGroups
-      ? await repo.aggregateByContact(context, kind, ownerId, companyId)
+      ? await repo.aggregateByContact(context, kind, ownerId, companyId, handlerId)
       : null;
     return { detail, groups };
   });
   const detail = summary.detail;
   const groups = summary.groups;
 
-  const withAmount = allowsScope(principal.scope, kind, 'view_price');
+  const withAmount = allowsScope(principal.scope, orderDomain, 'view_price');
   return {
     orderCount: detail.orderCount,
     ...(withAmount ? { totalAmount: detail.totalAmount ?? '0' } : {}),

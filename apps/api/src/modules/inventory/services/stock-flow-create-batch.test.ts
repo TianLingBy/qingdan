@@ -333,4 +333,52 @@ describe('inventory createBatch（#136 / #137）', () => {
       in_transit_qty: '2',
     });
   });
+
+  it('B8：部分在途转移与存在待执行占用的批次禁止跨公司整批转移', async () => {
+    const partialBatch = await withTenant(test.database, DEMO_IDS.tenantId, (tx) =>
+      createBatch(tx, BASE_COMMAND),
+    );
+    await test.database.query(
+      `UPDATE inventory_batch SET in_transit_qty = 5
+        WHERE id = $1::uuid AND company_id = $2::uuid`,
+      [partialBatch.batchId, DEMO_IDS.companyId],
+    );
+
+    await expect(
+      withTenant(test.database, DEMO_IDS.tenantId, (tx) =>
+        transferBatches(tx, {
+          tenantId: DEMO_IDS.tenantId,
+          fromCompanyId: DEMO_IDS.companyId,
+          toCompanyId: OTHER_COMPANY_ID,
+          transfers: [{ batchId: partialBatch.batchId, qty: '2' }],
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'STATE_CONFLICT',
+      details: { reason: 'PARTIAL_IN_TRANSIT_TRANSFER' },
+    });
+
+    const pendingBatch = await withTenant(test.database, DEMO_IDS.tenantId, (tx) =>
+      createBatch(tx, BASE_COMMAND),
+    );
+    await test.database.query(
+      `UPDATE inventory_batch SET in_transit_qty = 3, pending_execution_qty = 1
+        WHERE id = $1::uuid AND company_id = $2::uuid`,
+      [pendingBatch.batchId, DEMO_IDS.companyId],
+    );
+
+    await expect(
+      withTenant(test.database, DEMO_IDS.tenantId, (tx) =>
+        transferBatches(tx, {
+          tenantId: DEMO_IDS.tenantId,
+          fromCompanyId: DEMO_IDS.companyId,
+          toCompanyId: OTHER_COMPANY_ID,
+          transfers: [{ batchId: pendingBatch.batchId, qty: '3' }],
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'STATE_CONFLICT',
+      details: { reason: 'HAS_PENDING_OCCUPANCY' },
+    });
+  });
 });

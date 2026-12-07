@@ -3,6 +3,7 @@ import type { AppConfig } from '../platform/config.js';
 import type { SmsSender } from '../platform/sms/tencent.js';
 import { registerServices, resetServices } from '../platform/services/registry.js';
 import { registerInternalTradeRoutes } from './internal-trade/routes.js';
+import { internalTradeReferenceServices } from './internal-trade/services/references.js';
 import { registerInventoryRoutes } from './inventory/routes.js';
 import { inventoryServices } from './inventory/services/ports.js';
 import { registerMasterdataRoutes } from './masterdata/routes.js';
@@ -73,6 +74,7 @@ export function registerModules(app: FastifyInstance, options: RegisterModulesOp
   registerServices(purchaseSourceOrderServices);
   registerServices(processingSourceOrderServices);
   registerServices(salesReferenceServices);
+  registerServices(internalTradeReferenceServices);
   registerServices(settlementStatusServices);
 
   registerPlatformRoutes(app, {

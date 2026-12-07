@@ -22,9 +22,9 @@ COPY packages/mcp/package.json ./packages/mcp/package.json
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 
-# 再拷贝全部源码并构建所有 workspace 包。
+# 生产只运行 API；同时构建其 workspace 依赖，不编译 web、cli 和 mcp。
 COPY . .
-RUN pnpm -r build
+RUN pnpm --filter @qingdan/api... build
 
 # 生成“只含生产依赖”的可运行目录：
 # pnpm deploy 会把 workspace 内部包（@qingdan/contracts 等）按真实文件复制进来，

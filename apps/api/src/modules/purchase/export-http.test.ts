@@ -219,6 +219,19 @@ describe('采购单列表导出 CSV（HTTP）', () => {
     expect(audit.rows[0]!.changes).not.toHaveProperty('rows');
   });
 
+  it('导出采购单时，缺少 view_handler 的账号看到空经办人列', async () => {
+    await test.database.query(
+      `INSERT INTO employee_permission_override (tenant_id, employee_id, domain, action, granted, operator_id)
+       VALUES ($1,$2,'purchase','export',true,$3), ($1,$2,'purchase','read_all',true,$3),
+              ($1,$2,'purchase','read',true,$3), ($1,$2,'purchase','view_handler',false,$3)`,
+      [DEMO_IDS.tenantId, DEMO_IDS.salesEmployeeId, DEMO_IDS.ownerEmployeeId],
+    );
+    const response = await exportCsv(salesCookie, 'req-hidden-handler');
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain(SUPPLIER_A_NAME);
+    expect(response.body).not.toContain(DEMO_IDS.ownerEmployeeId);
+  });
+
   it('超过 EXPORT_MAX_ROWS → 422 且提示缩小范围（不静默截断）', async () => {
     // 造 50001 张单（EXPORT_MAX_ROWS + 1）。放最后一个用例：它会把列表撑爆。
     await test.database.query(
