@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { createQueryClient } from '../../api/query';
 import { companyDirectoryQueryKey } from '../../lib/company-directory';
+import { ActiveCompanyProvider } from '../../layouts/company-switcher';
 import { authKeys } from '../auth/auth-api';
 import { ApiIntegrationPage } from '../api-integration/ApiIntegrationPage';
 import { AuditLogsPage } from '../audit/AuditLogsPage';
@@ -69,38 +70,102 @@ function render(page: React.ReactElement, seed: (client: ReturnType<typeof creat
   return renderToStaticMarkup(<QueryClientProvider client={client}>{page}</QueryClientProvider>);
 }
 
+/**
+ * 公司管理页读顶栏「当前公司」（要给它挂 `.st.ok 当前`），所以必须在
+ * `ActiveCompanyProvider` 里渲染；本机 node 环境没有 sessionStorage，需要时用
+ * `vi.stubGlobal` 造一个兜底（见「当前」那条）。
+ */
+function renderCompanies(
+  seed: (client: ReturnType<typeof createQueryClient>) => void,
+): string {
+  const client = createQueryClient();
+  seed(client);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <ActiveCompanyProvider>
+        <CompaniesPage />
+      </ActiveCompanyProvider>
+    </QueryClientProvider>,
+  );
+}
+
 describe('公司管理页（#144）', () => {
-  it('渲染公司码与名称，并声明公司码不可改（D16）', () => {
-    const html = render(<CompaniesPage />, (client) => {
+  it('三列表头逐字（公司码 / 名称 / 更新时间）+ 页脚家数', () => {
+    const html = renderCompanies((client) => {
       client.setQueryData(['admin', 'companies'], { items: [COMPANY], nextCursor: null });
     });
+
     expect(html).toContain('公司管理');
+    expect(html).toContain('公司码');
+    expect(html).toContain('更新时间');
     expect(html).toContain('0002');
     expect(html).toContain('华南分公司');
-    expect(html).toContain('D16');
-  });
-
-  it('空列表提供明确空态', () => {
-    const html = render(<CompaniesPage />, (client) => {
-      client.setQueryData(['admin', 'companies'], { items: [], nextCursor: null });
-    });
-    expect(html).toContain('还没有公司');
-  });
-
-  it('首屏未取数：data-state=loading 且不含数据行（#396）', () => {
-    const html = render(<CompaniesPage />, () => {});
-    expect(html).toContain('data-state="loading"');
-    expect(html).not.toContain('r-row');
+    expect(html).toContain('共 1 家');
+    // 稿子的 `.card.list-card` 是表头粘性 / 首末列内边距的前提，不能只剩 `.card`
+    expect(html).toContain('card list-card');
   });
 
   it('F8：更新时间按 Asia/Shanghai 格式化，不直接截取 UTC', () => {
-    const html = render(<CompaniesPage />, (client) => {
+    const html = renderCompanies((client) => {
       client.setQueryData(['admin', 'companies'], {
         items: [{ ...COMPANY, updatedAt: '2026-11-09T18:00:00.000Z' }],
         nextCursor: null,
       });
     });
     expect(html).toContain('2026-11-10 02:00:00');
+  });
+
+  it('「当前」徽标只挂在顶栏选中的那家（稿子 .st.ok）', () => {
+    vi.stubGlobal('sessionStorage', {
+      getItem: (key: string) => (key === 'qingdan.activeCompanyId' ? COMPANY.id : null),
+      setItem: () => {},
+      removeItem: () => {},
+    });
+    try {
+      const html = renderCompanies((client) => {
+        client.setQueryData(['admin', 'companies'], { items: [COMPANY], nextCursor: null });
+      });
+      expect(html).toContain('<span class="st ok">当前</span>');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('「全部公司」时不挂「当前」', () => {
+    const html = renderCompanies((client) => {
+      client.setQueryData(['admin', 'companies'], { items: [COMPANY], nextCursor: null });
+    });
+    expect(html).not.toContain('当前');
+  });
+
+  it('空列表：稿子 EMPTY.companies 两句原话', () => {
+    const html = renderCompanies((client) => {
+      client.setQueryData(['admin', 'companies'], { items: [], nextCursor: null });
+    });
+    expect(html).toContain('还没有子公司');
+    expect(html).toContain('登记子公司与公司码后，数据按公司隔离（D15）。');
+  });
+
+  it('首屏未取数：data-state=loading 且不含数据行（#396）', () => {
+    const html = renderCompanies(() => {});
+    expect(html).toContain('data-state="loading"');
+    expect(html).not.toContain('r-row');
+  });
+
+  it('无 company.update 时「改名」置灰并写明缺哪个权限点', () => {
+    const html = renderCompanies((client) => {
+      client.setQueryData(['admin', 'companies'], { items: [COMPANY], nextCursor: null });
+      client.setQueryData(authKeys.me, {
+        employeeId: 'e1',
+        tenantId: 't1',
+        displayName: '仓管',
+        companyIds: [COMPANY.id],
+        scope: [{ domain: 'company', actions: ['read', 'create'] }],
+      });
+    });
+    expect(html).toContain('改名');
+    expect(html).toContain('需要 company.update 权限');
+    expect(html).toContain('disabled');
   });
 
   it('F10：创建/改名后同步失效 companyDirectoryQueryKey 与 authKeys.me', async () => {
