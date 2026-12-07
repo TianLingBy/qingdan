@@ -44,8 +44,13 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  # 生产入口（#559）：这个镜像里同时有 Caddyfile 与 apps/web 的构建产物（/srv）。
+  # 以前是 stock caddy:2-alpine + 全站反代 api:3000，浏览器拿不到任何页面。
   caddy:
-    image: caddy:2-alpine
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.caddy
+    image: qingdan-caddy:local
     ports:
       - "80:80"
       - "443:443"
@@ -53,8 +58,11 @@ services:
       # 只把站点地址给 Caddy，不把数据库等密钥暴露给它。
       # 未设置时回落到 :80；设置域名后 Caddy 自动申请证书并监听 443。
       SITE_ADDRESS: "${SITE_ADDRESS:-:80}"
+      # /api/* 的上游。发布回退时由 deploy/writeguard/switch-upstream.sh 切到 write-guard:8080。
+      QD_UPSTREAM: "${QD_UPSTREAM:-api:3000}"
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Caddyfile 已烘进镜像，不再 bind mount：
+      # 远程 dockerd / dind 看不到宿主机磁盘，bind 会变成空目录并退回 stock 配置。
       - caddydata:/data
       - caddyconfig:/config
     depends_on:
