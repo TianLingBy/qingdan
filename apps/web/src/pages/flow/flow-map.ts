@@ -91,15 +91,16 @@ const PURCHASE: FlowDocStep = {
   domains: ['purchase'],
   tone: 'sky',
   summary: '向供应商采购原料：商品明细 + 费用行，费用不得为负（D83），完成时按明细金额占比摊入批次成本。单据本身不引用批次。',
-  stock: '不产生批次。原料要变成可引用的批次，得先走「原料入库」（D5）。',
+  stock: '完成时按明细生成批次并按费用占比锁定批次价（D5），批次随即进入可用量。',
   done: [
     'purchase.order.list.read',
     'purchase.order.create',
     'purchase.order.detail.read',
     'purchase.order.update',
     'purchase.order.cancel',
+    'purchase.order.complete',
   ],
-  gaps: ['原料入库：生成批次并把数量写进可用量'],
+  gaps: [],
 };
 
 const PROCESSING: FlowDocStep = {
@@ -111,7 +112,7 @@ const PROCESSING: FlowDocStep = {
   domains: ['processing'],
   tone: 'violet',
   summary: '委外加工：材料投入 + 辅料 + 费用行，投入量由材料行合计派生且只读（F2b）。',
-  stock: '引用原料批次；产出新批次与损耗结转都要等「完成」，而完成还没实现。',
+  stock: '引用原料批次；「完成」时产出新批次并结转损耗，损耗量进入待验收（D5 / F3）。',
   done: [
     'processing.order.list.read',
     'processing.order.create',
@@ -119,9 +120,9 @@ const PROCESSING: FlowDocStep = {
     'processing.order.update',
     'processing.order.cancel',
     'processing.order.print',
+    'processing.order.complete',
   ],
-  gaps: ['完成：产出批次入库、损耗转待验收（端点已登记，调用返回 501）'],
-  pendingOperationIds: ['processing.order.complete'],
+  gaps: [],
 };
 
 const SALES: FlowDocStep = {
@@ -148,7 +149,6 @@ const SALES: FlowDocStep = {
     'sales.receipt.create',
   ],
   gaps: [],
-  note: '收款创建响应的金额还没按看价权限脱敏（写路径回的是真金额），已作为接口层问题报到主线。',
   limits: ['退款只追加负数收款行，不改已有行（D40）'],
 };
 
@@ -171,7 +171,6 @@ const SETTLEMENT: FlowDocStep = {
     'commission.rate.delete',
   ],
   gaps: [],
-  note: 'N 单完成未接，N 来源的草稿还不会自动产生（缺口记在 N 上）。',
   limits: [
     '没有创建端点：草稿只由来源单「完成」时自动生成，一期不提供手工建单（D19 / D29）',
     '一期一单一次结算，不支持部分结算（D19）',
@@ -181,29 +180,19 @@ const SETTLEMENT: FlowDocStep = {
 export const MAIN_FLOW: readonly FlowDocStep[] = [PURCHASE, PROCESSING, SALES, SETTLEMENT];
 
 /**
- * 主线的三段连接。前两段都断在「还没人做的动作」上，第三段是系统自动生成。
- * `gap.detail` 写的是为什么断、断了会怎样，不是复述 label。
+ * 主线的三段连接。前两段已在单据「完成」时自动打通（A 完成生成批次、B 完成产出批次），
+ * 第三段是系统自动生成。`gap` 只保留真正没打通的动作；已打通的写 `label` 即可。
  */
 export const MAIN_LINKS: readonly FlowLink[] = [
   {
     from: 'purchase',
     to: 'processing',
-    label: '原料投入',
-    gap: {
-      label: '原料入库',
-      detail:
-        'D5 口径是「入库时才生成批次并锁定单位成本」。目前没有批次创建端点，仓库里的批次只来自种子数据与盘点调整，所以 A 单的货还进不了 B 单。',
-    },
+    label: '原料入库（A 完成时按明细生成批次并锁价，D5）',
   },
   {
     from: 'processing',
     to: 'sales',
-    label: '成品出售',
-    gap: {
-      label: '产出结转',
-      detail:
-        'B 单「完成」没有实现，所以成品批次不会因加工而出现，损耗也没有结转到待验收（F3）。页面上的损耗量 / 可售量因此一直显示「待验收填入」。',
-    },
+    label: '产出结转（B 完成时产出批次并结转损耗，F3）',
   },
   {
     from: 'sales',
@@ -224,15 +213,17 @@ const INTERNAL_TRADE: FlowDocStep = {
   domains: ['internal_trade'],
   tone: 'indigo',
   summary: '集团内公司间调货：发出公司与接收公司双边记录，成本按约定归集。',
-  stock: '不动库存。发出 / 接收没接，所以在途量目前恒为 0。',
+  stock: '不动本公司库存；发出 / 接收后在途批次按 D22 / D31 记占用，签收后转司。',
   done: [
     'internal_trade.order.list.read',
     'internal_trade.order.create',
     'internal_trade.order.detail.read',
     'internal_trade.order.update',
     'internal_trade.order.cancel',
+    'internal_trade.order.dispatch',
+    'internal_trade.order.receive',
   ],
-  gaps: ['发出 / 接收：契约里没有这两个动作，N 单目前只能开单、改单、取消（D19 标注未接）'],
+  gaps: [],
 };
 
 /** R：客户退货，只退钱。 */
@@ -246,8 +237,13 @@ const CUSTOMER_RETURN: FlowDocStep = {
   tone: 'rose',
   summary: '客户退货退款：只追加金额记录，不改历史行（D40）；录入走后端岗位校验（D47）。',
   stock: '不动库存，只退钱。',
-  done: ['customer_return.list.read', 'customer_return.create', 'customer_return.detail.read'],
-  gaps: ['完成 / 取消：创建后单据一直停在「进行中」，三态里只落地了创建'],
+  done: [
+    'customer_return.list.read',
+    'customer_return.create',
+    'customer_return.detail.read',
+    'customer_return.complete',
+  ],
+  gaps: ['取消：R 单没有取消端点，创建后只能完成（D9）'],
 };
 
 /** S：供应商退货，只退钱。 */
@@ -261,8 +257,14 @@ const SUPPLIER_RETURN: FlowDocStep = {
   tone: 'orange',
   summary: '退回供应商并收回货款：只做退钱，没有抵下次货款、换货补发（F4c）。',
   stock: '不动库存，只退钱。',
-  done: ['supplier_return.list.read', 'supplier_return.create', 'supplier_return.detail.read'],
-  gaps: ['完成 / 取消：同上，创建后停在「进行中」'],
+  done: [
+    'supplier_return.list.read',
+    'supplier_return.create',
+    'supplier_return.detail.read',
+    'supplier_return.complete',
+    'supplier_return.cancel',
+  ],
+  gaps: [],
 };
 
 /** I：盘点，仓库里唯一「直接对着批次改数字」的单据。 */

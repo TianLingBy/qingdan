@@ -369,4 +369,102 @@ describe('支付回调（PGlite + seed）', () => {
     );
     expect(transactions.rows[0]?.n).toBe(0);
   });
+
+  it('④ live 回调传 payment_request.provider_order_no（QD...）→ 查找销售单入账并回填 payment_request=paid', async () => {
+    const order = await createCompletedOrder('88.5', 'req-payment-order-provider');
+    const createdReq = await app.inject({
+      method: 'POST',
+      url: `/api/v1/sales-orders/${order.id}/payment-requests`,
+      headers: {
+        cookie: ownerCookie,
+        origin: PUBLIC_BASE_URL,
+        'x-request-id': 'req-payment-provider-create',
+      },
+      payload: { channel: 'wechat' },
+    });
+    expect(createdReq.statusCode).toBe(200);
+    const paymentReq = createdReq.json() as {
+      id: string;
+      payUrl: string | null;
+      status: string;
+    };
+    const providerOrderNo = paymentReq.payUrl!.split('/').pop()!;
+    expect(providerOrderNo.startsWith('QD')).toBe(true);
+
+    const request = wechatCallback(providerOrderNo, 'WX-TXN-PROVIDER', 8850);
+    const response = await postWechat(request);
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as PaymentCallbackResult;
+    expect(body).toMatchObject({ received: true, duplicate: false });
+    expect(body.receiptId).not.toBeNull();
+
+    const storedReq = await test.database.query<{
+      status: string;
+      paid_at: string | null;
+      transaction_id: string | null;
+    }>(
+      `SELECT status, paid_at, transaction_id FROM payment_request WHERE id = $1::uuid`,
+      [paymentReq.id],
+    );
+    expect(storedReq.rows[0]!.status).toBe('paid');
+    expect(storedReq.rows[0]!.paid_at).not.toBeNull();
+    expect(storedReq.rows[0]!.transaction_id).not.toBeNull();
+
+    const receipts = await test.database.query<{ amount: string }>(
+      `SELECT trim_scale(amount) AS amount FROM sales_receipt WHERE sales_order_id = $1::uuid`,
+      [order.id],
+    );
+    expect(receipts.rows).toEqual([{ amount: '88.5' }]);
+  });
+
+  it('⑤ 已取消的销售单不允许通过支付回调入账 → 422', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sales-orders',
+      headers: {
+        cookie: ownerCookie,
+        origin: PUBLIC_BASE_URL,
+        'x-request-id': 'req-payment-cancelled-create',
+      },
+      payload: {
+        companyId: DEMO_IDS.companyId,
+        customerId: CUSTOMER_ID,
+        handlerId: DEMO_IDS.ownerEmployeeId,
+        lines: [
+          {
+            productId: PRODUCT_ID,
+            batchIds: [BATCH_ID],
+            qty: '1',
+            unitPrice: '50',
+            amount: '0',
+          },
+        ],
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const order = created.json() as SalesOrder;
+
+    const cancelled = await app.inject({
+      method: 'POST',
+      url: `/api/v1/sales-orders/${order.id}/cancel`,
+      headers: {
+        cookie: ownerCookie,
+        origin: PUBLIC_BASE_URL,
+        'x-request-id': 'req-payment-cancelled-cancel',
+        'if-match': `"${order.version}"`,
+      },
+    });
+    expect(cancelled.statusCode).toBe(200);
+
+    const request = wechatCallback(order.orderNo, 'WX-TXN-CANCELLED', 5000);
+    const response = await postWechat(request);
+    expect(response.statusCode).toBe(422);
+    expect(response.json()).toMatchObject({ code: 'VALIDATION_FAILED' });
+
+    const receipts = await test.database.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM sales_receipt WHERE sales_order_id = $1::uuid`,
+      [order.id],
+    );
+    expect(receipts.rows[0]?.n).toBe(0);
+  });
 });

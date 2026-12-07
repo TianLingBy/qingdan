@@ -1,6 +1,8 @@
 import { Link } from '@tanstack/react-router';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
+import { workbenchApi, workbenchKeys } from '../../pages/workbench/workbench-api';
 import { Icon, type IconName } from '../icons/Icon';
 import type { Domain, RouteSpec } from '../../router/routes';
 import { buildNavGroups, defaultCollapsedDomains, isActiveRoute } from './nav-model';
@@ -38,6 +40,25 @@ function routeIcon(id: string): IconName {
 
 export function SidebarNav({ routes, currentPath, onNavigate }: SidebarNavProps) {
   const groups = useMemo(() => buildNavGroups(routes), [routes]);
+  const todos = useQuery({
+    queryKey: workbenchKeys.todos,
+    queryFn: () => workbenchApi.todos(),
+    enabled: routes.some((route) => route.id === 'workbench'),
+    retry: false,
+  });
+  const badgeByRoute = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const todo of todos.data?.items ?? []) {
+      if (todo.count <= 0) continue;
+      counts.set(todo.routeId, (counts.get(todo.routeId) ?? 0) + todo.count);
+    }
+    return counts;
+  }, [todos.data]);
+  const totalBadge = [...badgeByRoute.values()].reduce((sum, count) => sum + count, 0);
+  const routeBadge = (routeId: string) =>
+    routeId === 'workbench' ? totalBadge : (badgeByRoute.get(routeId) ?? 0);
+  const groupBadge = (group: { readonly routes: readonly RouteSpec[] }) =>
+    group.routes.reduce((sum, route) => sum + routeBadge(route.id), 0);
   const [collapsed, setCollapsed] = useState<ReadonlySet<Domain>>(
     () => new Set(defaultCollapsedDomains(groups, currentPath)),
   );
@@ -82,7 +103,7 @@ export function SidebarNav({ routes, currentPath, onNavigate }: SidebarNavProps)
           >
             <Icon name={routeIcon(route.id)} />
             <span>{route.title}</span>
-            <em>{route.id === 'workbench' ? '17' : ''}</em>
+            <em>{routeBadge(route.id) || ''}</em>
           </Link>
         )),
       )}
@@ -99,7 +120,7 @@ export function SidebarNav({ routes, currentPath, onNavigate }: SidebarNavProps)
             >
               <Icon name={GROUP_ICON[group.domain]} />
               <span>{group.domain}</span>
-              <em>{group.routes.length}</em>
+              <em>{groupBadge(group) || ''}</em>
               <Icon name="right" className="cv" />
             </button>
             <div className="sub">
@@ -114,7 +135,7 @@ export function SidebarNav({ routes, currentPath, onNavigate }: SidebarNavProps)
                     style={{ '--i': index } as CSSProperties}
                   >
                     <span>{route.title}</span>
-                    <em>{route.id === 'sales-orders' ? '6' : ''}</em>
+                    <em>{routeBadge(route.id) || ''}</em>
                   </Link>
                 ))}
               </div>

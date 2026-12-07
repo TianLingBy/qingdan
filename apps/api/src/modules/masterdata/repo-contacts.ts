@@ -507,6 +507,7 @@ export async function aggregateSummary(
   kind: ContactKind,
   ownerId: string,
   companyId: string,
+  handlerId: string | null,
 ): Promise<ContactSummaryData> {
   const spec = CONTACT_SPECS[kind];
   const result = await ctx.tx.query<ContactSummaryRow>(
@@ -518,6 +519,7 @@ export async function aggregateSummary(
         WHERE o.tenant_id = $1
           AND o.company_id = $2::uuid
           AND o.${spec.orderOwnerColumn} = $3::uuid
+          AND ($4::uuid IS NULL OR o.handler_id = $4)
           AND o.status <> '已取消'
      ),
      recent AS (
@@ -560,7 +562,7 @@ export async function aggregateSummary(
                   AND k.${spec.ownerColumn} = $3::uuid),
               '[]'::json
             ) AS contacts`,
-    [ctx.tenantId, companyId, ownerId],
+    [ctx.tenantId, companyId, ownerId, handlerId],
   );
 
   const row = result.rows[0]!;
@@ -628,6 +630,7 @@ export async function aggregateByContact(
   kind: ContactKind,
   ownerId: string,
   companyId: string,
+  handlerId: string | null,
 ): Promise<readonly ContactSummaryGroupData[]> {
   const spec = CONTACT_SPECS[kind];
   const result = await ctx.tx.query<ContactGroupRow>(
@@ -639,6 +642,7 @@ export async function aggregateByContact(
         WHERE o.tenant_id = $1
           AND o.company_id = $2::uuid
           AND o.${spec.orderOwnerColumn} = $3::uuid
+          AND ($4::uuid IS NULL OR o.handler_id = $4)
           AND o.status <> '已取消'
      )
      SELECT s.contact_id,
@@ -652,7 +656,7 @@ export async function aggregateByContact(
              AND c.tenant_id = $1
       GROUP BY s.contact_id, c.name
       ORDER BY COUNT(*) DESC, s.contact_id NULLS LAST`,
-    [ctx.tenantId, companyId, ownerId],
+    [ctx.tenantId, companyId, ownerId, handlerId],
   );
 
   return result.rows.map((row) => ({

@@ -441,7 +441,7 @@ export async function exportSalesOrders(
     order.createdAt.slice(0, 10),
     order.customerName,
     order.status,
-    order.handlerId ?? '',
+    allowsScope(principal.scope, 'sales', 'view_handler') ? order.handlerId ?? '' : '',
     order.qtySum,
     canViewPrice ? formatAmount2(order.totalAmount) : '',
   ]);
@@ -491,6 +491,15 @@ async function loadSalesOrderDetail(
   };
 }
 
+function requireReadAllOrHandler(
+  principal: Principal,
+  handlerId: string | null,
+): void {
+  if (allowsScope(principal.scope, 'sales', 'read_all')) return;
+  if (handlerId === principal.actorId) return;
+  throw new AppError('FORBIDDEN', '缺少 sales.read_all 权限，且这张单不是你的');
+}
+
 /** 销售单详情（普通读，不记审计）；本批收款块为空占位。 */
 export async function getSalesOrder(
   ctx: SalesOrderContext,
@@ -504,6 +513,7 @@ export async function getSalesOrder(
     loadSalesOrderDetail(tx, principal, id),
   );
   if (!detail) throw new AppError('NOT_FOUND', '销售单不存在');
+  requireReadAllOrHandler(principal, detail.handlerId);
   const canViewPrice = allowsScope(principal.scope, 'sales', 'view_price');
   await recordAmountDetailRead(database, {
     request: ctx.request,
@@ -588,6 +598,7 @@ export async function getSalesOrderForPrint(
     };
   });
   if (!source) throw new AppError('NOT_FOUND', '销售单不存在');
+  requireReadAllOrHandler(principal, source.detail.handlerId);
 
   const canViewPrice = allowsScope(principal.scope, 'sales', 'view_price');
   return {
@@ -688,18 +699,49 @@ export async function updateSalesOrder(
   const order = await withAudit(database, audit, async (tx) => {
     // D106：改单多一次读（只为拿 handlerId）。改单是低频动作，这一次查询换的是
     // 「销售改不了自己开的单」这个死态。
-    const before = await repo.loadSalesOrderState(repoContext(tx, principal), id);
+    const context = repoContext(tx, principal);
+    const before = await repo.lockSalesOrderState(context, id);
     if (!before) throw new AppError('NOT_FOUND', '销售单不存在');
     if (!mayUpdate && before.handlerId !== principal.actorId) {
       throw new AppError('FORBIDDEN', '缺少 sales.update 权限，且这张单不是你的');
     }
+    const previous =
+      input.lines !== undefined ? await repo.getSalesOrder(context, id) : null;
     const updated = await repo.updateSalesOrder(
-      repoContext(tx, principal),
+      context,
       id,
       input,
       expectedVersion,
     );
     if (!updated) throw new AppError('NOT_FOUND', '销售单不存在');
+    let pendingReleases: readonly StockReservationReceiptLine[] = [];
+    let pendingReservations: readonly StockReservationReceiptLine[] = [];
+    if (input.lines !== undefined && previous) {
+      if (previous.lines.length > 0) {
+        pendingReleases = (
+          await stockFlowPort().releasePending(tx, {
+            tenantId: principal.tenantId,
+            companyId: updated.companyId,
+            sourceDocType: 'E',
+            sourceDocId: updated.id,
+            handledBy: principal.employeeId,
+            lines: reservationLines(previous.lines),
+          })
+        ).lines;
+      }
+      if (updated.lines.length > 0) {
+        pendingReservations = (
+          await stockFlowPort().reservePending(tx, {
+            tenantId: principal.tenantId,
+            companyId: updated.companyId,
+            sourceDocType: 'E',
+            sourceDocId: updated.id,
+            handledBy: principal.employeeId,
+            lines: reservationLines(updated.lines),
+          })
+        ).lines;
+      }
+    }
     audit.companyId = updated.companyId;
     audit.changeSummary = {
       changedFields: Object.keys(input),
@@ -707,6 +749,9 @@ export async function updateSalesOrder(
       totalAmount: updated.totalAmount,
       lineCount: updated.lines.length,
       feeCount: updated.fees.length,
+      ...(input.lines !== undefined
+        ? { pendingReleases, pendingReservations }
+        : {}),
     };
     return updated;
   });

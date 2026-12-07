@@ -43,6 +43,9 @@ docs/                  OpenAPI 说明书、ADR、spike 与模块模板；`docs/m
 ## 本地运行
 
 > 完整环境说明与新成员上手步骤见 [`docs/DEV-SETUP.md`](docs/DEV-SETUP.md)；下面是速查。
+> 环境变量照抄 **`.env.dev.example`**（开发：`NODE_ENV=development` + `http://localhost:5173`）；
+> 生产 / Docker Compose 用 **`.env.example`**（`NODE_ENV=production`，`PUBLIC_BASE_URL` 必须换成真实域名）。
+> API 不读 `.env`，本地用 `$env:` 注入，或 `Copy-Item .env.dev.example .env` 给 compose 用。
 
 ```powershell
 # 后端（默认 http://127.0.0.1:3000/api/v1）

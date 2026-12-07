@@ -245,6 +245,7 @@ export interface SalesOrderForPayment {
   readonly id: string;
   readonly tenantId: string;
   readonly companyId: string;
+  readonly status: string;
   readonly totalAmount: string;
   /** 已收款合计（含退款负数行），由 sales 侧 SQL 聚合。 */
   readonly receivedAmount: string;
@@ -534,7 +535,9 @@ export interface ServiceRegistry {
   readonly salesReceipt?: SalesReceiptPort;
   readonly billingEntitlement?: BillingEntitlementPort;
   readonly processingReferences?: DownstreamReferenceSource;
+  readonly refreshOpenSalesCostFloors?: (tx: SqlClient, query: DownstreamReferenceQuery) => Promise<void>;
   readonly salesReferences?: DownstreamReferenceSource;
+  readonly internalTradeReferences?: DownstreamReferenceSource;
   readonly settlementStatus?: SettlementStatusSource;
   readonly settlementProfitAggregate?: SettlementProfitAggregateSource;
   readonly processingLossAggregate?: ProcessingLossAggregateSource;
@@ -678,8 +681,17 @@ export function billingEntitlementPort(): BillingEntitlementPort {
  * 缺少任一必要来源时抛 NOT_IMPLEMENTED，**绝不**把「查不到」降级成「无引用」——
  * 那会让已结算批次被误判成 T1 直接改成本。
  */
+export function salesCostFloorPort() {
+  if (!registry.refreshOpenSalesCostFloors) throw new AppError('NOT_IMPLEMENTED', '销售成本回刷端口未注册');
+  return registry.refreshOpenSalesCostFloors;
+}
+
 export function downstreamReferencePort(): DownstreamReferencePort {
-  const sources = [registry.processingReferences, registry.salesReferences].filter(
+  const sources = [
+    registry.processingReferences,
+    registry.salesReferences,
+    registry.internalTradeReferences,
+  ].filter(
     (source): source is DownstreamReferenceSource => source !== undefined,
   );
   if (sources.length === 0) {

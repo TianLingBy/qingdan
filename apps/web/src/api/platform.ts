@@ -6,7 +6,7 @@ import { apiClient } from './client';
  * 端点对齐 `packages/contracts/src/employees.ts` / `domains.ts`（D44/D50/D52）：
  * - `GET /employees`：员工列表（手机号脱敏，D15/D50）；
  * - `GET /auth/me`：当前身份 + 生效权限矩阵（D52.1②，每请求现算）；
- * - `GET /positions`：岗位列表（权限模板，#121/#156 补齐；未上线时面板降级）；
+ * - `GET /positions`：岗位列表（权限模板，已上线；读取失败时面板降级为无基线）；
  * - `PATCH /employees/{employeeId}/permissions`：个人级权限覆盖（D50），
  *   成功 204 + 响应头 `ETag: "<新版本>"`；If-Match 选填。
  */
@@ -40,7 +40,7 @@ export interface MeResult {
   readonly scope: readonly { domain: string; actions: readonly string[] }[];
 }
 
-/** 岗位（权限模板，契约 positions.ts；#156 上线前此端点 501，面板需降级）。 */
+/** 岗位（权限模板，契约 positions.ts；端点已上线（platform.position.list），面板需降级）。 */
 export interface PositionSummary {
   readonly id: string;
   readonly name: string;
@@ -60,9 +60,28 @@ export async function fetchMe(): Promise<MeResult> {
   return apiClient.get<MeResult>('/auth/me');
 }
 
-export async function fetchEmployees(): Promise<{ items: EmployeeSummary[]; nextCursor: string | null }> {
+/** 员工列表筛选（对应 `EmployeeListQuerySchema`，全部服务端过滤）。 */
+export interface EmployeeListFilters {
+  readonly keyword?: string;
+  readonly status?: '在职' | '停用';
+  readonly companyId?: string;
+  readonly positionId?: string;
+  readonly cursor?: string;
+  readonly limit?: number;
+}
+
+export async function fetchEmployees(
+  filters: EmployeeListFilters = {},
+): Promise<{ items: EmployeeSummary[]; nextCursor: string | null }> {
   return apiClient.get<{ items: EmployeeSummary[]; nextCursor: string | null }>('/employees', {
-    query: { limit: 100 },
+    query: {
+      limit: filters.limit ?? 100,
+      ...(filters.keyword ? { keyword: filters.keyword } : {}),
+      ...(filters.status ? { status: filters.status } : {}),
+      ...(filters.companyId ? { companyId: filters.companyId } : {}),
+      ...(filters.positionId ? { positionId: filters.positionId } : {}),
+      ...(filters.cursor ? { cursor: filters.cursor } : {}),
+    },
   });
 }
 
@@ -78,13 +97,40 @@ export async function fetchPositions(): Promise<{ items: PositionSummary[]; next
  * - 成功 204 无响应体，通过 `onSuccess` 拿响应头里的 `ETag`（新版本）；
  * - 失败 403：`details.reason` ∈ TARGET_IS_OWNER / TARGET_IS_MANAGER / TARGET_IS_FINANCE /
  *   SELF_ESCALATION_DENIED，或 `details.denied` 列出超出调用者权限的项。
+ *
+ * **dryRun 的坑（2026-12-05 修）**：`dryRun=true` 时服务端不会抛错，而是把
+ * 越权 / 版本冲突 / 目标不可改等原因**收进 200 响应体的 `valid:false` + `errors`**。
+ * 旧实现声明 `Promise<void>` 把 body 整个丢了，导致「预览」在服务端拒绝时仍显示通过。
+ * 现在 dryRun 返回 `DryRunResult`，保存路径返回 `null`，调用方必须看 `valid`。
  */
+export interface DryRunIssue {
+  readonly code: string;
+  readonly message: string;
+}
+
+export interface DryRunResult {
+  readonly dryRun: true;
+  readonly valid: boolean;
+  readonly changes: readonly unknown[];
+  readonly errors: readonly DryRunIssue[];
+}
+
+export async function updatePermissionOverrides(
+  employeeId: string,
+  overrides: readonly PermissionOverrideEntry[],
+  options: { dryRun: true; etag?: string; onSuccess?: (etag: string | null) => void },
+): Promise<DryRunResult>;
+export async function updatePermissionOverrides(
+  employeeId: string,
+  overrides: readonly PermissionOverrideEntry[],
+  options?: { dryRun?: false; etag?: string; onSuccess?: (etag: string | null) => void },
+): Promise<null>;
 export async function updatePermissionOverrides(
   employeeId: string,
   overrides: readonly PermissionOverrideEntry[],
   options: { dryRun?: boolean; etag?: string; onSuccess?: (etag: string | null) => void } = {},
-): Promise<void> {
-  await apiClient.request<void>(`/employees/${employeeId}/permissions`, {
+): Promise<DryRunResult | null> {
+  const result = await apiClient.request<DryRunResult | undefined>(`/employees/${employeeId}/permissions`, {
     method: 'PATCH',
     body: { overrides },
     headers: options.etag ? { 'If-Match': options.etag } : undefined,
@@ -94,4 +140,5 @@ export async function updatePermissionOverrides(
       options.onSuccess?.(etag);
     },
   });
+  return options.dryRun ? (result ?? { dryRun: true, valid: false, changes: [], errors: [{ code: 'EMPTY_RESPONSE', message: '预览接口没有返回结果，无法确认是否可提交' }] }) : null;
 }

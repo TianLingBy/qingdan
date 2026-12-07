@@ -22,6 +22,7 @@ import type {
   SupplierDraft,
 } from '@qingdan/contracts';
 import { ApiClient, apiClient } from '../../api/client';
+import { filenameFromDisposition } from '../sales/sales-api';
 
 /**
  * 采购单列表的查询条件。
@@ -60,9 +61,9 @@ export type PurchaseOrderSort = 'orderNo' | 'totalAmount' | 'createdAt';
 /** 页码模式的列表响应：比游标模式多 `total`/`page`/`pageSize`。 */
 export interface PagedPurchaseOrders {
   readonly items: PurchaseOrder[];
-  readonly total: number;
-  readonly page: number;
-  readonly pageSize: number;
+  readonly total: number | null;
+  readonly page: number | null;
+  readonly pageSize: number | null;
   readonly nextCursor: string | null;
 }
 
@@ -80,6 +81,23 @@ function listQuery(
     pageSize: filters.pageSize,
     sort: filters.sort,
     order: filters.order,
+    scope: filters.scope,
+  };
+}
+
+/**
+ * 导出用的查询条件：**只保留筛选，丢掉全部分页与排序参数**。
+ *
+ * 导出一次取全量（后端 `EXPORT_MAX_ROWS` 兜底），带上分页参数会被后端 422。
+ */
+function exportQuery(
+  filters: PurchaseOrderListFilters,
+): Record<string, string | undefined> {
+  return {
+    companyId: filters.companyId,
+    supplierId: filters.supplierId,
+    status: filters.status,
+    keyword: filters.keyword,
     scope: filters.scope,
   };
 }
@@ -134,6 +152,22 @@ export function createPurchaseApi(client: ApiClient = apiClient) {
       client.post<PurchaseOrder>(`/purchase-orders/${id}/receive`, undefined, {
         headers: ifMatch(version),
       }),
+    /**
+     * 列表导出 CSV（敏感读，服务端记审计，D54 ② / D96）。
+     * 返回原生 CSV 流，文件名从 content-disposition 读取。
+     */
+    exportCsv: async (filters: PurchaseOrderListFilters = {}) => {
+      let filename = 'purchase-orders.csv';
+      const blob = await client.get<Blob>('/purchase-orders/export', {
+        query: exportQuery(filters),
+        responseType: 'blob',
+        responseMeta: ({ headers }) => {
+          const parsed = filenameFromDisposition(headers.get('content-disposition'));
+          if (parsed) filename = parsed;
+        },
+      });
+      return { blob, filename };
+    },
   };
 }
 

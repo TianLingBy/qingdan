@@ -11,7 +11,19 @@ export function errorText(error: unknown, fallback = '操作失败'): string {
 }
 
 export function formatDateTime(value: string): string {
-  return value.slice(0, 19).replace('T', ' ');
+  // 与销售 / 采购 / 结算页统一：按东八区展示，不再直接切 ISO 串（那段是 UTC，
+  // 会让同一笔业务在库存页比别人早 8 小时，对不上账）。
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return value;
+  return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(new Date(ms)).replaceAll('/', '-');
 }
 
 export function shortId(value: string): string {

@@ -179,6 +179,12 @@ export async function getSalesReceiptBlock(
     const context = repoContext(tx, principal);
     const order = await repo.loadSalesOrderState(context, salesOrderId);
     if (!order) throw new AppError('NOT_FOUND', '销售单不存在');
+    if (
+      !allowsScope(principal.scope, 'sales', 'read_all') &&
+      order.handlerId !== principal.actorId
+    ) {
+      throw new AppError('FORBIDDEN', '缺少 sales.read_all 权限，且这张单不是你的');
+    }
     const [receipts, receiptBalance] = await Promise.all([
       repo.listSalesReceipts(context, salesOrderId),
       repo.getSalesReceiptBalance(context, salesOrderId),

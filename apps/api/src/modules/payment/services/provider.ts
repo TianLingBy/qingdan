@@ -65,7 +65,26 @@ export class LiveProvider implements PaymentProvider {
   }
 }
 
+/**
+ * 明确关闭在线支付（`QINGDAN_PAYMENT_MODE=off`，首发常用）。
+ *
+ * 与 `LiveProvider` 分开：live 的报错是「资质没到位、代码也没写」，
+ * off 的报错是「本次发布就是不开在线收款，请走线下登记」——运维看日志要能一眼区分，
+ * 否则会把「关掉了」误读成「坏了」。
+ */
+export class DisabledProvider implements PaymentProvider {
+  async createRequest(input: CreateProviderRequestInput): Promise<ProviderRequestResult> {
+    throw new AppError(
+      'STATE_CONFLICT',
+      '当前关闭了在线支付（QINGDAN_PAYMENT_MODE=off）：请改用线下收款后登记收款单',
+      { channel: input.channel },
+    );
+  }
+}
+
 /** 按运行模式取实现；模式只在调用时读，测试可以中途切环境变量。 */
 export function paymentProvider(mode: PaymentMode = paymentMode()): PaymentProvider {
-  return mode === 'mock' ? new MockProvider() : new LiveProvider();
+  if (mode === 'mock') return new MockProvider();
+  if (mode === 'off') return new DisabledProvider();
+  return new LiveProvider();
 }

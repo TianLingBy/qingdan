@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ListError, ListLoading } from '../../components/ListStates';
+import { formatShanghaiDate } from '../../lib/date';
 import { contactsApi, type ContactFull, type ContactKind } from './contacts-api';
 
 /**
@@ -33,7 +34,7 @@ function moneyText(value: string | undefined): string {
 }
 
 function dayText(value: string | null): string {
-  return value === null ? '—' : value.slice(0, 10);
+  return value === null ? '—' : formatShanghaiDate(value);
 }
 
 /** summary 的 `contacts` 是详情口径（带完整 phone），抽屉里一律脱敏显示后 4 位。 */
@@ -247,7 +248,7 @@ export function ContactDrawer({
                       {/* 同样：键不存在 = 无看价权限，显示 «—» */}
                       <td className="px-3 py-2">{moneyText(order.totalAmount)}</td>
                       <td className="px-3 py-2 text-xs text-slate-500">
-                        {order.createdAt.slice(0, 10)}
+                        {formatShanghaiDate(order.createdAt)}
                       </td>
                     </tr>
                   ))}

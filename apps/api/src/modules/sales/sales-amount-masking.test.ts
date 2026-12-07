@@ -304,11 +304,49 @@ describe('sales 金额脱敏 + 敏感读审计（PGlite + seed 演示租户）',
     expect(item?.lines[0]?.amount).toBeNull();
   });
 
-  it('销售（sales 含 view_price）能看到金额，并写敏感读审计', async () => {
-    const detail = await detailOf(salesCookie, orderId, 'req-mask-sales-detail');
+  it('销售（sales 含 view_price）能看到自己经手单金额并写敏感读审计，他人单详情按 D106 拒绝', async () => {
+    const otherDetail = await app.inject({
+      method: 'GET',
+      url: `/api/v1/sales-orders/${orderId}`,
+      headers: readHeaders(salesCookie, 'req-mask-sales-other-403'),
+    });
+    expect(otherDetail.statusCode).toBe(403);
+
+    const ownCreated = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sales-orders',
+      headers: writeHeaders(salesCookie, 'req-mask-sales-create-own'),
+      payload: {
+        companyId: DEMO_IDS.companyId,
+        customerId: CUSTOMER_ID,
+        handlerId: DEMO_IDS.salesEmployeeId,
+        lines: [
+          {
+            productId: PRODUCT_ID,
+            batchIds: [BATCH_A_ID, BATCH_B_ID],
+            qty: '2',
+            unitPrice: '15',
+            amount: '30',
+          },
+        ],
+        fees: [
+          {
+            feeName: '运费',
+            qty: '2',
+            unitPrice: '5.5',
+            amount: '11',
+            remark: null,
+          },
+        ],
+      },
+    });
+    expect(ownCreated.statusCode).toBe(201);
+    const ownOrderId = (ownCreated.json() as SalesOrder).id;
+
+    const detail = await detailOf(salesCookie, ownOrderId, 'req-mask-sales-detail');
     expect(detail.totalAmount).toBe('41');
     expect(detail.lines[0]?.amount).toBe('30');
-    expect(await amountDetailAudits(orderId)).toBeGreaterThanOrEqual(1);
+    expect(await amountDetailAudits(ownOrderId)).toBeGreaterThanOrEqual(1);
   });
 
   it('有看价：列表金额可见，但列表读取不写敏感读审计', async () => {

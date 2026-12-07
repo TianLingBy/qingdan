@@ -194,4 +194,9 @@ describe('API 与集成页：游标分页（2026-12-02 复验）', () => {
     expect(calls[0]).toEqual({ path: '/api-tokens', cursor: undefined });
     expect(calls[1]).toEqual({ path: '/api-tokens', cursor: 'cursor-2' });
   });
+
+  it('F8：过期时间按 Asia/Shanghai 显示日期，不直接截取 UTC', () => {
+    const html = renderPage([token({ expiresAt: '2027-03-31T18:00:00.000Z' })]);
+    expect(html).toContain('2027-04-01');
+  });
 });

@@ -188,7 +188,7 @@ export async function exportPurchaseOrders(
     order.createdAt.slice(0, 10),
     order.supplierName,
     order.status,
-    order.handlerId ?? '',
+    allowsScope(principal.scope, 'purchase', 'view_handler') ? order.handlerId ?? '' : '',
     order.qtySum,
     canViewPrice ? formatAmount2(order.totalAmount) : '',
   ]);

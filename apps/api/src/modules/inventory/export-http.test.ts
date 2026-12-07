@@ -189,4 +189,31 @@ describe('库存批次列表导出 CSV（HTTP）', () => {
     });
     expect(typeof audit.rows[0]!.changes.rowCount).toBe('number');
   });
+
+  it('D79 无 inventory_qty.view_price 时导出锁定单价列留空并附脱敏提示行', async () => {
+    await test.database.query(
+      `INSERT INTO employee_permission_override
+         (tenant_id, employee_id, domain, action, granted, operator_id)
+       VALUES ($1, $2, 'inventory_qty', 'read', true, $3),
+              ($1, $2, 'inventory_qty', 'export', true, $3)
+       ON CONFLICT (employee_id, domain, action) DO UPDATE SET granted = true`,
+      [DEMO_IDS.tenantId, DEMO_IDS.salesEmployeeId, DEMO_IDS.ownerEmployeeId],
+    );
+
+    const maskedCookie = await login(app, SALES_PHONE, 'req-iexp-masked-login');
+    const response = await exportCsv(
+      maskedCookie,
+      'req-iexp-masked',
+      `?keyword=${encodeURIComponent(PRODUCT_B_NAME)}`,
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.body.charCodeAt(0)).toBe(0xfeff);
+    const rows = bodyRows(response.body);
+    expect(rows[0]).toBe('# 当前账号无看价权限，锁定单价列已留空');
+    expect(rows[1]).toBe(HEADER);
+    const dataCols = rows[2]!.split(',');
+    // 第 4 列（索引 3）为锁定单价，必须为空字符串且不泄露真实成本 '8'
+    expect(dataCols[0]).toBe('EXP-BATCH-C');
+    expect(dataCols[3]).toBe('');
+  });
 });
