@@ -150,9 +150,11 @@ export async function mergeDedupe(ctx: DedupeWriteContext): Promise<DedupeMergeR
       });
     }
 
-    // 6. 方向只在这两条之间选（D103①）：source 被并掉，target 留存。
+    // 6. 方向只在这两条之间选（D103①）：按原始 leftId/rightId 映射回来再定 source / target。
+    const left = first.id === pair.leftId ? first : second;
+    const right = first.id === pair.leftId ? second : first;
     const [source, target] =
-      input.direction === 'left_into_right' ? [first, second] : [second, first];
+      input.direction === 'left_into_right' ? [left, right] : [right, left];
 
     // 7. 改写引用（逐列统计行数，`rows = 0` 也照实返回）。
     const movedReferences = await repo.moveReferences(

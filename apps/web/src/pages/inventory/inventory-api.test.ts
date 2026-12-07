@@ -172,3 +172,48 @@ describe('库存页面 API 封装', () => {
     expect(compareDecimal('0.1', '0.2')).toBe(-1);
   });
 });
+
+describe('resolveBatchByNumber（#563 审计附加：不许静默错配批次）', () => {
+  const batch = (batchNo: string) => ({
+    id: `id-${batchNo}`,
+    tenantId: 't1',
+    companyId: 'c1',
+    productId: 'p1',
+    batchNo,
+    lockedUnitCost: '10.000000',
+    inboundQty: '100.000000',
+    referencedQty: '0.000000',
+    remainingQty: '100.000000',
+    inTransitQty: '0.000000',
+    pendingExecutionQty: '0.000000',
+    availableQty: '100.000000',
+    custodianId: 'e1',
+    version: 1,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  });
+
+  it('精确批号（大小写不敏感）能解析到对应批次', async () => {
+    const { client } = clientWith({ items: [batch('PB-C1-001')], total: 1, hasMore: false });
+    const got = await inventoryApi.resolveBatchByNumber('pb-c1-001', undefined, client);
+    expect(got?.batchNo).toBe('PB-C1-001');
+  });
+
+  it('批号不存在时返回 null，绝不兜底成列表第一条（旧版会静默串数据）', async () => {
+    const { client } = clientWith({
+      items: [batch('PB-C1-999')],
+      total: 1,
+      hasMore: false,
+    });
+    const got = await inventoryApi.resolveBatchByNumber('打错了', undefined, client);
+    expect(got).toBeNull();
+  });
+
+  it('空批号直接返回 null，不发请求', async () => {
+    const { client, calls } = clientWith({ items: [], total: 0, hasMore: false });
+    const got = await inventoryApi.resolveBatchByNumber('   ', undefined, client);
+    expect(got).toBeNull();
+    expect(calls).toHaveLength(0);
+  });
+});
+

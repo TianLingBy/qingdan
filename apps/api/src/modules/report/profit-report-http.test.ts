@@ -29,6 +29,7 @@ describe('profit report HTTP 编排（#97）', () => {
   let app: FastifyInstance;
   let ownerCookie: string;
   let managerCookie: string;
+  let salesCookie: string;
 
   beforeAll(async () => {
     test = await createTestDatabase();
@@ -69,6 +70,7 @@ describe('profit report HTTP 编排（#97）', () => {
 
     ownerCookie = await login(app, '10000000001', 'req-report-http-owner');
     managerCookie = await login(app, '10000000002', 'req-report-http-manager');
+    salesCookie = await login(app, '10000000003', 'req-report-http-sales');
   });
 
   afterAll(async () => {
@@ -160,5 +162,23 @@ describe('profit report HTTP 编排（#97）', () => {
       netProfit: '-30',
       settledOrderCount: 0,
     });
+  });
+
+  it('无 profit_report.read 权限 → 403 FORBIDDEN（利润汇总与损失下钻）', async () => {
+    const profit = await app.inject({
+      method: 'GET',
+      url: '/api/v1/reports/profit?periodStart=2026-03-01&periodEnd=2026-03-31',
+      headers: { cookie: salesCookie, 'x-request-id': 'req-report-http-forbidden-profit' },
+    });
+    expect(profit.statusCode).toBe(403);
+    expect(profit.json()).toMatchObject({ code: 'FORBIDDEN' });
+
+    const losses = await app.inject({
+      method: 'GET',
+      url: '/api/v1/reports/profit/losses?periodStart=2026-03-01&periodEnd=2026-03-31',
+      headers: { cookie: salesCookie, 'x-request-id': 'req-report-http-forbidden-losses' },
+    });
+    expect(losses.statusCode).toBe(403);
+    expect(losses.json()).toMatchObject({ code: 'FORBIDDEN' });
   });
 });

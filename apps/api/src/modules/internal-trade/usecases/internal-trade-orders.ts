@@ -72,25 +72,34 @@ function multiplyDecimals(left: string, right: string): string {
   return `${text.slice(0, -scale)}.${text.slice(-scale)}`.replace(/0+$/, '').replace(/\.$/, '');
 }
 
-function divideByInteger(value: string, divisor: number): string {
+function splitDecimalEvenly(value: string, count: number): string[] {
   const [whole, fraction = ''] = value.split('.');
-  const scale = fraction.length;
-  const raw = BigInt(`${whole}${fraction}`) / BigInt(divisor);
-  const text = raw.toString().padStart(scale + 1, '0');
-  return scale === 0 ? text : `${text.slice(0, -scale)}.${text.slice(-scale)}`.replace(/0+$/, '').replace(/\.$/, '');
+  const scaled = BigInt(whole ?? '0') * 1_000_000n + BigInt(fraction.padEnd(6, '0'));
+  const divisor = BigInt(count);
+  const base = scaled / divisor;
+  const remainder = scaled % divisor;
+  const formatMicros = (raw: bigint): string => {
+    const intPart = raw / 1_000_000n;
+    const fracPart = (raw % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '');
+    return fracPart ? `${intPart}.${fracPart}` : `${intPart}`;
+  };
+  return Array.from({ length: count }, (_, idx) =>
+    formatMicros(idx === count - 1 ? base + remainder : base),
+  );
 }
 
 /**
  * 发货占用 / 撤销释放共用的批次量拆分（D22 / D31 / D68③）：
- * 每行 qty 均分到其 batchIds，同一批次跨行时聚合。dispatch 与 dispatch_revoke 必须用同一份算法，
- * 否则两处漂移会产生「撤销后批次在途量变负数」的脏数据。
+ * 每行 qty 均分到其 batchIds（末批承接 6 位小数尾差），同一批次跨行时聚合。
+ * dispatch 与 dispatch_revoke 必须用同一份算法，否则两处漂移会产生「撤销后批次在途量变负数」的脏数据。
  */
 function dispatchQuantitiesByBatch(
   source: { lines: readonly { qty: string; batchIds: readonly string[] }[] },
 ): { batchId: string; qty: string }[] {
-  const quantities = source.lines.flatMap((line) =>
-    line.batchIds.map((batchId) => ({ batchId, qty: divideByInteger(line.qty, line.batchIds.length) })),
-  );
+  const quantities = source.lines.flatMap((line) => {
+    const parts = splitDecimalEvenly(line.qty, line.batchIds.length);
+    return line.batchIds.map((batchId, idx) => ({ batchId, qty: parts[idx]! }));
+  });
   const byBatch = new Map<string, string>();
   for (const { batchId, qty } of quantities) {
     byBatch.set(batchId, addDecimals([byBatch.get(batchId) ?? '0', qty]));
@@ -411,6 +420,12 @@ export async function getInternalTradeOrder(
     };
   });
   if (!detail) throw new AppError('NOT_FOUND', '内部交易单不存在');
+  if (
+    !allowsScope(principal.scope, 'internal_trade', 'read_all') &&
+    detail.handlerId !== principal.actorId
+  ) {
+    throw new AppError('FORBIDDEN', '缺少 internal_trade.read_all 权限，且这张单不是你的');
+  }
   return maskInternalTradeDetailAmounts(detail, canViewPrice);
 }
 
@@ -565,8 +580,17 @@ export async function cancelInternalTradeOrder(
     },
   );
   const order = await withAudit(database, audit, async (tx) => {
+    const context = repoContext(tx, principal);
+    let releasedBatchCount = 0;
+    if (state.status === '在途') {
+      const source = await repo.getInternalTradeOrder(context, id);
+      if (!source) throw new AppError('NOT_FOUND', '内部交易单不存在');
+      const perBatch = dispatchQuantitiesByBatch(source);
+      await repo.releaseBatchesForRevoke(context, state.fromCompanyId, perBatch);
+      releasedBatchCount = perBatch.length;
+    }
     const cancelled = await repo.cancelInternalTradeOrder(
-      repoContext(tx, principal),
+      context,
       id,
       expectedVersion,
     );
@@ -576,6 +600,7 @@ export async function cancelInternalTradeOrder(
       beforeStatus: state.status,
       afterStatus: cancelled.status,
       version: cancelled.version,
+      ...(releasedBatchCount > 0 ? { releasedBatchCount } : {}),
     };
     return cancelled;
   });
@@ -766,10 +791,8 @@ export async function receiveInternalTradeOrder(
       batchIds,
     });
     const costByBatch = new Map(inspected.map((batch) => [batch.batchId, batch.lockedUnitCost]));
-    const quantities = source.lines.flatMap((line) =>
-      line.batchIds.map((batchId) => ({ batchId, qty: divideByInteger(line.qty, line.batchIds.length) })),
-    );
-    const totalCostAmount = quantities.reduce((sum, item) => {
+    const perBatch = dispatchQuantitiesByBatch(source);
+    const totalCostAmount = perBatch.reduce((sum, item) => {
       const unitCost = costByBatch.get(item.batchId);
       if (!unitCost) throw new AppError('NOT_FOUND', '内部交易引用的批次成本不存在');
       return addDecimals([sum, multiplyDecimals(item.qty, unitCost)]);
@@ -778,7 +801,7 @@ export async function receiveInternalTradeOrder(
       tenantId: principal.tenantId,
       fromCompanyId: state.fromCompanyId,
       toCompanyId: state.toCompanyId,
-      transfers: batchIds.map((batchId) => ({ batchId })),
+      transfers: perBatch,
     });
     const draft = await settlementDraftPort().createDraft(tx, {
       tenantId: principal.tenantId,

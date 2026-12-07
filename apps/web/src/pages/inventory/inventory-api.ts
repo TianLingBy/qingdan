@@ -194,12 +194,13 @@ export const inventoryApi = {
       client,
     );
     const normalized = trimmed.toLocaleUpperCase();
+    // 只认精确匹配（大小写不敏感）。旧版在匹配失败时兜底 `page.items[0]`，
+    // 会把用户输错的批号静默解析成列表里完全不相干的另一批货——等价于串数据，
+    // 与 masterdata-suggest / dedupe 里明确禁止的 `companyIds[0]` 兜底同类问题。
     return (
       page.items.find(
         (batch) => batch.batchNo.toLocaleUpperCase() === normalized,
-      ) ??
-      page.items[0] ??
-      null
+      ) ?? null
     );
   },
 

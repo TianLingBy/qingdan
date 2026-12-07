@@ -79,4 +79,24 @@ describe('对接人抽屉', () => {
     expect(html).toContain('—');
     expect(html).not.toContain('>0<');
   });
+
+  it('F8：最近下单日期按 Asia/Shanghai 显示，不直接切片 UTC', () => {
+    const html = renderDrawer({
+      orderCount: 1,
+      lastOrderAt: '2026-11-08T18:00:00.000Z',
+      recentOrders: [],
+      contacts: [],
+      contactGroups: [
+        {
+          contactId: 'ct1',
+          contactName: '赵老板',
+          orderCount: 1,
+          lastOrderAt: '2026-11-09T18:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(html).toContain('2026-11-09');
+    expect(html).toContain('2026-11-10');
+  });
 });

@@ -7,8 +7,10 @@ import type { Principal } from '../../../platform/auth/principal.js';
 import { DEMO_IDS, seed } from '../../../platform/db/seed.js';
 import { createTestDatabase, type TestDatabase } from '../../../testing/pglite.js';
 import {
+  cancelPurchaseOrder,
   completePurchaseOrder,
   createPurchaseOrder,
+  getPurchaseOrder,
   receivePurchaseOrder,
   revokePurchaseOrderShip,
   shipPurchaseOrder,
@@ -601,5 +603,30 @@ describe('purchase A 采购单完成用例（PGlite + seed 演示租户）', () 
     expect(allocation.lines).toEqual([
       { lineNo: 2, qty: '2', unitPrice: '5', feeShare: '3', adjustedUnitCost: '6.5' },
     ]);
+  });
+
+  it('B12：采购单发货后撤销发货，净流水归零时允许取消', async () => {
+    const order = await createOne();
+    await ship(order.id, [{ lineNo: 1, transitTo: 'warehouse' }], 1);
+    const revoked = await revoke(order.id, 2);
+    expect(revoked.status).toBe('进行中');
+
+    const detail = await getPurchaseOrder({
+      database: test.database,
+      request: makeRequest({ principal: principal(), params: { id: order.id } }),
+    });
+    expect(detail.cancelable).toEqual({ allowed: true, reason: null });
+
+    const { reply } = makeReply();
+    const cancelled = await cancelPurchaseOrder({
+      database: test.database,
+      request: makeRequest({
+        principal: principal(),
+        params: { id: order.id },
+        headers: { 'if-match': '"3"' },
+      }),
+      reply,
+    });
+    expect(cancelled.status).toBe('已取消');
   });
 });

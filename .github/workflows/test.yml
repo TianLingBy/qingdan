@@ -88,6 +88,13 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File ./tests/e2e-business-flow.test.ps1
 
+      - name: 支付并发（独立 PostgreSQL 18 数据库）
+        shell: bash
+        run: |
+          psql "$QINGDAN_TEST_DB" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE qingdan_payment_ci'
+          export QINGDAN_PAYMENT_TEST_DB="${QINGDAN_TEST_DB%/*}/qingdan_payment_ci"
+          pnpm -C apps/api exec vitest run src/modules/payment/payment-request.test.ts
+
   e2e:
     name: e2e (ubuntu-latest, PostgreSQL 18)
     runs-on: ubuntu-latest

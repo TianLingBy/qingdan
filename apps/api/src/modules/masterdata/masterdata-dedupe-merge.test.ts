@@ -602,4 +602,58 @@ describe('主数据合并（PGlite + seed 演示租户）', () => {
     expect(malformed.statusCode).toBe(422);
     expect(malformed.body.code).toBe('VALIDATION_FAILED');
   });
+
+  it('left_id > right_id 时仍按请求 direction 决定留存方与合并方（不按 id 排序反转）', async () => {
+    const firstId = await insertArchive('customer', '乱序对子客户一');
+    const secondId = await insertArchive('customer', '乱序对子客户二');
+    const [smallerId, largerId] = firstId < secondId ? [firstId, secondId] : [secondId, firstId];
+    // 故意让 left_id > right_id（与正常写入排序相反），验证 merge 不把顺序按 id 排序错位。
+    const pair1Id = randomUUID();
+    await test.database.query(
+      `INSERT INTO masterdata_dedupe
+         (id, tenant_id, company_id, kind, left_id, right_id, score, matched_by, note, state)
+       VALUES ($1, $2, $3, 'customer', $4, $5, 0.950, 'name_only', NULL, 'pending')`,
+      [pair1Id, DEMO_IDS.tenantId, DEMO_IDS.companyId, largerId, smallerId],
+    );
+    const orderOnLeft = await salesOrder(largerId);
+
+    const resLeftIntoRight = await merge(ownerCookie, 'req-merge-unordered-l2r', pair1Id, {
+      direction: 'left_into_right',
+    });
+    expect(resLeftIntoRight.statusCode).toBe(200);
+    expect(resLeftIntoRight.body.keptId).toBe(smallerId);
+    expect(resLeftIntoRight.body.mergedId).toBe(largerId);
+    const orderRow = await test.database.query<{ customer_id: string }>(
+      `SELECT customer_id FROM sales_order WHERE id = $1`,
+      [orderOnLeft],
+    );
+    expect(orderRow.rows[0]!.customer_id).toBe(smallerId);
+    expect((await archiveRow('customer', largerId)).merged_into_id).toBe(smallerId);
+
+    // 再验 right_into_left（同样 left_id > right_id）
+    const c3 = await insertArchive('customer', '乱序对子客户三');
+    const c4 = await insertArchive('customer', '乱序对子客户四');
+    const [small2, large2] = c3 < c4 ? [c3, c4] : [c4, c3];
+    const pair2Id = randomUUID();
+    await test.database.query(
+      `INSERT INTO masterdata_dedupe
+         (id, tenant_id, company_id, kind, left_id, right_id, score, matched_by, note, state)
+       VALUES ($1, $2, $3, 'customer', $4, $5, 0.950, 'name_only', NULL, 'pending')`,
+      [pair2Id, DEMO_IDS.tenantId, DEMO_IDS.companyId, large2, small2],
+    );
+    const orderOnRight = await salesOrder(small2);
+
+    const resRightIntoLeft = await merge(ownerCookie, 'req-merge-unordered-r2l', pair2Id, {
+      direction: 'right_into_left',
+    });
+    expect(resRightIntoLeft.statusCode).toBe(200);
+    expect(resRightIntoLeft.body.keptId).toBe(large2);
+    expect(resRightIntoLeft.body.mergedId).toBe(small2);
+    const orderRow2 = await test.database.query<{ customer_id: string }>(
+      `SELECT customer_id FROM sales_order WHERE id = $1`,
+      [orderOnRight],
+    );
+    expect(orderRow2.rows[0]!.customer_id).toBe(large2);
+    expect((await archiveRow('customer', small2)).merged_into_id).toBe(large2);
+  });
 });

@@ -695,6 +695,7 @@ export async function cancelInternalTradeOrder(
   const result = await ctx.tx.query<{ id: string }>(
     `UPDATE internal_trade_order
         SET status = '已取消',
+            in_transit_qty = 0,
             version = version + 1
       WHERE id = $1::uuid
         AND tenant_id = $2

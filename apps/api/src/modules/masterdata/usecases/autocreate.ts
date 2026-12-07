@@ -211,6 +211,7 @@ async function queueCandidates(tx: SqlClient, ctx: QueueContext): Promise<void> 
         WHERE tenant_id = $1::uuid
           AND company_id = $2::uuid
           AND id <> $3::uuid
+          AND merged_into_id IS NULL
         ORDER BY name
         LIMIT ${CANDIDATE_LIMIT}`,
       [ctx.tenantId, ctx.companyId, ctx.newId],
