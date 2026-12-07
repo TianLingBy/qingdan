@@ -133,6 +133,9 @@ check(
 );
 check(dev.text.includes(PROD_TEMPLATE), `${DEV_TEMPLATE} 在注释里指向 ${PROD_TEMPLATE}`);
 
+check(prod.env.get('QINGDAN_PAYMENT_MODE') === 'off', '生产模板显式关闭在线支付（不能默认 mock 或 live）');
+check(dev.env.get('QINGDAN_PAYMENT_MODE') === 'mock', '开发模板保留模拟支付');
+
 // 生产模板是 docker compose 的 env_file：数据库主机必须是 compose 服务名，不能是 localhost。
 let prodDbHost = '';
 try {
