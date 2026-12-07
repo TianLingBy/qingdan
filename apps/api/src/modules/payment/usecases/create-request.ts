@@ -204,7 +204,7 @@ export async function createPaymentRequest(
     auditEventOf(ctx.request, principal, id, { salesOrderId: orderId, channel }),
     async (tx) => {
       // 同一单的收款请求串行生成，后到的请求重读待支付记录。
-      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [orderId]);
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))', [orderId]);
       const order = await salesReceiptPort().findOrderById(tx, {
         companyIds: principal.companyIds,
         orderId,
@@ -236,8 +236,8 @@ export async function createPaymentRequest(
         channel,
       });
       if (pending && decimalToMicros(pending.amount) === decimalToMicros(amount)) return toPaymentRequest(pending);
-      if (pending) {
-        await repo.cancelPendingRequest(tx, pending.id);
+      if (pending && !(await repo.cancelPendingRequest(tx, pending.id))) {
+        throw new AppError('STATE_CONFLICT', '支付请求状态已变更，请重新发起收款');
       }
 
       const providerOrderNo = await buildProviderOrderNo(tx, order.companyId);

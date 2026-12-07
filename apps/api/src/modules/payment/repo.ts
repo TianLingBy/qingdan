@@ -324,8 +324,12 @@ export async function findPendingPaymentRequest(
   return row ? mapPaymentRequest(row) : null;
 }
 
-export async function cancelPendingRequest(tx: SqlClient, id: string): Promise<void> {
-  await tx.query("UPDATE payment_request SET status = 'cancelled' WHERE id = $1 AND status = 'pending'", [id]);
+export async function cancelPendingRequest(tx: SqlClient, id: string): Promise<boolean> {
+  const result = await tx.query(
+    "UPDATE payment_request SET status = 'cancelled' WHERE id = $1 AND status = 'pending' RETURNING id",
+    [id],
+  );
+  return result.rows.length === 1;
 }
 
 export async function findPaymentRequestById(
