@@ -203,6 +203,8 @@ export async function createPaymentRequest(
     database,
     auditEventOf(ctx.request, principal, id, { salesOrderId: orderId, channel }),
     async (tx) => {
+      // 同一单的收款请求串行生成，后到的请求重读待支付记录。
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [orderId]);
       const order = await salesReceiptPort().findOrderById(tx, {
         companyIds: principal.companyIds,
         orderId,
@@ -227,17 +229,20 @@ export async function createPaymentRequest(
         });
       }
 
+      const amount = microsToAmount(receivable);
       const pending = await repo.findPendingPaymentRequest(tx, {
         companyId: order.companyId,
         salesOrderId: order.id,
         channel,
       });
-      if (pending) return toPaymentRequest(pending);
+      if (pending && decimalToMicros(pending.amount) === decimalToMicros(amount)) return toPaymentRequest(pending);
+      if (pending) {
+        await repo.cancelPendingRequest(tx, pending.id);
+      }
 
       const providerOrderNo = await buildProviderOrderNo(tx, order.companyId);
       // 金额入库是 numeric(14,2)：线上支付以分为单位；入账时会按这张单的金额与
       // 应收余额比对，对不上的（例如应收余额本身有 3 位小数）会被回调拒绝。
-      const amount = microsToAmount(receivable);
       const expiresAt = new Date(createdAt.getTime() + REQUEST_TTL_MS).toISOString();
       const paymentRequestId = id;
 

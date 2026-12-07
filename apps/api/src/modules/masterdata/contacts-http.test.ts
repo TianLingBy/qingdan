@@ -14,7 +14,7 @@ import { createTestDatabase, type TestDatabase } from '../../testing/pglite.js';
  *   1. 主对接人唯一 → 409 `STATE_CONFLICT`（不是 422：请求本身合法，是档案状态冲突）；
  *   2. 开单传别家客户的 `contactId` → 422；
  *   3. 开单传别的公司的 `contactId` → 422；
- *   4. 无 `customer.view_price` 的 principal 调 summary → 响应体里**根本没有** `totalAmount` 键；
+ *   4. 无 `sales.view_price` 的 principal 调 summary → 响应体里**根本没有** `totalAmount` 键；
  *   5. 存量回填幂等：把迁移里的回填语句连跑两次，对接人数量不变；
  *   6. summary 只统计本公司单据（另一家公司的同客户单不计入）；
  *   7. 软停用（DELETE）后单据引用仍可读：`GET /sales-orders/{id}` 仍回对接人 id 与姓名。
@@ -25,7 +25,7 @@ import { createTestDatabase, type TestDatabase } from '../../testing/pglite.js';
 
 const PUBLIC_BASE_URL = 'https://qingdan.example';
 const OWNER_PHONE = '10000000001';
-/** 「销售」岗位：持 customer.read / create / update，**不持** customer.view_price。 */
+/** 「销售」岗位：持 customer.read / create / update，**不持** sales.view_price。 */
 const SALES_PHONE = '10000000003';
 
 const COMPANY2_ID = '01900000-0000-7000-8000-000000000003';
@@ -201,6 +201,11 @@ describe('masterdata 对接人 + 汇总（PGlite + seed 演示租户）', () => 
     });
     await app.ready();
     ownerCookie = await login(app, OWNER_PHONE, 'req-contact-login-owner');
+    await test.database.query(
+      `INSERT INTO employee_permission_override (tenant_id, employee_id, domain, action, granted, operator_id)
+       VALUES ($1,$2,'sales','view_price',false,$3), ($1,$2,'sales','read_all',false,$3)`,
+      [DEMO_IDS.tenantId, DEMO_IDS.salesEmployeeId, DEMO_IDS.ownerEmployeeId],
+    );
     salesCookie = await login(app, SALES_PHONE, 'req-contact-login-sales');
   });
 
@@ -304,14 +309,14 @@ describe('masterdata 对接人 + 汇总（PGlite + seed 演示租户）', () => 
   });
 
   it('开单落对接人；summary 有 view_price 回金额、无 view_price 时键不出现', async () => {
-    const order = await createOrder({ customerContactId: created.contact.id });
+    const order = await createOrder({ customerContactId: created.contact.id, handlerId: DEMO_IDS.salesEmployeeId });
     expect(order.statusCode).toBe(201);
     const body = order.json() as SalesOrder;
     expect(body.customerContactId).toBe(created.contact.id);
     expect(body.customerContactName).toBe('王经理');
     created.order = body;
 
-    // 老板持 customer.view_price → 金额字段在。
+    // 老板持 sales.view_price → 金额字段在。
     const withPrice = await summary(CUSTOMER_A_ID, ownerCookie);
     expect(withPrice.statusCode).toBe(200);
     const full = withPrice.json() as CustomerSummary;
@@ -324,7 +329,7 @@ describe('masterdata 对接人 + 汇总（PGlite + seed 演示租户）', () => 
     expect(full.recentOrders[0]?.contactId).toBe(created.contact.id);
     expect(full.recentOrders[0]?.contactName).toBe('王经理');
 
-    // 销售不持 customer.view_price → **键根本没有**（不是 null、不是 0）。
+    // 销售不持 sales.view_price → **键根本没有**（不是 null、不是 0）。
     const noPrice = await summary(CUSTOMER_A_ID, salesCookie);
     expect(noPrice.statusCode).toBe(200);
     const masked = noPrice.json() as Record<string, unknown>;
@@ -404,7 +409,8 @@ describe('masterdata 对接人 + 汇总（PGlite + seed 演示租户）', () => 
     const body = masked.json() as Record<string, unknown>;
     expect('totalAmount' in body).toBe(false);
     const groups = body.contactGroups as Array<Record<string, unknown>>;
-    expect(groups.length).toBeGreaterThan(0);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.orderCount).toBe(1);
     expect('totalAmount' in groups[0]!).toBe(false);
     // 对接人与笔数不是金额，照常给。
     expect(groups[0]?.orderCount).toBeDefined();

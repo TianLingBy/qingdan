@@ -174,11 +174,11 @@ export async function listAuditLogs(
 
   const rows = await database.transaction(async (tx) => {
     await tx.query("SELECT set_config('app.tenant_id', $1, true)", [principal.tenantId]);
-    const params: unknown[] = [];
-    let where = '';
+    const params: unknown[] = [principal.companyIds, allowsScope(principal.scope, 'audit', 'read_all')];
+    let where = 'WHERE (company_id = ANY($1::uuid[]) OR (company_id IS NULL AND $2::boolean))';
     if (cursor) {
       params.push(cursor.createdAt, cursor.id);
-      where = 'WHERE (occurred_at, id) < ($1::timestamptz, $2::uuid)';
+      where += ' AND (occurred_at, id) < ($3::timestamptz, $4::uuid)';
     }
     params.push(limit + 1);
     const result = await tx.query<AuditLogRow>(

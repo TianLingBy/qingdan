@@ -259,7 +259,7 @@ function receivableBalance(totalAmount: string, receivedAmount: string): string 
 
 async function tenantIdOfCompany(database: Database, companyId: string): Promise<string> {
   const result = await database.query<{ tenant_id: string }>(
-    `SELECT tenant_id FROM company WHERE id = $1::uuid`,
+    `SELECT tenant_id FROM public.payment_company_tenant($1::uuid)`,
     [companyId],
   );
   const row = result.rows[0];
@@ -326,7 +326,7 @@ export async function applyPaymentCallback(
 
     const matchedRequest = entry.salesOrderId
       ? null
-      : await repo.findPaymentRequestByProviderOrderNo(tx, entry.outTradeNo);
+      : await repo.findPaymentRequestByProviderOrderNo(tx, entry.outTradeNo, tenantId);
     const requestForCompany =
       matchedRequest &&
       matchedRequest.companyId === entry.companyId &&
@@ -334,6 +334,9 @@ export async function applyPaymentCallback(
         ? matchedRequest
         : null;
 
+    if (requestForCompany?.status === 'cancelled') {
+      throw new AppError('STATE_CONFLICT', '支付请求已取消');
+    }
     const order = entry.salesOrderId
       ? await salesReceiptPort().findOrderById(tx, {
           companyIds: [entry.companyId],

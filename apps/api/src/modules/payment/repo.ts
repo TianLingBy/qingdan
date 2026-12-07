@@ -324,6 +324,10 @@ export async function findPendingPaymentRequest(
   return row ? mapPaymentRequest(row) : null;
 }
 
+export async function cancelPendingRequest(tx: SqlClient, id: string): Promise<void> {
+  await tx.query("UPDATE payment_request SET status = 'cancelled' WHERE id = $1 AND status = 'pending'", [id]);
+}
+
 export async function findPaymentRequestById(
   tx: SqlClient,
   id: string,
@@ -339,10 +343,11 @@ export async function findPaymentRequestById(
 export async function findPaymentRequestByProviderOrderNo(
   tx: SqlClient,
   providerOrderNo: string,
+  tenantId: string,
 ): Promise<PaymentRequestRecord | null> {
   const result = await tx.query<PaymentRequestRow>(
-    `SELECT ${PAYMENT_REQUEST_COLUMNS} FROM payment_request WHERE provider_order_no = $1`,
-    [providerOrderNo],
+    `SELECT ${PAYMENT_REQUEST_COLUMNS} FROM payment_request WHERE provider_order_no = $1 AND tenant_id = $2::uuid FOR UPDATE`,
+    [providerOrderNo, tenantId],
   );
   const row = result.rows[0];
   return row ? mapPaymentRequest(row) : null;

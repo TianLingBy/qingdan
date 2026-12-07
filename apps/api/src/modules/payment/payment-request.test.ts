@@ -186,6 +186,15 @@ describe('支付发起侧（PGlite + seed）', () => {
       status: 'pending',
       paidAt: null,
     });
+    await test.database.transaction(async (tx) => {
+      await tx.query('SET LOCAL ROLE qingdan_app');
+      await tx.query("SELECT set_config('app.tenant_id', '', true)");
+      expect((await tx.query('SELECT id FROM payment_request WHERE id = $1', [payment.id])).rows).toEqual([]);
+      expect((await tx.query('SELECT * FROM public.payment_request_tenant($1)', [payment.providerOrderNo])).rows)
+        .toEqual([{ tenant_id: DEMO_IDS.tenantId }]);
+      expect((await tx.query('SELECT * FROM public.payment_company_tenant($1)', [DEMO_IDS.companyId])).rows)
+        .toEqual([{ tenant_id: DEMO_IDS.tenantId }]);
+    });
     expect(payment.qrContent?.startsWith('qingdan-mock://pay/')).toBe(true);
     expect(payment.payUrl?.startsWith('/mock-pay/')).toBe(true);
     expect(new Date(payment.expiresAt).getTime()).toBeGreaterThan(Date.now());
@@ -204,6 +213,19 @@ describe('支付发起侧（PGlite + seed）', () => {
       [order.id],
     );
     expect(count.rows[0]!.rows).toBe('1');
+  });
+
+  it('应收余额变化时撤销旧二维码并创建新请求', async () => {
+    const order = await createOrder('80', 'req-repriced');
+    const old = (await createRequest(order.id, 'req-before')).json() as PaymentRequest;
+    await test.database.query('UPDATE sales_order SET total_amount = 65 WHERE id = $1', [order.id]);
+    const response = await createRequest(order.id, 'req-after');
+    expect(response.statusCode).toBe(200);
+    const fresh = response.json() as PaymentRequest;
+    expect(fresh.id).not.toBe(old.id);
+    expect(Number(fresh.amount)).toBe(65);
+    expect((await confirmMock(old.providerOrderNo, 'req-old-confirm')).statusCode).toBe(409);
+    expect((await confirmMock(fresh.providerOrderNo, 'req-new-confirm')).statusCode).toBe(200);
   });
 
   it('③ 已收齐的单发起：422 该单已收齐', async () => {
