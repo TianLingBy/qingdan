@@ -218,8 +218,8 @@ export async function listCompanies(
   const limit = clampLimit(parsed.data.limit);
 
   const rows = await withTenant(database, principal.tenantId, async (tx) => {
-    const params: unknown[] = [principal.tenantId];
-    const where: string[] = ['tenant_id = $1'];
+    const params: unknown[] = [principal.tenantId, principal.companyIds];
+    const where = ['tenant_id = $1', 'id = ANY($2::uuid[])'];
     if (cursor !== undefined) {
       params.push(cursor.id);
       where.push(`id < $${params.length}::uuid`);
@@ -307,6 +307,9 @@ export async function updateCompany(ctx: CompanyContext): Promise<Company> {
     throw new AppError('VALIDATION_FAILED', 'id 必须是合法 uuid', { field: 'id', operationId: ACTION });
   }
 
+  if (!principal.companyIds.some((companyId) => companyId.toLowerCase() === id.toLowerCase())) {
+    throw new AppError('NOT_FOUND', '公司不存在或不可见');
+  }
   const parsed = CompanyUpdateInputSchema.safeParse(ctx.request.body);
   if (!parsed.success) {
     throw new AppError('VALIDATION_FAILED', '修改公司入参不合法', { issues: issuesOf(parsed.error) });

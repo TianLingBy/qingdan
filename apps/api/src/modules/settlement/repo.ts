@@ -1,3 +1,4 @@
+import { businessTimezone } from '../../platform/business-timezone.js';
 import {
   AppError,
   encodeCursor,
@@ -330,10 +331,10 @@ export async function resolveCommissionRate(
       WHERE tenant_id = $1
         AND company_id = $2::uuid
         AND employee_id = $3::uuid
-        AND effective_from <= CURRENT_DATE
+        AND effective_from <= (CURRENT_TIMESTAMP AT TIME ZONE $4)::date
       ORDER BY effective_from DESC
       LIMIT 1`,
-    [ctx.tenantId, companyId, employeeId],
+    [ctx.tenantId, companyId, employeeId, businessTimezone()],
   );
   const row = result.rows[0];
   return row ? decimal(row.rate) : null;

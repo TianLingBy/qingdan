@@ -141,4 +141,34 @@ describe('成本更正表单与错误口径', () => {
     expect(costAdjustmentErrorText(locked, '提交失败')).toContain('成本已锁定');
     expect(costAdjustmentErrorText(locked, '提交失败')).toContain('退货单据');
   });
+
+  it('F7：不同 batchId 渲染各自的更正历史，不混用旧批次数据', () => {
+    const OTHER_BATCH_ID = '00000000-0000-4000-8000-000000000099';
+    const client = createQueryClient();
+    const filters = { cursor: null, limit: 50 };
+    client.setQueryData(costAdjustmentQueryKeys.list(BATCH_ID, filters), {
+      items: [PENDING_T2],
+      nextCursor: null,
+    });
+    client.setQueryData(costAdjustmentQueryKeys.list(OTHER_BATCH_ID, filters), {
+      items: [{ ...PENDING_T2, id: 'adj-2', batchId: OTHER_BATCH_ID, reason: '批次2专用调价' }],
+      nextCursor: null,
+    });
+
+    const html1 = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <BatchCostAdjustments batchId={BATCH_ID} canRead canUpdate canApprove canViewPrice />
+      </QueryClientProvider>,
+    );
+    const html2 = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <BatchCostAdjustments batchId={OTHER_BATCH_ID} canRead canUpdate canApprove canViewPrice />
+      </QueryClientProvider>,
+    );
+
+    expect(html1).toContain('补录供应商运费');
+    expect(html1).not.toContain('批次2专用调价');
+    expect(html2).toContain('批次2专用调价');
+    expect(html2).not.toContain('补录供应商运费');
+  });
 });

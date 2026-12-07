@@ -3,6 +3,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../api/query';
+import { authKeys } from '../auth/auth-api';
 import { createPlatformAdminApi } from '../../api/platform-admin';
 import { ApiIntegrationPage, filterTokens } from './ApiIntegrationPage';
 
@@ -54,7 +55,7 @@ function renderPage(
           pageParams: [null, ...extraPages.map(() => 'cursor-x')],
         });
         if (withMe) {
-          client.setQueryData(['me'], {
+          client.setQueryData(authKeys.me, {
             employeeId: 'e1',
             tenantId: 't1',
             displayName: '测试',
@@ -111,6 +112,7 @@ describe('API 与集成页（#431 重做）', () => {
     const html = renderPage([token({ status: 'revoked', revokedAt: '2026-11-20T00:00:00.000Z' })]);
 
     expect(html).toContain('已吊销');
+    expect(html).toContain('title="已吊销的密钥不能复用，只能新建一枚"');
     expect(html).toContain('新建');
     expect(html).not.toContain('吊销</button>');
   });
@@ -193,5 +195,10 @@ describe('API 与集成页：游标分页（2026-12-02 复验）', () => {
 
     expect(calls[0]).toEqual({ path: '/api-tokens', cursor: undefined });
     expect(calls[1]).toEqual({ path: '/api-tokens', cursor: 'cursor-2' });
+  });
+
+  it('F8：过期时间按 Asia/Shanghai 显示日期，不直接截取 UTC', () => {
+    const html = renderPage([token({ expiresAt: '2027-03-31T18:00:00.000Z' })]);
+    expect(html).toContain('2027-04-01');
   });
 });

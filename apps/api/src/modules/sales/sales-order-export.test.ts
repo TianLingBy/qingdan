@@ -154,7 +154,7 @@ describe('销售单列表导出 CSV', () => {
     await test.database.query(
       `INSERT INTO employee_permission_override
          (tenant_id, employee_id, domain, action, granted, operator_id)
-       VALUES ($1, $2, 'sales', 'export', true, $3)`,
+       VALUES ($1, $2, 'sales', 'export', true, $3), ($1, $2, 'sales', 'view_handler', false, $3)`,
       [
         DEMO_IDS.tenantId,
         DEMO_IDS.managerEmployeeId,
@@ -249,6 +249,7 @@ describe('销售单列表导出 CSV', () => {
     for (const row of rows.slice(2)) {
       expect(row.endsWith(',')).toBe(true); // 最后一列（金额合计）为空
     }
+    expect(content).not.toContain(DEMO_IDS.ownerEmployeeId);
     expect(content).not.toContain('256.90');
     expect(content).not.toContain('30.00');
   });

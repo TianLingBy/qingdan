@@ -31,6 +31,12 @@ jobs:
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
 
+      # #560：tools/check-env-templates.mjs 只有在 dist 存在时才跑真实 loadConfig。
+      # 不构建 = 静默 SKIP = 模板守卫形同虚设，所以 tests job 必须先把 apps/api 构建出来。
+      - name: 构建 apps/api（真实 parseConfig 需要 dist）
+        shell: bash
+        run: pnpm --filter "@qingdan/api..." build
+
       - name: 跑全量测试
         shell: pwsh
         run: pwsh -NoProfile -File ./tests/run.ps1
@@ -81,6 +87,13 @@ jobs:
       - name: 业务流 e2e（真 PG）
         shell: pwsh
         run: pwsh -NoProfile -File ./tests/e2e-business-flow.test.ps1
+
+      - name: 支付并发（独立 PostgreSQL 18 数据库）
+        shell: bash
+        run: |
+          psql "$QINGDAN_TEST_DB" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE qingdan_payment_ci'
+          export QINGDAN_PAYMENT_TEST_DB="${QINGDAN_TEST_DB%/*}/qingdan_payment_ci"
+          pnpm -C apps/api exec vitest run src/modules/payment/payment-request.test.ts
 
   e2e:
     name: e2e (ubuntu-latest, PostgreSQL 18)

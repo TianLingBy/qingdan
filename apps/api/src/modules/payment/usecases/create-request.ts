@@ -203,6 +203,8 @@ export async function createPaymentRequest(
     database,
     auditEventOf(ctx.request, principal, id, { salesOrderId: orderId, channel }),
     async (tx) => {
+      // 同一单的收款请求串行生成，后到的请求重读待支付记录。
+      await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))', [orderId]);
       const order = await salesReceiptPort().findOrderById(tx, {
         companyIds: principal.companyIds,
         orderId,
@@ -210,6 +212,12 @@ export async function createPaymentRequest(
       // 不在可见公司内 → 与不存在同样处理：发起收款不该变成探测别家公司单据的通道。
       if (!order) {
         throw new AppError('NOT_FOUND', '销售单不存在或不在你可访问的公司内', { orderId });
+      }
+      if (order.status === '已取消') {
+        throw new AppError('VALIDATION_FAILED', '已取消的销售单不可发起收款', {
+          orderId,
+          status: order.status,
+        });
       }
 
       const receivable = receivableMicros(order);
@@ -221,17 +229,20 @@ export async function createPaymentRequest(
         });
       }
 
+      const amount = microsToAmount(receivable);
       const pending = await repo.findPendingPaymentRequest(tx, {
         companyId: order.companyId,
         salesOrderId: order.id,
         channel,
       });
-      if (pending) return toPaymentRequest(pending);
+      if (pending && decimalToMicros(pending.amount) === decimalToMicros(amount)) return toPaymentRequest(pending);
+      if (pending && !(await repo.cancelPendingRequest(tx, pending.id))) {
+        throw new AppError('STATE_CONFLICT', '支付请求状态已变更，请重新发起收款');
+      }
 
       const providerOrderNo = await buildProviderOrderNo(tx, order.companyId);
       // 金额入库是 numeric(14,2)：线上支付以分为单位；入账时会按这张单的金额与
       // 应收余额比对，对不上的（例如应收余额本身有 3 位小数）会被回调拒绝。
-      const amount = microsToAmount(receivable);
       const expiresAt = new Date(createdAt.getTime() + REQUEST_TTL_MS).toISOString();
       const paymentRequestId = id;
 

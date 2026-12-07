@@ -1,6 +1,11 @@
 import type { InventoryFlow } from '@qingdan/contracts';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import {
   TableFooter,
   TableRow,
@@ -8,7 +13,9 @@ import {
 } from '../../components/TableChrome';
 import { ExportButton } from '../../components/ExportButton';
 import { Icon, type IconName } from '../../components/icons/Icon';
+import { useActiveCompany } from '../../layouts/company-switcher';
 import { allows } from '../../lib/access';
+import { formatShanghaiDateTime } from '../../lib/date';
 import { compareDecimal, formatQty } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState } from '../../lib/list-state';
@@ -230,7 +237,7 @@ export function inventoryFlowsCsv(
       `${flow.sourceDocType}:${flow.sourceDocId}`,
     );
     return [
-      flow.occurredAt.slice(0, 19).replace('T', ' '),
+      formatShanghaiDateTime(flow.occurredAt),
       batchNo,
       kind.text,
       flowDeltaText(flow.delta, unitByBatchId.get(flow.batchId) ?? ''),
@@ -571,7 +578,7 @@ export function InventoryFlowsPageView({
                     return (
                       <TableRow key={flow.id} index={index}>
                         <td className="mono muted">
-                          {flow.occurredAt.slice(0, 19).replace('T', ' ')}
+                          {formatShanghaiDateTime(flow.occurredAt)}
                         </td>
                         <td className="mono" title={flow.batchId}>
                           <b>{resolvedBatchNo}</b>
@@ -655,16 +662,26 @@ export function InventoryFlowsPage() {
   const [pageIndex, setPageIndex] = useState(0);
   const employeeLabel = useEmployeeLabel();
 
+  const activeCompany = useActiveCompany();
   const me = useQuery({
     queryKey: authKeys.me,
     queryFn: authApi.me,
   });
+  const companyIds = me.data?.companyIds ?? [];
+  const companyId = companyIds.includes(activeCompany.companyId)
+    ? activeCompany.companyId
+    : '';
+  useEffect(() => {
+    setCursors([null]);
+    setPageIndex(0);
+  }, [companyId]);
   const filters = useMemo(
     () => ({
+      companyId: companyId || undefined,
       batchId,
       cursor: cursors[pageIndex] ?? null,
     }),
-    [batchId, cursors, pageIndex],
+    [companyId, batchId, cursors, pageIndex],
   );
   const flows = useQuery({
     queryKey: inventoryQueryKeys.flows(filters),
@@ -672,11 +689,13 @@ export function InventoryFlowsPage() {
   });
   const batchDirectory = useQuery({
     queryKey: inventoryQueryKeys.batches({
+      companyId: companyId || undefined,
       cursor: null,
       limit: 200,
     }),
     queryFn: () =>
       inventoryApi.listBatches({
+        companyId: companyId || undefined,
         cursor: null,
         limit: 200,
       }),

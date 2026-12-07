@@ -165,6 +165,20 @@ describe('platform 公司管理端点（PGlite + seed 演示租户）', () => {
     expect(body.nextCursor).toBeNull();
   });
 
+  it('公司列表限于已分配公司，获授改名权限也不可操作其他公司', async () => {
+    const list = await app.inject({ method: 'GET', url: '/api/v1/companies', headers: { cookie: managerCookie } });
+    expect(list.statusCode).toBe(200);
+    expect(list.json().items.map((c: CompanyBody) => c.id)).toEqual([DEMO_IDS.companyId]);
+    await test.database.query(
+      `INSERT INTO employee_permission_override (tenant_id, employee_id, domain, action, granted, operator_id)
+       VALUES ($1,$2,'company','update',true,$3)`, [DEMO_IDS.tenantId, DEMO_IDS.managerEmployeeId, DEMO_IDS.ownerEmployeeId],
+    );
+    const other = await test.database.query<{ id: string }>("SELECT id FROM company WHERE code = '0004'");
+    const response = await app.inject({ method: 'PATCH', url: `/api/v1/companies/${other.rows[0]!.id}`,
+      headers: { cookie: managerCookie, origin: PUBLIC_BASE_URL, 'if-match': '"1"' }, payload: { name: '公司新名' } });
+    expect(response.statusCode).toBe(404);
+  });
+
   it('update：改名 → 200 + 新 ETag；缺 If-Match → 428；版本不匹配 → 409；公司码不可改', async () => {
     // 用上一条用例建的三分司（code 0004, version 1）。
     const listResponse = await app.inject({

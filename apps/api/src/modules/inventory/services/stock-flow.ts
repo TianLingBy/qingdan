@@ -62,9 +62,14 @@ export async function transferBatches(
 
   const locked = await tx.query<{
     id: string;
+    batch_no: string;
     in_transit_qty: string | number;
+    pending_execution_qty: string | number;
   }>(
-    `SELECT id::text AS id, trim_scale(in_transit_qty) AS in_transit_qty
+    `SELECT id::text AS id,
+            batch_no,
+            trim_scale(in_transit_qty) AS in_transit_qty,
+            trim_scale(pending_execution_qty) AS pending_execution_qty
        FROM inventory_batch
       WHERE tenant_id = $1
         AND company_id = $2::uuid
@@ -78,15 +83,26 @@ export async function transferBatches(
     });
   }
 
+  const lockedById = new Map(locked.rows.map((row) => [row.id, row]));
   const availableById = new Map(locked.rows.map((row) => [row.id, row.in_transit_qty]));
   const resolvedTransfers = input.transfers.map((transfer) => ({
     batchId: transfer.batchId,
     qty: transfer.qty ?? String(availableById.get(transfer.batchId)),
   }));
   for (const transfer of resolvedTransfers) {
+    const current = lockedById.get(transfer.batchId)!;
     const available = availableById.get(transfer.batchId);
-    const guard = await tx.query<{ enough: boolean; transit_enough: boolean }>(
-      `SELECT $1::amount <= $2::amount AS enough`,
+    if (current.pending_execution_qty !== 0 && current.pending_execution_qty !== '0') {
+      throw new AppError('STATE_CONFLICT', '库存批次尚有待执行占用，不能转司', {
+        reason: 'HAS_PENDING_OCCUPANCY',
+        batchId: transfer.batchId,
+        batchNo: current.batch_no,
+        pendingExecutionQty: String(current.pending_execution_qty),
+      });
+    }
+    const guard = await tx.query<{ enough: boolean; exact: boolean }>(
+      `SELECT $1::amount <= $2::amount AS enough,
+              $1::amount = $2::amount AS exact`,
       [transfer.qty, available],
     );
     if (!guard.rows[0]?.enough) {
@@ -96,16 +112,28 @@ export async function transferBatches(
         inTransitQty: String(available),
       });
     }
+    if (!guard.rows[0]?.exact) {
+      throw new AppError('STATE_CONFLICT', '库存批次尚有其他在途占用，不能整批转司', {
+        reason: 'PARTIAL_IN_TRANSIT_TRANSFER',
+        batchId: transfer.batchId,
+        batchNo: current.batch_no,
+        requestedQty: transfer.qty,
+        inTransitQty: String(available),
+      });
+    }
   }
 
   for (const transfer of resolvedTransfers) {
-    await tx.query(
+    const updated = await tx.query<{ id: string }>(
       `UPDATE inventory_batch
           SET in_transit_qty = in_transit_qty - $1::amount,
-              company_id = $2::uuid
+              company_id = $2::uuid,
+              version = version + 1
         WHERE id = $3::uuid
           AND tenant_id = $4
-          AND company_id = $5::uuid`,
+          AND company_id = $5::uuid
+          AND in_transit_qty >= $1::amount
+        RETURNING id`,
       [
         transfer.qty,
         input.toCompanyId,
@@ -114,6 +142,12 @@ export async function transferBatches(
         input.fromCompanyId,
       ],
     );
+    if (updated.rows.length === 0) {
+      throw new AppError('VERSION_CONFLICT', '库存批次在途量不足，拒绝转司', {
+        batchId: transfer.batchId,
+        requestedQty: transfer.qty,
+      });
+    }
   }
 }
 
@@ -362,6 +396,55 @@ async function applyPendingReservationChange(
     });
   }
 
+  const outboundByBatch = new Map<string, string>();
+  if (direction === 'reserve') {
+    const outboundResult = await tx.query<{
+      batch_id: string;
+      outbound_qty: string | number;
+    }>(
+      `SELECT batch_id::text AS batch_id,
+              trim_scale(SUM(qty)) AS outbound_qty
+         FROM (
+           SELECT m.batch_id, m.qty
+             FROM processing_order_material_batch m
+             JOIN processing_order po
+               ON po.id = m.order_id
+              AND po.tenant_id = m.tenant_id
+            WHERE m.tenant_id = $1
+              AND m.company_id = $2::uuid
+              AND m.batch_id = ANY($3::uuid[])
+              AND po.status = '在途'
+              AND po.transit_stage = 'materials'
+           UNION ALL
+           SELECT lb.batch_id, TRUNC(l.qty / cnt.batch_count, 6) AS qty
+             FROM internal_trade_order_line_batch lb
+             JOIN internal_trade_order_line l
+               ON l.id = lb.order_line_id
+              AND l.tenant_id = lb.tenant_id
+             JOIN internal_trade_order o
+               ON o.id = l.order_id
+              AND o.tenant_id = l.tenant_id
+             JOIN (
+               SELECT order_line_id, COUNT(*)::int AS batch_count
+                 FROM internal_trade_order_line_batch
+                WHERE tenant_id = $1
+                GROUP BY order_line_id
+             ) cnt
+               ON cnt.order_line_id = l.id
+            WHERE lb.tenant_id = $1
+              AND lb.company_id = $2::uuid
+              AND lb.batch_id = ANY($3::uuid[])
+              AND o.from_company_id = $2::uuid
+              AND o.status = '在途'
+         ) outbound
+        GROUP BY batch_id`,
+      [input.tenantId, input.companyId, entries.map(([batchId]) => batchId)],
+    );
+    for (const row of outboundResult.rows) {
+      outboundByBatch.set(row.batch_id, String(row.outbound_qty));
+    }
+  }
+
   const rowsById = new Map(locked.rows.map((row) => [row.id, row]));
   const receipt: StockReservationReceipt['lines'][number][] = [];
   for (const [batchId, qty] of entries) {
@@ -369,17 +452,26 @@ async function applyPendingReservationChange(
     if (!current) {
       throw new AppError('NOT_FOUND', '库存批次不存在', { batchId });
     }
+    const outboundInTransitQty = outboundByBatch.get(batchId) ?? '0';
     const guard = await tx.query<{
       qty_positive: boolean;
       available_enough: boolean;
       pending_enough: boolean;
     }>(
       `SELECT ($1::amount > 0) AS qty_positive,
-              ($1::amount <= (
-                $2::amount + GREATEST($3::amount - $4::amount, 0::amount)
+              ($1::amount <= GREATEST(
+                ($2::amount + GREATEST($3::amount - $4::amount, 0::amount))
+                - LEAST($5::amount, $3::amount),
+                0::amount
               )) AS available_enough,
               ($1::amount <= $4::amount) AS pending_enough`,
-      [qty, current.available_qty, current.in_transit_qty, current.pending_execution_qty],
+      [
+        qty,
+        current.available_qty,
+        current.in_transit_qty,
+        current.pending_execution_qty,
+        outboundInTransitQty,
+      ],
     );
     const checks = guard.rows[0];
     if (!checks?.qty_positive) {

@@ -4,7 +4,7 @@ import type {
   InventoryCostAdjustment,
 } from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { formatMoney, isPositiveDecimal } from '../../lib/decimal';
@@ -108,6 +108,23 @@ export function BatchCostAdjustments({
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [rejectError, setRejectError] = useState<string | null>(null);
+  const prevBatchIdRef = useRef(batchId);
+
+  useEffect(() => {
+    if (prevBatchIdRef.current === batchId) return;
+    prevBatchIdRef.current = batchId;
+    setCursors([null]);
+    setPageIndex(0);
+    setFormOpen(false);
+    setAfterUnitCost('');
+    setReason('');
+    setClientErrors([]);
+    setActionError(null);
+    setActionResult(null);
+    setRejectingId(null);
+    setRejectReason('');
+    setRejectError(null);
+  }, [batchId]);
 
   const filters: CostAdjustmentFilters = {
     cursor: cursors[pageIndex] ?? null,

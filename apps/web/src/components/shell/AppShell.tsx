@@ -24,6 +24,10 @@ export interface AppShellProps {
   readonly meDesc: string;
   readonly meInitial: string;
   readonly companySwitcher: ReactNode;
+  readonly onLogout?: () => void;
+  readonly loggingOut?: boolean;
+  readonly logoutError?: string | null;
+  readonly onOpenSettings?: () => void;
   readonly children: ReactNode;
 }
 
@@ -32,7 +36,14 @@ function ThemeToggle() {
   const [mode, setMode] = useState<ThemeMode>(() => readStoredMode());
   // 订阅实际生效值变化：跟随系统时，系统换色后图标与文案要跟着变。
   const [, setTick] = useState(0);
-  useEffect(() => subscribeTheme(() => setTick((n) => n + 1)), []);
+  useEffect(
+    () =>
+      subscribeTheme(() => {
+        setMode(readStoredMode());
+        setTick((n) => n + 1);
+      }),
+    [],
+  );
   const dark = mode === 'dark' || (mode === 'system' && typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
 
   function next() {
@@ -54,6 +65,50 @@ function ThemeToggle() {
   );
 }
 
+export function AccountMenu({
+  onOpenSettings,
+  onClose,
+  onLogout,
+  loggingOut = false,
+  logoutError = null,
+}: {
+  readonly onOpenSettings?: () => void;
+  readonly onClose?: () => void;
+  readonly onLogout?: () => void;
+  readonly loggingOut?: boolean;
+  readonly logoutError?: string | null;
+}) {
+  return (
+    <div
+      className="pop"
+      style={{ bottom: 64, left: 16, width: 216 }}
+      aria-label="账号菜单"
+    >
+      <h6>当前账号</h6>
+      {onOpenSettings ? (
+        <button
+          type="button"
+          onClick={() => {
+            onClose?.();
+            onOpenSettings();
+          }}
+        >
+          <div>
+            <b>设置中心</b>
+            <small>主题、资料与登录设备</small>
+          </div>
+        </button>
+      ) : null}
+      <button type="button" disabled={loggingOut || !onLogout} onClick={onLogout}>
+        <div>
+          <b>{loggingOut ? '正在退出…' : '退出登录'}</b>
+          <small>{logoutError ?? '结束当前会话'}</small>
+        </div>
+      </button>
+    </div>
+  );
+}
+
 export function AppShell({
   routes,
   currentPath,
@@ -63,11 +118,25 @@ export function AppShell({
   meDesc,
   meInitial,
   companySwitcher,
+  onLogout,
+  loggingOut = false,
+  logoutError = null,
+  onOpenSettings,
   children,
 }: AppShellProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [userOpen, setUserOpen] = useState(false);
+
+  useEffect(() => {
+    if (!userOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setUserOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [userOpen]);
 
   return (
     <div className={collapsed ? 'app collapsed' : 'app'}>
@@ -83,7 +152,13 @@ export function AppShell({
         </div>
         <SidebarNav routes={routes} currentPath={currentPath} onNavigate={() => setMenuOpen(false)} />
         <div className="sb-foot">
-          <button type="button" className="me" title="当前账号">
+          <button
+            type="button"
+            className="me"
+            title="账号菜单"
+            aria-expanded={userOpen}
+            onClick={() => setUserOpen((open) => !open)}
+          >
             <span className="ava">{meInitial}</span>
             <div>
               <b>{meName}</b>
@@ -93,6 +168,16 @@ export function AppShell({
           </button>
         </div>
       </aside>
+
+      {userOpen ? (
+        <AccountMenu
+          onOpenSettings={onOpenSettings}
+          onClose={() => setUserOpen(false)}
+          onLogout={onLogout}
+          loggingOut={loggingOut}
+          logoutError={logoutError}
+        />
+      ) : null}
 
       <div className="main">
         <header className="top">
