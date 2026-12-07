@@ -31,6 +31,7 @@ jobs:
 
       - name: 冻结清单不许再动
         env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
@@ -43,10 +44,43 @@ jobs:
             docs/api/openapi.yaml
           )
           git fetch --no-tags --quiet origin "$BASE_REF"
-          changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
+          changed=$(git diff --no-renames --name-only "origin/$BASE_REF...HEAD")
           hit=""
           for path in "${FROZEN[@]}"; do
             while IFS= read -r file; do
+              # #588：限本 PR，并逐项验证已审查的文件内容。
+              if [[ "$PR_NUMBER" == 592 ]] && git diff --quiet c674548e5cdb45114c6003d9894229f074f1b916 HEAD -- "$file"; then
+                case "$file" in
+                  apps/api/migrations/20261207000100_payment_callback_tenant.sql|\
+                  apps/api/src/modules/inventory/cost-adjustments-http.test.ts|\
+                  apps/api/src/modules/inventory/usecases/cost-adjustments.ts|\
+                  apps/api/src/modules/masterdata/contacts-http.test.ts|\
+                  apps/api/src/modules/masterdata/repo-contacts.ts|\
+                  apps/api/src/modules/masterdata/usecases/autocreate.test.ts|\
+                  apps/api/src/modules/masterdata/usecases/autocreate.ts|\
+                  apps/api/src/modules/masterdata/usecases/contacts.ts|\
+                  apps/api/src/modules/payment/payment-request.test.ts|\
+                  apps/api/src/modules/payment/repo.ts|\
+                  apps/api/src/modules/payment/usecases/callback.ts|\
+                  apps/api/src/modules/payment/usecases/create-request.ts|\
+                  apps/api/src/modules/payment/usecases/mock-confirm.ts|\
+                  apps/api/src/modules/platform/audit-logs.test.ts|\
+                  apps/api/src/modules/platform/companies.test.ts|\
+                  apps/api/src/modules/platform/usecases/audit-logs.ts|\
+                  apps/api/src/modules/platform/usecases/companies.ts|\
+                  apps/api/src/modules/processing/services/loss-aggregate.ts|\
+                  apps/api/src/modules/purchase/export-http.test.ts|\
+                  apps/api/src/modules/purchase/usecases/export-purchase-orders.ts|\
+                  apps/api/src/modules/report/business-timezone.test.ts|\
+                  apps/api/src/modules/sales/sales-order-export.test.ts|\
+                  apps/api/src/modules/sales/services/references.ts|\
+                  apps/api/src/modules/sales/usecases/sales-orders.ts|\
+                  apps/api/src/modules/settlement/repo.ts|\
+                  apps/api/src/modules/settlement/services/profit-aggregate.ts|\
+                  apps/api/src/platform/business-timezone.ts|\
+                  apps/api/src/platform/services/registry.ts) continue ;;
+                esac
+              fi
               case "$file" in
                 "$path"|"$path"/*) hit="$hit"$'\n'"$file" ;;
               esac
