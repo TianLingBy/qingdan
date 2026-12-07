@@ -1299,18 +1299,25 @@ async function assertOriginalPurchaseOrder(
   originalPurchaseOrderId: string,
   companyId: string,
 ): Promise<void> {
-  const result = await ctx.tx.query<{ id: string }>(
-    `SELECT id
+  const result = await ctx.tx.query<{ id: string; status: string }>(
+    `SELECT id, status
        FROM purchase_order
       WHERE id = $1::uuid
         AND tenant_id = $2
         AND company_id = $3::uuid`,
     [originalPurchaseOrderId, ctx.tenantId, companyId],
   );
-  if (result.rows.length === 0) {
+  const row = result.rows[0];
+  if (!row) {
     throw new AppError('VALIDATION_FAILED', '原采购单不存在或不属于本公司', {
       originalPurchaseOrderId,
       companyId,
+    });
+  }
+  if (row.status !== '已完成') {
+    throw new AppError('VALIDATION_FAILED', '只有已完成的采购单才能创建供应商退货单', {
+      originalPurchaseOrderId,
+      status: row.status,
     });
   }
 }

@@ -7,9 +7,11 @@ import {
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Principal } from '../../../platform/auth/principal.js';
-import { registerServices } from '../../../platform/services/registry.js';
+import { downstreamReferencePort, registerServices } from '../../../platform/services/registry.js';
 import { inventoryServices } from '../../inventory/services/ports.js';
 import { settlementServices } from '../../settlement/services/drafts.js';
+import { settlementStatusServices } from '../../settlement/services/status.js';
+import { internalTradeReferenceServices } from '../services/references.js';
 import { DEMO_IDS, seed } from '../../../platform/db/seed.js';
 import {
   createTestDatabase,
@@ -1281,6 +1283,66 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     await test.database.query(
       `UPDATE inventory_batch SET company_id = $1::uuid WHERE id IN ($2::uuid, $3::uuid, $4::uuid)`,
       [DEMO_IDS.companyId, BATCH_A_ID, BATCH_B_ID, BATCH_C_ID],
+    );
+  });
+
+  it('R2-3：downstreamReferencePort 纳入 N 单引用，已结算 N 单批次命中 T3 结算锁', async () => {
+    registerServices(internalTradeReferenceServices);
+    registerServices(settlementStatusServices);
+    const created = await createOne({
+      lines: [
+        {
+          productId: PRODUCT_ID,
+          batchIds: [BATCH_A_ID],
+          qty: '10',
+          unitPrice: '15',
+          amount: '150',
+        },
+      ],
+    });
+    await dispatchInternalTradeOrder(
+      writeCtx({}, {
+        params: { id: created.id },
+        body: { confirm: true },
+        headers: { 'if-match': '"1"' },
+      }).ctx,
+    );
+    await receiveInternalTradeOrder(
+      writeCtx({}, {
+        params: { id: created.id },
+        body: { confirm: true },
+        headers: { 'if-match': '"2"' },
+      }).ctx,
+    );
+
+    const beforeSettled = await test.database.transaction((tx) =>
+      downstreamReferencePort().inspectBatch(tx, {
+        tenantId: DEMO_IDS.tenantId,
+        companyId: TO_COMPANY_ID,
+        batchId: BATCH_A_ID,
+      }),
+    );
+    expect(beforeSettled.referenced).toBe(true);
+    expect(beforeSettled.settled).toBe(false);
+
+    await test.database.query(
+      `UPDATE settlement_order SET status = '已结算', settled_at = now(), related_loss_amount_snapshot = 0 WHERE source_doc_type = 'N' AND source_doc_id = $1::uuid`,
+      [created.id],
+    );
+
+    const afterSettled = await test.database.transaction((tx) =>
+      downstreamReferencePort().inspectBatch(tx, {
+        tenantId: DEMO_IDS.tenantId,
+        companyId: TO_COMPANY_ID,
+        batchId: BATCH_A_ID,
+      }),
+    );
+    expect(afterSettled.referenced).toBe(true);
+    expect(afterSettled.settled).toBe(true);
+
+    await test.database.query(
+      `UPDATE inventory_batch SET company_id = $1::uuid WHERE id = $2::uuid`,
+      [DEMO_IDS.companyId, BATCH_A_ID],
     );
   });
 });

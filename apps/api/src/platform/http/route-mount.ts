@@ -137,6 +137,13 @@ export function mountRoutes(app: FastifyInstance, options: MountRoutesOptions): 
       },
       handler: async (request, reply) => {
         try {
+          // D52①：契约声明 ai.policy === 'forbid' 的端点在路由层统一拦截 AI 凭证，
+          // 放在 try 内以确保被拒请求仍通过 auditHandlerFailure 写入失败审计。
+          if (request.actorType === 'ai' && route.ai.policy === 'forbid') {
+            throw new AppError('AI_ACTION_FORBIDDEN', 'AI 凭证不允许调用该端点（D52）', {
+              operationId: route.operationId,
+            });
+          }
           const handler = options.handlers[route.operationId];
           if (!handler) {
             throw new AppError(
