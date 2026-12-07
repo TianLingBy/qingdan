@@ -1,0 +1,47 @@
+# 前端站点镜像（#559）：把 apps/web 的构建产物和生产 Caddyfile 打进同一个镜像。
+#
+# 为什么要单独一个 Dockerfile：根 Dockerfile 的最终阶段是 API 运行时，
+# 一个 Dockerfile 只能有一个最终阶段；而站点镜像的底座是 caddy:2-alpine，
+# 与 node 运行时互不相干。compose 的 caddy 服务用本文件构建。
+#
+# 构建：docker build -f deploy/Dockerfile.caddy -t qingdan-caddy:local .
+
+# ============================ webbuild：装依赖并构建前端 ============================
+FROM node:24-bookworm-slim AS webbuild
+
+# corepack 按根 package.json 的 packageManager 取 pnpm 版本，避免镜像里写死。
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable
+
+WORKDIR /app
+
+# 先只拷清单文件，让「装依赖」这层能命中缓存：改业务代码不必重装依赖。
+# 装全量依赖（不用 --filter）：contracts 的 build 需要 @types/node 与根 tsconfig.base.json，
+# 按包过滤装出来的树缺这些，实测 `pnpm --filter @qingdan/contracts build` 直接 TS5083。
+COPY tsconfig.base.json ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/web/package.json ./apps/web/package.json
+COPY apps/api/package.json ./apps/api/package.json
+COPY packages/cli/package.json ./packages/cli/package.json
+COPY packages/contracts/package.json ./packages/contracts/package.json
+COPY packages/mcp/package.json ./packages/mcp/package.json
+
+RUN pnpm install --frozen-lockfile
+
+# 再拷源码。契约包是 web 的 workspace 依赖，必须一起进来。
+COPY packages/contracts ./packages/contracts
+COPY apps/web ./apps/web
+
+# 前端默认用同源 /api/v1（apps/web/src/api/client.ts 的 DEFAULT_API_BASE_URL），
+# 所以这里不注入 VITE_API_BASE：容器里前端与 Caddy 同源，走相对路径即可。
+RUN pnpm --filter @qingdan/contracts build && pnpm -C apps/web build
+
+# ============================ runtime：Caddy + 静态产物 ============================
+FROM caddy:2-alpine AS runtime
+
+# Caddyfile 必须进镜像：dind / 远程 dockerd 看不到宿主机磁盘，
+# 用 bind mount 会静默变成空目录并退回 stock 配置（写保护演练踩过这个坑）。
+COPY deploy/Caddyfile /etc/caddy/Caddyfile
+COPY --from=webbuild /app/apps/web/dist /srv
+
+EXPOSE 80 443

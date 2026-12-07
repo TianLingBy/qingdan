@@ -84,6 +84,15 @@ export function useActiveCompany(): ActiveCompanyValue {
   return ctx;
 }
 
+/**
+ * 宽松版：没有 Provider 时返回 `null` 而不是抛错。
+ * 用于「有就标当前公司、没有就不标」的展示型页面（如设置中心），
+ * 避免为了一个高亮徽标把整页绑死在 Provider 上。
+ */
+export function useOptionalActiveCompany(): ActiveCompanyValue | null {
+  return useContext(ActiveCompanyContext);
+}
+
 /** 登出时清掉会话内残留的公司选择。 */
 export function clearActiveCompany(): void {
   try {
