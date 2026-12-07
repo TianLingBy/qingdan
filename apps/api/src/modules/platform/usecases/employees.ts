@@ -791,13 +791,7 @@ export async function disableEmployee(ctx: EmployeeWriteContext): Promise<Employ
     database,
     auditEventOf(ctx.request, principal, ACTION, id, summary),
     async (tx) => {
-      const callerIsOwner = await loadCallerIsOwner(tx, principal.employeeId, principal.tenantId);
       const target = await loadTargetRow(tx, id, principal.tenantId);
-
-      // 非老板不可停用老板账号（与 updateEmployee 保持对称，防多老板场景被有 employee.delete 的非老板停用）。
-      if (target.is_owner && !callerIsOwner) {
-        throw new AppError('FORBIDDEN', '不可停用老板账号', { reason: 'TARGET_IS_OWNER' });
-      }
 
       if (target.status === '停用') {
         // 幂等：已停用直接成功，不校验版本、不自增（客户端重试不应报冲突）。

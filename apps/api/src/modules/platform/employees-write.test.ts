@@ -513,7 +513,7 @@ describe('platform 员工管理写端点（PGlite + seed 演示租户）', () =>
     expect(bearerAfter.statusCode).toBe(401);
   });
 
-  it('R2-4：唯一在职老板不能自我降权（LAST_ACTIVE_OWNER）；非老板即使有 employee.delete 也不可停用老板', async () => {
+  it('R2-4：唯一在职老板不能自我降权（LAST_ACTIVE_OWNER）；持 employee.delete 可停用其他在职所有者', async () => {
     // 1) 唯一老板把自己 isOwner 改为 false → 403 LAST_ACTIVE_OWNER
     const ownerRow = await test.database.query<{ version: number }>(
       `SELECT version FROM employee WHERE id = $1`,
@@ -536,7 +536,7 @@ describe('platform 员工管理写端点（PGlite + seed 演示租户）', () =>
       details: { reason: 'LAST_ACTIVE_OWNER' },
     });
 
-    // 2) 新建第二个老板，再给经理补授 employee.delete，经理停用老板仍 403 TARGET_IS_OWNER
+    // 2) 新建第二个老板，再给经理补授 employee.delete，可正常停用其中一人
     const secondOwnerRes = await createEmployee(ownerCookie, 'req-r2-4-second-owner', {
       ...CREATE_BODY,
       phone: '10000000028',
@@ -563,10 +563,8 @@ describe('platform 员工管理写端点（PGlite + seed 演示租户）', () =>
         'x-request-id': 'req-r2-4-non-owner-disable-owner',
       },
     });
-    expect(disableByNonOwner.statusCode).toBe(403);
-    expect(disableByNonOwner.json()).toMatchObject({
-      code: 'FORBIDDEN',
-      details: { reason: 'TARGET_IS_OWNER' },
-    });
+    expect(disableByNonOwner.statusCode).toBe(200);
+    expect(disableByNonOwner.json()).toMatchObject({ status: '停用' });
+
   });
 });

@@ -1607,12 +1607,14 @@ async function assertOriginalSalesOrder(
   originalSalesOrderId: string,
   companyId: string,
 ): Promise<void> {
+  // 持有原单锁至退货事务提交，使累计数量校验能看到上一笔退货。
   const result = await ctx.tx.query<{ id: string; status: string }>(
     `SELECT id, status
        FROM sales_order
       WHERE id = $1::uuid
         AND tenant_id = $2
-        AND company_id = $3::uuid`,
+        AND company_id = $3::uuid
+      FOR UPDATE`,
     [originalSalesOrderId, ctx.tenantId, companyId],
   );
   const row = result.rows[0];
