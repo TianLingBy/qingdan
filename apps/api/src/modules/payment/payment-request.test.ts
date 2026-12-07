@@ -241,7 +241,7 @@ describe('支付发起侧（PGlite + seed）', () => {
       expect(gate).toHaveBeenCalledOnce();
       expect((await test.database.query('SELECT id, status FROM payment_request WHERE sales_order_id = $1', [order.id])).rows)
         .toEqual([{ id: old.id, status: 'paid' }]);
-      expect((await countReceipts(order.id)).rows).toBe(1);
+      expect(Number((await countReceipts(order.id)).rows)).toBe(1);
     } finally {
       gate.mockRestore();
     }
