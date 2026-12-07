@@ -25,3 +25,11 @@ coverage
 ops/backups
 *.log
 .tmp-*
+
+# 仅用于设计对照、文档和仓库级验收，不参与 workspace build。
+design/
+docs/
+tests/
+
+# API tsconfig 已排除单元测试，生产构建和运行均不读取它们。
+apps/api/src/**/*.test.ts

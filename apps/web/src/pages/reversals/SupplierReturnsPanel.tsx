@@ -14,6 +14,7 @@ import type { SupplierReturn, SupplierReturnStatus } from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../../api/client';
+import { useCompanyLabel } from '../../lib/company-directory';
 import { formatMoney, formatQty, MASKED_AMOUNT, sumDecimal } from '../../lib/decimal';
 import {
   RETURN_STATUS_TONE,
@@ -73,6 +74,7 @@ export function SupplierReturnsPanel({
   initialDetailId = null,
 }: SupplierReturnsPanelProps) {
   const queryClient = useQueryClient();
+  const companyLabel = useCompanyLabel();
   const [status, setStatus] = useState<'' | SupplierReturnStatus>('');
   const [keyword, setKeyword] = useState('');
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
@@ -271,7 +273,7 @@ export function SupplierReturnsPanel({
           >
             {companyIds.map((id) => (
               <option key={id} value={id}>
-                {id}
+                {companyLabel(id)}
               </option>
             ))}
           </select>

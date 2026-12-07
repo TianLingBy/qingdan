@@ -189,4 +189,30 @@ describe('加工单列表 scope=mine|all（D106）', () => {
     expect(response.status).toBe(200);
     expect(response.body.items.map((item) => item.id)).toEqual([othersOrder.id]);
   });
+
+  it('D106 详情与打印同口径：无 read_all 可读自己的、读他人加工单 → 403；老板均 200', async () => {
+    for (const suffix of ['', '/print']) {
+      const ownRes = await app.inject({
+        method: 'GET',
+        url: `/api/v1/processing-orders/${mineOrder.id}${suffix}`,
+        headers: { cookie: warehouseCookie, 'x-request-id': nextRequestId(`own-${suffix}`) },
+      });
+      expect(ownRes.statusCode).toBe(200);
+
+      const otherRes = await app.inject({
+        method: 'GET',
+        url: `/api/v1/processing-orders/${othersOrder.id}${suffix}`,
+        headers: { cookie: warehouseCookie, 'x-request-id': nextRequestId(`other-${suffix}`) },
+      });
+      expect(otherRes.statusCode).toBe(403);
+      expect(otherRes.json()).toMatchObject({ code: 'FORBIDDEN' });
+
+      const ownerRes = await app.inject({
+        method: 'GET',
+        url: `/api/v1/processing-orders/${mineOrder.id}${suffix}`,
+        headers: { cookie: ownerCookie, 'x-request-id': nextRequestId(`owner-${suffix}`) },
+      });
+      expect(ownerRes.statusCode).toBe(200);
+    }
+  });
 });

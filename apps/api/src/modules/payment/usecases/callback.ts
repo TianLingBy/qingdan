@@ -259,7 +259,7 @@ function receivableBalance(totalAmount: string, receivedAmount: string): string 
 
 async function tenantIdOfCompany(database: Database, companyId: string): Promise<string> {
   const result = await database.query<{ tenant_id: string }>(
-    `SELECT tenant_id FROM company WHERE id = $1::uuid`,
+    `SELECT tenant_id FROM public.payment_company_tenant($1::uuid)`,
     [companyId],
   );
   const row = result.rows[0];
@@ -324,18 +324,43 @@ export async function applyPaymentCallback(
       };
     }
 
+    const matchedRequest = entry.salesOrderId
+      ? null
+      : await repo.findPaymentRequestByProviderOrderNo(tx, entry.outTradeNo, tenantId);
+    const requestForCompany =
+      matchedRequest &&
+      matchedRequest.companyId === entry.companyId &&
+      matchedRequest.channel === entry.channel
+        ? matchedRequest
+        : null;
+
+    if (requestForCompany?.status === 'cancelled') {
+      throw new AppError('STATE_CONFLICT', '支付请求已取消');
+    }
     const order = entry.salesOrderId
       ? await salesReceiptPort().findOrderById(tx, {
           companyIds: [entry.companyId],
           orderId: entry.salesOrderId,
         })
-      : await salesReceiptPort().findOrderByNo(tx, {
-          companyId: entry.companyId,
-          orderNo: entry.outTradeNo,
-        });
+      : requestForCompany
+        ? await salesReceiptPort().findOrderById(tx, {
+            companyIds: [entry.companyId],
+            orderId: requestForCompany.salesOrderId,
+          })
+        : await salesReceiptPort().findOrderByNo(tx, {
+            companyId: entry.companyId,
+            orderNo: entry.outTradeNo,
+          });
     if (!order) {
       throw new AppError('NOT_FOUND', '支付回调对应的销售单不存在', {
         outTradeNo: entry.outTradeNo,
+      });
+    }
+    if (order.status === '已取消') {
+      throw new AppError('VALIDATION_FAILED', '已取消的销售单不可入账收款', {
+        outTradeNo: entry.outTradeNo,
+        orderId: order.id,
+        status: order.status,
       });
     }
 
@@ -387,6 +412,12 @@ export async function applyPaymentCallback(
     // 收尾与入账同事务：要么「钱进了账 + 待支付单标已付」，要么两边都没发生。
     if (entry.afterApply) {
       await entry.afterApply(tx, { receiptId, paymentTransactionId: recorded.id });
+    } else if (requestForCompany) {
+      await repo.markPaymentRequestPaid(tx, {
+        id: requestForCompany.id,
+        paidAt: new Date().toISOString(),
+        transactionId: recorded.id,
+      });
     }
 
     return {

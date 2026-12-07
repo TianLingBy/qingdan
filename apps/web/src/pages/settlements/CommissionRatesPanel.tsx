@@ -83,7 +83,7 @@ export function CommissionRatesPanel({
    */
   const employeesQuery = useQuery({
     queryKey: COMMISSION_EMPLOYEE_OPTIONS_KEY,
-    queryFn: fetchEmployees,
+    queryFn: () => fetchEmployees(),
     staleTime: 5 * 60_000,
     retry: false,
   });

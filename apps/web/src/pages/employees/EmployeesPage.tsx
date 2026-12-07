@@ -4,8 +4,10 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchEmployees, fetchMe, fetchPositions } from '../../api/platform';
 import { ApiError } from '../../api/client';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
+import { useCompanyDirectory } from '../../layouts/company-switcher';
 import { allows } from '../../lib/access';
 import { resolveListState } from '../../lib/list-state';
+import { Select } from '../../ui';
 import { PermissionOverridePanel } from './PermissionOverridePanel';
 
 /**
@@ -18,7 +20,8 @@ import { PermissionOverridePanel } from './PermissionOverridePanel';
  * 与 `app-v30.css`（#488 之后由负责人维护，页面 PR 不改 `styles/**`）。
  *
  * 数据：**真接口** `GET /api/v1/employees`；手机号服务端已脱敏；
- * 筛选为本地过滤（`fetchEmployees()` 不带查询参数，不自造 keyword/status 参数）。
+ * 筛选走**服务端**（`EmployeeListQuerySchema` 支持 keyword / status / companyId / positionId），
+ * 不再只过滤已加载的 100 条——否则第 101 个员工永远搜不到。
  *
  * 操作列只放**真接口**做得到的事：「权限」→ 个人权限覆盖面板。
  * 稿子里的「新建 / 停用」照抄会变成假按钮，故不画（口径见页脚 note）：
@@ -37,21 +40,6 @@ const STATUS_TABS = [
 const COLUMN_COUNT = 6;
 
 export function EmployeesPage() {
-  const employeesQuery = useQuery({
-    queryKey: ['employees'],
-    queryFn: fetchEmployees,
-  });
-  const meQuery = useQuery({
-    queryKey: ['me'],
-    queryFn: fetchMe,
-  });
-  // 岗位模板用于覆盖面板的基线列；端点未上线（501）时降级为无基线对照。
-  const positionsQuery = useQuery({
-    queryKey: ['positions'],
-    queryFn: fetchPositions,
-    retry: false,
-  });
-
   const [panel, setPanel] = useState<{ open: boolean; employeeId: string | null }>({
     open: false,
     employeeId: null,
@@ -59,6 +47,28 @@ export function EmployeesPage() {
   const [keyword, setKeyword] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [companyFilter, setCompanyFilter] = useState('');
+  const [positionFilter, setPositionFilter] = useState('');
+
+  const employeesQuery = useQuery({
+    queryKey: ['employees', { keyword, statusFilter, companyFilter, positionFilter }],
+    queryFn: () =>
+      fetchEmployees({
+        keyword: keyword.trim() || undefined,
+        status: statusFilter === '' ? undefined : (statusFilter as '在职' | '停用'),
+        companyId: companyFilter || undefined,
+        positionId: positionFilter || undefined,
+      }),
+  });
+  const meQuery = useQuery({
+    queryKey: ['me'],
+    queryFn: fetchMe,
+  });
+  // 岗位目录（已上线）：既用于覆盖面板的基线列，也用于工具条上的岗位筛选。
+  const positionsQuery = useQuery({
+    queryKey: ['positions'],
+    queryFn: fetchPositions,
+    retry: false,
+  });
 
   const employees = employeesQuery.data?.items ?? [];
   /**
@@ -73,39 +83,46 @@ export function EmployeesPage() {
    * 后端是否支持 keyword/status/companyId 未证实（改稿清单 §六.5），不自造查询参数。
    */
   const filtered = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
     const meId = meQuery.data?.employeeId;
+    // 关键字 / 状态 / 公司 / 岗位已由服务端过滤；这里只保留契约层的可见性守卫
+    // （is_owner 员工除本人外不可读，等 me 到了再过滤，避免首屏闪掉本人）。
     return employees.filter((e) => {
-      // 契约：is_owner 员工除本人外不可读；等 me 到了再过滤，避免首屏闪掉本人
       if (e.isOwner && meId !== undefined && e.id !== meId) return false;
-      if (statusFilter !== '' && e.status !== statusFilter) return false;
-      if (companyFilter !== '' && !e.companies.some((c) => c.companyId === companyFilter)) {
-        return false;
-      }
-      if (kw === '') return true;
-      return (
-        e.name.toLowerCase().includes(kw) ||
-        e.employeeNo.includes(kw) ||
-        e.phoneMasked.includes(kw)
-      );
+      return true;
     });
-  }, [employees, keyword, statusFilter, companyFilter, meQuery.data?.employeeId]);
+  }, [employees, meQuery.data?.employeeId]);
 
-  /** 公司筛选项：从员工档案里的 companies 聚合（不额外打组织接口）。 */
-  const companyOptions = useMemo(() => {
-    const map = new Map<string, string>();
-    employees.forEach((e) => e.companies.forEach((c) => map.set(c.companyId, c.companyName)));
-    return [...map.entries()];
-  }, [employees]);
+  /** 公司筛选项：来自当前用户可访问公司（me.companyIds + 公司目录），不随列表过滤结果缩水而卸载。 */
+  const directory = useCompanyDirectory();
+  const accessibleCompanyIds = meQuery.data?.companyIds ?? [];
+  const companyOptions = useMemo(
+    () => accessibleCompanyIds.map((id) => [id, directory.label(id)] as const),
+    [accessibleCompanyIds, directory.label],
+  );
+
+  /**
+   * 岗位筛选项：来自岗位目录（`GET /positions`，已上线）。
+   * 选了公司就只列该公司的岗位——岗位是按公司建的（#564）。
+   */
+  const positionOptions = useMemo(() => {
+    const list = positionsQuery.data?.items ?? [];
+    return list
+      .filter((position) => {
+        if (companyFilter === '') return true;
+        const owner = (position as { companyId?: string | null }).companyId;
+        return owner === undefined || owner === null || owner === companyFilter;
+      })
+      .map((position) => [position.id, position.name] as const);
+  }, [positionsQuery.data?.items, companyFilter]);
 
   /**
    * 权限三态（#432 第 2 关「权限态」）：没 `employee.read` 时整页只剩提示页，
-   * 没 `employee.update` 时「权限」按钮禁用并把缺的 scope 写进 `title`，不留假可点按钮。
+   * 没 `permission.update` 时「权限」按钮禁用并把缺的 scope 写进 `title`，不留假可点按钮。
    */
   const canRead = meQuery.data === undefined || allows(scope, 'employee', 'read');
-  const canUpdate = meQuery.data === undefined || allows(scope, 'employee', 'update');
-  const panelTitle = !canUpdate
-    ? '需要 employee.update 才能改个人权限覆盖'
+  const canUpdatePermission = meQuery.data === undefined || allows(scope, 'permission', 'update');
+  const panelTitle = !canUpdatePermission
+    ? '需要 permission.update 才能改个人权限覆盖'
     : meQuery.data === undefined
       ? '身份信息加载中'
       : '个人权限覆盖';
@@ -149,7 +166,7 @@ export function EmployeesPage() {
             </button>
           ))}
         </div>
-        {companyOptions.length > 1 && (
+        {(companyOptions.length > 1 || companyFilter !== '') && (
           <select
             value={companyFilter}
             onChange={(event) => setCompanyFilter(event.target.value)}
@@ -163,6 +180,16 @@ export function EmployeesPage() {
               </option>
             ))}
           </select>
+        )}
+        {positionOptions.length > 0 && (
+          <Select
+            value={positionFilter}
+            onChange={setPositionFilter}
+            options={[
+              { value: '', label: '全部岗位' },
+              ...positionOptions.map(([id, name]) => ({ value: id, label: name })),
+            ]}
+          />
         )}
         <input
           type="search"
@@ -246,7 +273,7 @@ export function EmployeesPage() {
                   <td className="num">
                     <button
                       type="button"
-                      disabled={meQuery.data === undefined || !canUpdate}
+                      disabled={meQuery.data === undefined || !canUpdatePermission}
                       onClick={() => setPanel({ open: true, employeeId: employee.id })}
                       className="btn btn-s"
                       title={panelTitle}

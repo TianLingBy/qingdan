@@ -6,6 +6,7 @@ import { fetchMe } from '../../api/platform';
 import { platformAdminApi } from '../../api/platform-admin';
 import { Icon } from '../../components/icons/Icon';
 import { allows, type ScopeAction } from '../../lib/access';
+import { formatShanghaiDate } from '../../lib/date';
 import { resolveListState } from '../../lib/list-state';
 import {
   Button,
@@ -317,7 +318,7 @@ export function ApiIntegrationPage() {
       title: '过期时间',
       mono: true,
       render: (token) => (
-        <span className="muted">{token.expiresAt ? token.expiresAt.slice(0, 10) : '永不过期'}</span>
+        <span className="muted">{token.expiresAt ? formatShanghaiDate(token.expiresAt) : '永不过期'}</span>
       ),
     },
     {

@@ -18,7 +18,7 @@ import type { Principal } from '../../../platform/auth/principal.js';
 import { withTenant } from '../../../platform/auth/tenant-context.js';
 import type { Database, SqlClient } from '../../../platform/db/client.js';
 import { requestIdFor } from '../../../platform/http/request-id.js';
-import { downstreamReferencePort } from '../../../platform/services/registry.js';
+import { downstreamReferencePort, salesCostFloorPort } from '../../../platform/services/registry.js';
 import type { InventoryRepoContext } from '../repo.js';
 import * as repo from '../repo-cost-adjustments.js';
 
@@ -434,6 +434,10 @@ export async function approveCostAdjustment(
       throw new AppError('INTERNAL_ERROR', '成本更正审批前读取失败', { id });
     }
 
+    const batch = await repo.loadBatchForCostAdjustment(rc, state.batchId);
+    if (!batch || batch.lockedUnitCost !== current.beforeUnitCost) {
+      throw new AppError('VERSION_CONFLICT', '批次成本已变更，请重新发起成本更正');
+    }
     // 复查：等待审批期间可能已进入结算 → 按 T3 拒绝。
     const facts = await downstreamReferencePort().inspectBatch(tx, {
       tenantId: principal.tenantId,
@@ -468,6 +472,9 @@ export async function approveCostAdjustment(
       });
     }
 
+    if (facts.references.some((r) => r.docType === 'E' && r.status === '进行中')) {
+      await salesCostFloorPort()(tx, { tenantId: principal.tenantId, companyId: state.companyId, batchId: state.batchId });
+    }
     const updated = await repo.getCostAdjustment(rc, id);
     if (!updated) {
       throw new AppError('INTERNAL_ERROR', '成本更正审批后读取失败', { id });

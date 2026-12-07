@@ -54,14 +54,14 @@ describe('主线与辅助节点', () => {
     expect(html).toContain('辅助与冲正');
   });
 
-  it('两个断点标在连接带上，另有「链路断点」小节写清为什么断', () => {
+  it('主链已打通时不再显示断点，链路小节给出肯定说明', () => {
     const html = view(OWNER_SCOPE);
-    expect(html).toContain('未接 · 原料入库');
-    expect(html).toContain('未接 · 产出结转');
-    expect(html).toContain('链路断点（2 处）');
-    expect(html).toContain('没有批次创建端点');
-    expect(html).toContain('成品批次不会因加工而出现');
-    // 断点不是单据：这两段说明里不出现任何跳转链接
+    // A 完成生成批次、B 完成产出批次、E 完成生成 C 草稿，三段连接都不再标 gap
+    expect(html).toContain('链路断点（0 处）');
+    expect(html).toContain('主链已打通');
+    expect(html).not.toContain('未接 · 原料入库');
+    expect(html).not.toContain('未接 · 产出结转');
+    expect(html).not.toContain('没有批次创建端点');
     const section = html.slice(html.indexOf('链路断点'), html.indexOf('辅助与冲正'));
     expect(section).not.toContain('<a ');
   });
@@ -127,8 +127,9 @@ describe('落地情况表', () => {
   it('每个单据一行，缺什么写清楚', () => {
     const html = view(OWNER_SCOPE);
     expect(html).toContain('落地情况');
-    // B 单的完成缺口
-    expect(html).toContain('端点已登记，调用返回 501');
+    // B 单完成已实现，不再显示 501 缺口
+    expect(html).not.toContain('端点已登记，调用返回 501');
+    expect(html).not.toContain('501');
     // 「有意不做」单列，不和缺口混在一起
     expect(html).toContain('有意不做');
     expect(html).toContain('一期一单一次结算');

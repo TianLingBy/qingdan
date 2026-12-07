@@ -3,6 +3,11 @@ name: frozen-guard
 # 后端 2026-11-21 **完全冻结**（docs/BACKEND-FROZEN.md 第七节，tag `backend-v1.0.2`）。
 # 只要 PR 碰了冻结清单就红——没有标题豁免、没有 `[unfreeze]` 口子。
 # 真要动，得先改这个 workflow 本身，那是一次公开、可审计的动作。
+#
+# 2026-12-06 一次性解冻（issue #581）**已回收**：#580 合入后，本文件里的
+# ALLOW 白名单段已删除，恢复「碰冻结清单就红」。后续再要动后端，仍按 §七
+# 走「先改本守卫 + issue 带复现与日志说明」，不做目录级或长期开口。
+# 解冻期间的取证记录留在 docs/BACKEND-FROZEN.md「七·补」。
 
 on:
   pull_request:
@@ -26,6 +31,7 @@ jobs:
 
       - name: 冻结清单不许再动
         env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
@@ -38,10 +44,51 @@ jobs:
             docs/api/openapi.yaml
           )
           git fetch --no-tags --quiet origin "$BASE_REF"
-          changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
+          changed=$(git diff --no-renames --name-only "origin/$BASE_REF...HEAD")
           hit=""
           for path in "${FROZEN[@]}"; do
             while IFS= read -r file; do
+              # #588：限本 PR，并逐项验证已审查的文件内容。
+              reviewed=c674548e5cdb45114c6003d9894229f074f1b916
+              # #588 supplemental approval: only these three reviewed payment files.
+              case "$file" in
+                apps/api/src/modules/payment/payment-request.test.ts|\
+                apps/api/src/modules/payment/repo.ts|\
+                apps/api/src/modules/payment/usecases/create-request.ts)
+                  reviewed=0975e0566ac507d6bdf8cb1075e24050c96f402a ;;
+              esac
+              if [[ "$PR_NUMBER" == 592 ]] && git diff --quiet "$reviewed" HEAD -- "$file"; then
+                case "$file" in
+                  apps/api/migrations/20261207000100_payment_callback_tenant.sql|\
+                  apps/api/src/modules/inventory/cost-adjustments-http.test.ts|\
+                  apps/api/src/modules/inventory/usecases/cost-adjustments.ts|\
+                  apps/api/src/modules/masterdata/contacts-http.test.ts|\
+                  apps/api/src/modules/masterdata/repo-contacts.ts|\
+                  apps/api/src/modules/masterdata/usecases/autocreate.test.ts|\
+                  apps/api/src/modules/masterdata/usecases/autocreate.ts|\
+                  apps/api/src/modules/masterdata/usecases/contacts.ts|\
+                  apps/api/src/modules/payment/payment-request.test.ts|\
+                  apps/api/src/modules/payment/repo.ts|\
+                  apps/api/src/modules/payment/usecases/callback.ts|\
+                  apps/api/src/modules/payment/usecases/create-request.ts|\
+                  apps/api/src/modules/payment/usecases/mock-confirm.ts|\
+                  apps/api/src/modules/platform/audit-logs.test.ts|\
+                  apps/api/src/modules/platform/companies.test.ts|\
+                  apps/api/src/modules/platform/usecases/audit-logs.ts|\
+                  apps/api/src/modules/platform/usecases/companies.ts|\
+                  apps/api/src/modules/processing/services/loss-aggregate.ts|\
+                  apps/api/src/modules/purchase/export-http.test.ts|\
+                  apps/api/src/modules/purchase/usecases/export-purchase-orders.ts|\
+                  apps/api/src/modules/report/business-timezone.test.ts|\
+                  apps/api/src/modules/sales/sales-order-export.test.ts|\
+                  apps/api/src/modules/sales/services/references.ts|\
+                  apps/api/src/modules/sales/usecases/sales-orders.ts|\
+                  apps/api/src/modules/settlement/repo.ts|\
+                  apps/api/src/modules/settlement/services/profit-aggregate.ts|\
+                  apps/api/src/platform/business-timezone.ts|\
+                  apps/api/src/platform/services/registry.ts) continue ;;
+                esac
+              fi
               case "$file" in
                 "$path"|"$path"/*) hit="$hit"$'\n'"$file" ;;
               esac

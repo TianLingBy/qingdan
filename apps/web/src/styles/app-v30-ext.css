@@ -1654,3 +1654,22 @@ tr.click:focus-visible{outline:2px solid var(--v30-accent);outline-offset:-2px}
 .text-bad {
   color: var(--v30-bad);
 }
+
+/* ------------------------------------------------------------------ *
+ * 强调色（2026-12-06）
+ *
+ * 稿子的 `--accent` 是写死的 #dc4a26（tokens-v30.css 的 :root / light / dark 三处）。
+ * 设置页「强调色」要真能改，所以在这里按 `html[data-accent=…]` 覆盖。
+ * 放在 ext 里而不是 tokens/app-v30.css：后两者一个承载稿子令牌、一个是稿子 <style> 的
+ * 逐字副本，都不许手改；ext 在导入链最后，同特异性（0,1,1）下后到者胜。
+ *
+ * 每档都要同时覆盖 `--accent-rgb`（半透明底用它）与 `--on-accent`（其上文字色），
+ * 否则阴影/焦点环会停在旧色。
+ * ------------------------------------------------------------------ */
+html[data-accent='orange']{--accent:#dc4a26;--accent-rgb:220,74,38;--accent-light:var(--accent);--accent-deep:var(--accent);--on-accent:#ffffff}
+html[data-accent='blue']{--accent:#2f5bd8;--accent-rgb:47,91,216;--accent-light:var(--accent);--accent-deep:var(--accent);--on-accent:#ffffff}
+html[data-accent='green']{--accent:#12805c;--accent-rgb:18,128,92;--accent-light:var(--accent);--accent-deep:var(--accent);--on-accent:#ffffff}
+html[data-accent='violet']{--accent:#6d4fd1;--accent-rgb:109,79,209;--accent-light:var(--accent);--accent-deep:var(--accent);--on-accent:#ffffff}
+/* 选中态：设置页的色块要能看出当前选的是哪一个（否则点了没反馈） */
+.sw button{position:relative}
+.sw button[aria-pressed='true']::after{content:'';position:absolute;inset:-3px;border-radius:inherit;border:2px solid var(--accent)}

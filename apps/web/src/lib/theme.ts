@@ -25,7 +25,7 @@ const MODES: readonly ThemeMode[] = ['system', 'light', 'dark'];
 
 /** 只需要这两个字段，方便测试传一个普通对象。 */
 export interface ThemeRoot {
-  dataset: { mode?: string };
+  dataset: { mode?: string; accent?: string };
   style: { colorScheme?: string };
 }
 
@@ -128,13 +128,37 @@ export function applyTheme(mode: ThemeMode, options: ApplyThemeOptions = {}): Re
       /* 存不了就算了，本次会话仍然生效 */
     }
   }
+  // 只要当前是「跟随系统」就确保监听已挂上（会话中途切过去也能实时跟）。
+  if (mode === 'system') watchSystem();
+  if (persist) emitThemeChange();
   return resolved;
 }
 
 let watching = false;
 
-/** 跟随系统的实时监听（只挂一次）。 */
-function watchSystem(onChange: () => void): void {
+/** 主题实际生效值变化时的订阅者（会话中途切「跟随系统」后系统换色也要能重渲染）。 */
+const themeListeners = new Set<() => void>();
+
+/** 订阅「实际生效的亮/暗」变化；返回取消订阅函数。 */
+export function subscribeTheme(listener: () => void): () => void {
+  themeListeners.add(listener);
+  return () => {
+    themeListeners.delete(listener);
+  };
+}
+
+function emitThemeChange(): void {
+  for (const listener of themeListeners) listener();
+}
+
+/**
+ * 跟随系统的实时监听（只挂一次）。
+ *
+ * 2026-12-05 修：原先只在 `initTheme` 且启动时偏好已是 `system` 才挂，
+ * 用户在会话里从亮色切到「跟随系统」不会挂上——之后系统换色界面不动，
+ * 与本文件承诺的「实时跟随」相反。现在由 `applyTheme` 按需挂。
+ */
+function watchSystem(): void {
   if (watching || typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return;
   }
@@ -144,7 +168,7 @@ function watchSystem(onChange: () => void): void {
       return;
     }
     applyTheme('system', { persist: false });
-    onChange();
+    emitThemeChange();
   };
   if (typeof mq.addEventListener === 'function') {
     mq.addEventListener('change', handler);
@@ -155,14 +179,59 @@ function watchSystem(onChange: () => void): void {
 }
 
 /**
- * 启动时调用一次：按已保存的偏好定主题，并在「跟随系统」时挂上系统变更监听。
+ * 启动时调用一次：按已保存的偏好定主题（「跟随系统」的监听由 applyTheme 负责挂上）。
  */
+/* --------------------------- 强调色（2026-12-06） --------------------------- */
+
+/** 强调色档位。与 `app-v30-ext.css` 的 `html[data-accent=…]` 一一对应。 */
+export type AccentKey = 'orange' | 'blue' | 'green' | 'violet';
+
+export const ACCENT_STORAGE_KEY = 'qingdan.accent';
+export const DEFAULT_ACCENT: AccentKey = 'orange';
+
+export const ACCENT_KEYS: readonly AccentKey[] = ['orange', 'blue', 'green', 'violet'];
+
+export function isAccentKey(value: unknown): value is AccentKey {
+  return typeof value === 'string' && (ACCENT_KEYS as readonly string[]).includes(value);
+}
+
+/** 读本机保存的强调色；没存/存坏了都回默认。 */
+export function readStoredAccent(storage: ThemeStorage = defaultStorage()): AccentKey {
+  try {
+    const raw = storage.getItem(ACCENT_STORAGE_KEY);
+    return isAccentKey(raw) ? raw : DEFAULT_ACCENT;
+  } catch {
+    return DEFAULT_ACCENT;
+  }
+}
+
+/**
+ * 应用强调色：写 `html[data-accent]`，颜色本身由 CSS 提供。
+ *
+ * 组件不许直接写 `dataset.accent`（与主题同理：跳过这里就丢持久化）。
+ */
+export function applyAccent(
+  accent: AccentKey,
+  options: ApplyThemeOptions = {},
+): AccentKey {
+  const env = { ...defaultEnv(), ...options.env };
+  const persist = options.persist ?? true;
+  env.root.dataset.accent = accent;
+  if (persist) {
+    try {
+      env.storage.setItem?.(ACCENT_STORAGE_KEY, accent);
+    } catch {
+      /* 存不了就算了，本次会话仍然生效 */
+    }
+  }
+  return accent;
+}
+
 export function initTheme(options: ApplyThemeOptions = {}): ResolvedTheme {
   const env = { ...defaultEnv(), ...options.env };
   const mode = readStoredMode(env.storage);
   const resolved = applyTheme(mode, { ...options, persist: false, env });
-  if (mode === 'system') {
-    watchSystem(() => undefined);
-  }
+  // 强调色与主题一起在启动时落地，避免刷新后跳一次默认橙
+  applyAccent(readStoredAccent(env.storage), { ...options, persist: false, env });
   return resolved;
 }

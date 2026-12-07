@@ -26,6 +26,7 @@ import { Icon } from '../../components/icons/Icon';
 import { PageAction, PageHeader } from '../../components/PageHeader';
 import { DetailHead, DetailMetaDot, DetailTrack, DocMeta, DocPill } from '../../components/OrderDetailUI';
 import { allows, type ScopeAction } from '../../lib/access';
+import { formatShanghaiDateTime } from '../../lib/date';
 import { MASKED_AMOUNT, formatMoney, formatMoneyCompact, formatQty } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState, type ListState } from '../../lib/list-state';
@@ -59,15 +60,8 @@ function errorText(error: unknown): string {
   return describeWriteError(error);
 }
 
-function formatDateTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-    date.getDate(),
-  ).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(
-    date.getMinutes(),
-  ).padStart(2, '0')}`;
-}
+/** 统一走 lib/date.ts：服务端给 UTC ISO，浏览器本地时区换算会偏移（非东八区差几小时）。 */
+const formatDateTime = formatShanghaiDateTime;
 
 /**
  * 列表用的日期：`2026-11-22`（到天）。
@@ -437,7 +431,7 @@ export function SettlementsPage() {
       }
       if (
         globalThis.confirm?.(
-          `确认撤销 ${fresh.orderNo} 的结算吗？\\n\\n撤销后：\\n· 状态退回「待确认」\\n· 提成快照作废，需重新确认\\n· 会在审计里留下这条原因`
+          `确认撤销 ${fresh.orderNo} 的结算吗？\n\n撤销后：\n· 状态退回「待确认」\n· 提成快照作废，需重新确认\n· 会在审计里留下这条原因`
         ) === false
       ) {
         return;
