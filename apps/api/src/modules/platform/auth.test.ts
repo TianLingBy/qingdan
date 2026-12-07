@@ -5,6 +5,7 @@ import { serializeClearedSessionCookie, serializeSessionCookie } from '../../pla
 import { recordAudit } from '../../platform/audit/writer.js';
 import { testConfig } from '../../platform/config.js';
 import { DEMO_IDS, seed } from '../../platform/db/seed.js';
+import { consumeLoginCode, hashLoginCode } from './usecases/send-code.js';
 import { createTestDatabase, type TestDatabase } from '../../testing/pglite.js';
 
 /**
@@ -393,5 +394,22 @@ describe('platform 登录闭环（PGlite + seed 演示租户）', () => {
       actor_id: UNKNOWN_PHONE,
       result: 'fail',
     });
+  });
+
+  it('R2-2：登录验证码并发消费只允许成功一次（FOR UPDATE + consumed_at IS NULL）', async () => {
+    const cfg = testConfig();
+    const code = '654321';
+    const hash = hashLoginCode(OWNER_PHONE, code, cfg.loginCodePepper);
+    await test.database.query(
+      `INSERT INTO login_code (id, phone, purpose, code_hash, expires_at, request_id)
+       VALUES ('01900000-0000-7000-8000-000000009988', $1, 'login', $2, now() + interval '5 minutes', 'req-r2-2-seed')`,
+      [OWNER_PHONE, hash],
+    );
+
+    const [first, second] = await Promise.all([
+      consumeLoginCode(test.database, cfg, OWNER_PHONE, code),
+      consumeLoginCode(test.database, cfg, OWNER_PHONE, code),
+    ]);
+    expect([first, second].sort()).toEqual([false, true]);
   });
 });

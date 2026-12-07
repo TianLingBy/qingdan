@@ -227,7 +227,7 @@ describe('purchase S 供应商退货用例（PGlite + seed 演示租户）', () 
       await test.database.query(
         `INSERT INTO purchase_order
            (id, tenant_id, company_id, order_no, supplier_id, handler_id, status)
-         VALUES ($1, $2, $3, $4, $5, $6, '进行中')`,
+         VALUES ($1, $2, $3, $4, $5, $6, '已完成')`,
         [id, DEMO_IDS.tenantId, companyId, orderNo, supplierId, DEMO_IDS.ownerEmployeeId],
       );
     }
@@ -753,6 +753,24 @@ describe('purchase S 供应商退货用例（PGlite + seed 演示租户）', () 
       reply: { header() { return this; } } as unknown as FastifyReply,
     }), code);
     expect(await stock()).toEqual(before);
+  });
+
+  it('R2-5：原采购单未完成时拒绝创建供应商退货单（422）', async () => {
+    const IN_PROGRESS_PO = '01900000-0000-7000-8000-000000000539';
+    await test.database.query(
+      `INSERT INTO purchase_order
+         (id, tenant_id, company_id, order_no, supplier_id, handler_id, status)
+       VALUES ($1, $2, $3, 'A-TEST-SR-INPROG', $4, $5, '进行中')
+       ON CONFLICT (id) DO NOTHING`,
+      [IN_PROGRESS_PO, DEMO_IDS.tenantId, DEMO_IDS.companyId, SUPPLIER_ID, DEMO_IDS.ownerEmployeeId],
+    );
+    const { ctx } = writeCtx({}, {
+      body: {
+        ...CREATE_BODY,
+        originalPurchaseOrderId: IN_PROGRESS_PO,
+      },
+    });
+    await expectAppError(createSupplierReturn(ctx), 'VALIDATION_FAILED');
   });
 
 });

@@ -537,6 +537,7 @@ export interface ServiceRegistry {
   readonly processingReferences?: DownstreamReferenceSource;
   readonly refreshOpenSalesCostFloors?: (tx: SqlClient, query: DownstreamReferenceQuery) => Promise<void>;
   readonly salesReferences?: DownstreamReferenceSource;
+  readonly internalTradeReferences?: DownstreamReferenceSource;
   readonly settlementStatus?: SettlementStatusSource;
   readonly settlementProfitAggregate?: SettlementProfitAggregateSource;
   readonly processingLossAggregate?: ProcessingLossAggregateSource;
@@ -686,7 +687,11 @@ export function salesCostFloorPort() {
 }
 
 export function downstreamReferencePort(): DownstreamReferencePort {
-  const sources = [registry.processingReferences, registry.salesReferences].filter(
+  const sources = [
+    registry.processingReferences,
+    registry.salesReferences,
+    registry.internalTradeReferences,
+  ].filter(
     (source): source is DownstreamReferenceSource => source !== undefined,
   );
   if (sources.length === 0) {
