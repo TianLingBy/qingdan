@@ -42,7 +42,14 @@ export async function confirmMockPayment(ctx: PaymentContext): Promise<PaymentCa
   const database = requireDatabase(ctx, 'payment.mock.confirm');
   const providerOrderNo = parseProviderOrderNo(ctx.request.params);
 
-  const record = await repo.findPaymentRequestByProviderOrderNo(database, providerOrderNo);
+  const tenants = await database.query<{ tenant_id: string }>(
+    'SELECT tenant_id FROM public.payment_request_tenant($1)', [providerOrderNo],
+  );
+  const tenant = tenants.rows.length === 1 ? tenants.rows[0] : undefined;
+  const record = tenant
+    ? await withTenant(database, tenant.tenant_id, (tx) =>
+        repo.findPaymentRequestByProviderOrderNo(tx, providerOrderNo, tenant.tenant_id))
+    : null;
   if (!record) {
     throw new AppError('NOT_FOUND', '待支付单不存在', { providerOrderNo });
   }
@@ -55,7 +62,6 @@ export async function confirmMockPayment(ctx: PaymentContext): Promise<PaymentCa
     outTradeNo: record.providerOrderNo,
     transactionId: `MOCK${Date.now()}`,
     amount: record.amount,
-    salesOrderId: record.salesOrderId,
     afterApply: async (tx, applied) => {
       await repo.markPaymentRequestPaid(tx, {
         id: record.id,

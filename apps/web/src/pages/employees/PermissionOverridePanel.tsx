@@ -76,9 +76,17 @@ export function PermissionOverridePanel({
   const callerIsOwner = hasFullScope(me.scope);
   const isSelf = employee.id === me.employeeId;
 
-  /** 非老板不可改老板 / 不可改自己（服务端硬约束；前端置灰只算提示，D15）。 */
-  const blockedSelf = isSelf && !callerIsOwner;
-  const blockedOwner = employee.isOwner && !callerIsOwner;
+  /**
+   * 服务端硬约束（permission-overrides.ts）：
+   * - `callerEmployeeId === targetId` 一律 403 SELF_ESCALATION_DENIED（含老板改自己）；
+   * - 老板是「免配全权」——`computeAuthz` 在 `is_owner` 分支直接返回全量，
+   *   不读岗位、不读覆盖，所以给老板写覆盖**保存成功但权限不变**。
+   *
+   * 口径（2026-12-06 负责人拍板）：老板永远全权、不可改小。
+   * 既然改了不生效，就不该给出可点的编辑入口——否则就是「预览通过、保存成功、实际无效」的假功能。
+   */
+  const blockedSelf = isSelf;
+  const blockedOwner = employee.isOwner;
   const blocked = blockedSelf || blockedOwner;
 
   /** 岗位基线：员工各岗位模板的并集（只读对照用）。 */
@@ -193,8 +201,8 @@ export function PermissionOverridePanel({
         {blocked && (
           <div className="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-xs text-amber-800">
             {blockedSelf
-              ? '不能修改自己的权限（防止自我提权）；如需调整请联系老板。'
-              : '老板的权限只能由老板自己调整。'}
+              ? '不能修改自己的权限（服务端一律拒绝自我提权）；如需调整请联系老板或另一位有权限的同事。'
+              : '老板默认全部权限（免配全权），这里的覆盖对老板不生效，因此不提供编辑入口。'}
           </div>
         )}
         {positionsUnavailable && (

@@ -192,4 +192,44 @@ describe('利润报表编排（#97）', () => {
       },
     ]);
   });
+
+  it('缺少 profit_report.read 权限（含仅有 view_price）均拒绝（FORBIDDEN）', async () => {
+    const { db } = database();
+    const aggregatePorts = ports();
+    for (const scope of [
+      [{ domain: 'profit_report', actions: ['view_price'] }],
+      [{ domain: 'sales', actions: ['read'] }],
+    ]) {
+      const noReadPrincipal: Principal = {
+        ...principal(false),
+        scope,
+      };
+      await expect(
+        getProfitReport(
+          {
+            database: db,
+            request: request({
+              principal: noReadPrincipal,
+              query: { periodStart: '2026-11-01', periodEnd: '2026-11-30' },
+            }),
+          },
+          aggregatePorts,
+        ),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+      await expect(
+        listProfitLosses(
+          {
+            database: db,
+            request: request({
+              principal: noReadPrincipal,
+              query: { periodStart: '2026-11-01', periodEnd: '2026-11-30' },
+            }),
+          },
+          aggregatePorts,
+        ),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    }
+    expect(aggregatePorts.settlement.aggregateSettledProfit).not.toHaveBeenCalled();
+  });
 });

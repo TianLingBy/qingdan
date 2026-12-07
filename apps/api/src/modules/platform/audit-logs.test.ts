@@ -178,4 +178,18 @@ describe('platform 操作日志查询（PGlite + seed 演示租户）', () => {
       },
     ]);
   });
+  it('audit.read 只列可见公司日志，租户日志需要 read_all', async () => {
+    await test.database.query(
+      `INSERT INTO employee_permission_override (tenant_id, employee_id, domain, action, granted, operator_id)
+       VALUES ($1,$2,'audit','read',true,$3), ($1,$2,'audit','read_all',false,$3)`,
+      [DEMO_IDS.tenantId, DEMO_IDS.salesEmployeeId, DEMO_IDS.ownerEmployeeId],
+    );
+    await recordAudit(test.database, { tenantId: DEMO_IDS.tenantId, companyId: DEMO_IDS.companyId,
+      actorType: 'employee', actorId: DEMO_IDS.salesEmployeeId, source: 'api', action: 'test.visible',
+      objectType: 'test', result: 'success', requestId: 'audit-company-visible' });
+    const r = await app.inject({ method: 'GET', url: '/api/v1/audit-logs', headers: { cookie: salesCookie } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().items.map((row: AuditLogItem) => row.action)).toEqual(['test.visible']);
+  });
+
 });

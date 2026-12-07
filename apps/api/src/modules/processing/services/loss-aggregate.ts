@@ -1,3 +1,4 @@
+import { businessTimezone } from '../../../platform/business-timezone.js';
 import type { SqlClient } from '../../../platform/db/client.js';
 import type {
   ProcessingLossAggregate,
@@ -25,9 +26,9 @@ export async function aggregateFullLoss(
         AND company_id = ANY($2::uuid[])
         AND status = '已完成'
         AND loss_amount IS NOT NULL
-        AND updated_at >= $3::date
-        AND updated_at < ($4::date + 1)`,
-    [query.tenantId, query.companyIds, query.periodStart, query.periodEnd],
+        AND updated_at >= ($3::date)::timestamp AT TIME ZONE $5
+        AND updated_at < (($4::date + 1)::timestamp) AT TIME ZONE $5`,
+    [query.tenantId, query.companyIds, query.periodStart, query.periodEnd, businessTimezone()],
   );
   const orders = result.rows.map((row) => {
     const lossType: 'full' | 'partial' = row.partial_loss_amount !== null && String(row.partial_loss_amount) !== '0' ? 'partial' : 'full';

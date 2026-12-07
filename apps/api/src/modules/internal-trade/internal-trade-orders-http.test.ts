@@ -479,15 +479,20 @@ describe('internal-trade N 单 HTTP（PGlite + seed 演示租户）', () => {
     });
 
     const inTransit = await createOne(nextRequestId('in-transit'));
-    await test.database.query(
-      `UPDATE internal_trade_order SET status = '在途' WHERE id = $1`,
-      [inTransit.id],
-    );
+    const dispatchedInTransit = await app.inject({
+      method: 'POST',
+      url: `/api/v1/internal-trade-orders/${inTransit.id}/dispatch`,
+      headers: writeHeaders(ownerCookie, 'req-internal-in-transit-dispatch', {
+        'if-match': '"1"',
+      }),
+      payload: { confirm: true },
+    });
+    expect(dispatchedInTransit.statusCode).toBe(200);
     const updateInTransit = await app.inject({
       method: 'PATCH',
       url: `/api/v1/internal-trade-orders/${inTransit.id}`,
       headers: writeHeaders(ownerCookie, 'req-internal-update-transit', {
-        'if-match': '"1"',
+        'if-match': '"2"',
       }),
       payload: { internalPrice: '22' },
     });
@@ -500,14 +505,26 @@ describe('internal-trade N 单 HTTP（PGlite + seed 演示租户）', () => {
       method: 'POST',
       url: `/api/v1/internal-trade-orders/${inTransit.id}/cancel`,
       headers: writeHeaders(ownerCookie, 'req-internal-cancel-transit', {
-        'if-match': '"1"',
+        'if-match': '"2"',
       }),
     });
     expect(cancelInTransit.statusCode).toBe(200);
     expect(cancelInTransit.json()).toMatchObject({
       status: '已取消',
-      version: 2,
+      inTransitQty: '0',
+      version: 3,
     });
+    const inTransitBatches = await test.database.query<{ in_transit_qty: string }>(
+      `SELECT trim_scale(in_transit_qty) AS in_transit_qty
+         FROM inventory_batch
+        WHERE id IN ($1::uuid, $2::uuid)
+        ORDER BY id`,
+      [BATCH_A_ID, BATCH_B_ID],
+    );
+    expect(inTransitBatches.rows).toEqual([
+      { in_transit_qty: '0' },
+      { in_transit_qty: '0' },
+    ]);
 
     const audits = await test.database.query<{ action: string }>(
       `SELECT action

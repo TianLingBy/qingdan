@@ -11,7 +11,9 @@ import {
   ActiveCompanyProvider,
   clearActiveCompany,
   CompanySwitcher,
+  useActiveCompany,
   useCompanyDirectory,
+  type CompanyDirectoryView,
 } from './company-switcher';
 
 /**
@@ -28,6 +30,73 @@ function breadcrumbFor(path: string, meName: string): string[] {
   const all = [...ROUTE_TABLE, SETTINGS_ROUTE];
   const route = all.find((r) => path === r.path || path.startsWith(`${r.path}/`));
   return route ? [route.domain, route.title] : ['轻单', meName];
+}
+
+export function resolveSidebarCompanyName(
+  companyIds: readonly string[],
+  activeCompanyId: string,
+  labelOf: (id: string) => string,
+): string {
+  const resolvedCompanyId = companyIds.includes(activeCompanyId) ? activeCompanyId : '';
+  if (resolvedCompanyId !== '') return labelOf(resolvedCompanyId);
+  if (companyIds.length === 1) return labelOf(companyIds[0]!);
+  return '全部公司';
+}
+
+function AppLayoutContent({
+  routes,
+  currentPath,
+  companyIds,
+  directory,
+  displayName,
+  meDesc,
+  onLogout,
+  loggingOut,
+  logoutError,
+  onOpenSettings,
+}: {
+  readonly routes: ReturnType<typeof visibleRoutes>;
+  readonly currentPath: string;
+  readonly companyIds: readonly string[];
+  readonly directory: CompanyDirectoryView;
+  readonly displayName: string;
+  readonly meDesc: string;
+  readonly onLogout: () => void;
+  readonly loggingOut: boolean;
+  readonly logoutError: string | null;
+  readonly onOpenSettings: () => void;
+}) {
+  const activeCompany = useActiveCompany();
+  const companyName = resolveSidebarCompanyName(
+    companyIds,
+    activeCompany.companyId,
+    directory.label,
+  );
+
+  return (
+    <AppShell
+      routes={routes}
+      currentPath={currentPath}
+      breadcrumb={breadcrumbFor(currentPath, displayName)}
+      companyName={companyName}
+      meName={displayName}
+      meDesc={meDesc}
+      meInitial={displayName.slice(0, 1)}
+      onLogout={onLogout}
+      loggingOut={loggingOut}
+      logoutError={logoutError}
+      onOpenSettings={onOpenSettings}
+      companySwitcher={
+        <CompanySwitcher
+          companyIds={companyIds}
+          directory={directory}
+          allCompaniesLabel={companyIds.length ? `全部公司（${companyIds.length} 家）` : '全部公司'}
+        />
+      }
+    >
+      <Outlet />
+    </AppShell>
+  );
 }
 
 export function AppLayout() {
@@ -57,32 +126,29 @@ export function AppLayout() {
   const companyIds = me.data?.companyIds ?? [];
   const directory = useCompanyDirectory();
   const displayName = me.data?.displayName ?? '加载中…';
-  const activeId = companyIds[0];
-  const companyName = activeId ? directory.label(activeId) : '全部公司';
   const meDesc = me.data ? `可访问 ${companyIds.length} 家公司` : '';
+  const logoutError = logout.isError
+    ? logout.error instanceof Error
+      ? logout.error.message
+      : '退出失败，请重试'
+    : null;
 
   return (
     <>
       <SkyBackground active={currentPath === SETTINGS_ROUTE.path} />
       <ActiveCompanyProvider>
-        <AppShell
+        <AppLayoutContent
           routes={routes}
           currentPath={currentPath}
-          breadcrumb={breadcrumbFor(currentPath, displayName)}
-          companyName={companyName}
-          meName={displayName}
+          companyIds={companyIds}
+          directory={directory}
+          displayName={displayName}
           meDesc={meDesc}
-          meInitial={displayName.slice(0, 1)}
-          companySwitcher={
-            <CompanySwitcher
-              companyIds={companyIds}
-              directory={directory}
-              allCompaniesLabel={companyIds.length ? `全部公司（${companyIds.length} 家）` : '全部公司'}
-            />
-          }
-        >
-          <Outlet />
-        </AppShell>
+          onLogout={() => logout.mutate()}
+          loggingOut={logout.isPending}
+          logoutError={logoutError}
+          onOpenSettings={() => void navigate({ to: SETTINGS_ROUTE.path })}
+        />
       </ActiveCompanyProvider>
     </>
   );

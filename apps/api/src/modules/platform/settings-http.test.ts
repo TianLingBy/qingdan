@@ -368,4 +368,94 @@ describe('设置中心第 2 块（#298 / D97）', () => {
     for (const row of tokenRows.rows) expect(raw).not.toContain(row.token_hash);
     expect(raw).not.toContain('qingdan_session');
   });
+
+  it('⑧ 改手机号确认连续输错 5 次锁定并作废待确认记录，第 6 次连正确码也拒绝', async () => {
+    const attemptPhone = '13900003333';
+    const requestRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/employees/me/phone/request',
+      headers: authHeaders(managerCookie, 'req-settings-phone-attempts-req'),
+      payload: { phone: attemptPhone },
+    });
+    expect(requestRes.statusCode).toBe(200);
+
+    for (let i = 1; i <= 5; i++) {
+      const wrong = await app.inject({
+        method: 'POST',
+        url: '/api/v1/employees/me/phone/confirm',
+        headers: authHeaders(managerCookie, `req-settings-phone-attempts-wrong-${i}`),
+        payload: { code: '999999' },
+      });
+      expect(wrong.statusCode).toBe(422);
+    }
+
+    const pendingAfter5 = await test.database.query<{
+      pending_phone: string | null;
+      pending_phone_code_hash: string | null;
+    }>(
+      `SELECT pending_phone, pending_phone_code_hash FROM employee WHERE id = $1`,
+      [DEMO_IDS.managerEmployeeId],
+    );
+    expect(pendingAfter5.rows[0]!.pending_phone).toBeNull();
+    expect(pendingAfter5.rows[0]!.pending_phone_code_hash).toBeNull();
+
+    const sixthWithRightCode = await app.inject({
+      method: 'POST',
+      url: '/api/v1/employees/me/phone/confirm',
+      headers: authHeaders(managerCookie, 'req-settings-phone-attempts-6th'),
+      payload: { code: '000000' },
+    });
+    expect(sixthWithRightCode.statusCode).toBe(422);
+    expect(sixthWithRightCode.json()).toMatchObject({ code: 'VALIDATION_FAILED' });
+  });
+
+  it('⑨ R2-1 / B14：路由层统一拦截 ai.policy=forbid（空权限 AI Token 不能改绑手机号、踢会话或导出采购/库存）', async () => {
+    const tokenRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/api-tokens',
+      headers: authHeaders(ownerCookie, 'req-r2-1-create-ai-token'),
+      payload: {
+        name: 'AI 越权测试 Token',
+        employeeId: DEMO_IDS.ownerEmployeeId,
+        scope: [
+          { domain: 'purchase', actions: ['read', 'export'] },
+          { domain: 'inventory_qty', actions: ['read', 'export'] },
+          { domain: 'permission', actions: ['read', 'update'] },
+        ],
+      },
+    });
+    expect(tokenRes.statusCode).toBe(201);
+    const { secret } = tokenRes.json() as { secret: string };
+    const aiHeaders = (reqId: string) => ({
+      authorization: `Bearer ${secret}`,
+      'x-client': 'mcp',
+      'x-reason': encodeURIComponent('R2-1 AI 禁令回归测试'),
+      'x-request-id': reqId,
+    });
+
+    const phoneReq = await app.inject({
+      method: 'POST',
+      url: '/api/v1/employees/me/phone/request',
+      headers: aiHeaders('req-r2-1-phone'),
+      payload: { phone: '13900004444' },
+    });
+    expect(phoneReq.statusCode).toBe(403);
+    expect(phoneReq.json()).toMatchObject({ code: 'AI_ACTION_FORBIDDEN' });
+
+    const purchaseExport = await app.inject({
+      method: 'GET',
+      url: '/api/v1/purchase-orders/export',
+      headers: aiHeaders('req-r2-1-po-export'),
+    });
+    expect(purchaseExport.statusCode).toBe(403);
+    expect(purchaseExport.json()).toMatchObject({ code: 'AI_ACTION_FORBIDDEN' });
+
+    const invExport = await app.inject({
+      method: 'GET',
+      url: '/api/v1/inventory/batches/export',
+      headers: aiHeaders('req-r2-1-inv-export'),
+    });
+    expect(invExport.statusCode).toBe(403);
+    expect(invExport.json()).toMatchObject({ code: 'AI_ACTION_FORBIDDEN' });
+  });
 });

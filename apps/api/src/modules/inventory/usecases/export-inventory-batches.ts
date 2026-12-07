@@ -129,6 +129,8 @@ export async function exportInventoryBatches(
   assertNoPagingParams(ctx.request.query);
   const query = parseExportQuery(ctx.request);
 
+  const canViewPrice = allowsScope(principal.scope, 'inventory_qty', 'view_price');
+
   const result = await withTenant(database, principal.tenantId, (tx) =>
     repo.exportInventoryBatches(
       { tx, tenantId: principal.tenantId, companyIds: principal.companyIds },
@@ -152,7 +154,7 @@ export async function exportInventoryBatches(
     batch.batchNo,
     batch.productNo,
     batch.productName,
-    batch.lockedUnitCost,
+    canViewPrice ? batch.lockedUnitCost : '',
     batch.inboundQty,
     batch.remainingQty,
     batch.inTransitQty,
@@ -161,7 +163,10 @@ export async function exportInventoryBatches(
     batch.custodianId,
     batch.createdAt.slice(0, 10),
   ]);
-  const content = toCsv(EXPORT_HEADERS, rows);
+  const csv = toCsv(EXPORT_HEADERS, rows);
+  const content = canViewPrice
+    ? csv
+    : `${csv.slice(0, 1)}# 当前账号无看价权限，锁定单价列已留空\r\n${csv.slice(1)}`;
 
   const audit = auditEventOf(ctx.request, principal, {
     operationId: 'inventory.batch.export',
@@ -169,6 +174,7 @@ export async function exportInventoryBatches(
     productId: query.productId ?? null,
     keyword: query.keyword ?? null,
     rowCount: rows.length,
+    canViewPrice,
   });
   audit.companyId = query.companyId ?? null;
   await recordAudit(database, audit);

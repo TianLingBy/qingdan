@@ -25,7 +25,7 @@ const MODES: readonly ThemeMode[] = ['system', 'light', 'dark'];
 
 /** 只需要这两个字段，方便测试传一个普通对象。 */
 export interface ThemeRoot {
-  dataset: { mode?: string };
+  dataset: { mode?: string; accent?: string };
   style: { colorScheme?: string };
 }
 
@@ -130,6 +130,7 @@ export function applyTheme(mode: ThemeMode, options: ApplyThemeOptions = {}): Re
   }
   // 只要当前是「跟随系统」就确保监听已挂上（会话中途切过去也能实时跟）。
   if (mode === 'system') watchSystem();
+  if (persist) emitThemeChange();
   return resolved;
 }
 
@@ -180,8 +181,57 @@ function watchSystem(): void {
 /**
  * 启动时调用一次：按已保存的偏好定主题（「跟随系统」的监听由 applyTheme 负责挂上）。
  */
+/* --------------------------- 强调色（2026-12-06） --------------------------- */
+
+/** 强调色档位。与 `app-v30-ext.css` 的 `html[data-accent=…]` 一一对应。 */
+export type AccentKey = 'orange' | 'blue' | 'green' | 'violet';
+
+export const ACCENT_STORAGE_KEY = 'qingdan.accent';
+export const DEFAULT_ACCENT: AccentKey = 'orange';
+
+export const ACCENT_KEYS: readonly AccentKey[] = ['orange', 'blue', 'green', 'violet'];
+
+export function isAccentKey(value: unknown): value is AccentKey {
+  return typeof value === 'string' && (ACCENT_KEYS as readonly string[]).includes(value);
+}
+
+/** 读本机保存的强调色；没存/存坏了都回默认。 */
+export function readStoredAccent(storage: ThemeStorage = defaultStorage()): AccentKey {
+  try {
+    const raw = storage.getItem(ACCENT_STORAGE_KEY);
+    return isAccentKey(raw) ? raw : DEFAULT_ACCENT;
+  } catch {
+    return DEFAULT_ACCENT;
+  }
+}
+
+/**
+ * 应用强调色：写 `html[data-accent]`，颜色本身由 CSS 提供。
+ *
+ * 组件不许直接写 `dataset.accent`（与主题同理：跳过这里就丢持久化）。
+ */
+export function applyAccent(
+  accent: AccentKey,
+  options: ApplyThemeOptions = {},
+): AccentKey {
+  const env = { ...defaultEnv(), ...options.env };
+  const persist = options.persist ?? true;
+  env.root.dataset.accent = accent;
+  if (persist) {
+    try {
+      env.storage.setItem?.(ACCENT_STORAGE_KEY, accent);
+    } catch {
+      /* 存不了就算了，本次会话仍然生效 */
+    }
+  }
+  return accent;
+}
+
 export function initTheme(options: ApplyThemeOptions = {}): ResolvedTheme {
   const env = { ...defaultEnv(), ...options.env };
   const mode = readStoredMode(env.storage);
-  return applyTheme(mode, { ...options, persist: false, env });
+  const resolved = applyTheme(mode, { ...options, persist: false, env });
+  // 强调色与主题一起在启动时落地，避免刷新后跳一次默认橙
+  applyAccent(readStoredAccent(env.storage), { ...options, persist: false, env });
+  return resolved;
 }

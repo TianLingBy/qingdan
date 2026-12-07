@@ -146,9 +146,9 @@ describe('sales R 客户退货用例（PGlite + seed 演示租户）', () => {
     };
   }
 
-  async function createOrder(): Promise<SalesOrder> {
+  async function createOrder(status: '已完成' | '进行中' = '已完成'): Promise<SalesOrder> {
     const { reply } = makeReply();
-    return createSalesOrder({
+    const order = await createSalesOrder({
       database: test.database,
       request: makeRequest({
         principal: principal({ scope: SALES_SCOPE }),
@@ -170,6 +170,13 @@ describe('sales R 客户退货用例（PGlite + seed 演示租户）', () => {
       }),
       reply,
     });
+    if (status === '已完成') {
+      await test.database.query(
+        `UPDATE sales_order SET status = '已完成' WHERE id = $1::uuid`,
+        [order.id],
+      );
+    }
+    return order;
   }
 
   async function createReturn(
@@ -608,6 +615,41 @@ describe('sales R 客户退货用例（PGlite + seed 演示租户）', () => {
       reply: { header() { return this; } } as unknown as FastifyReply,
     }), code);
     expect(await stock()).toEqual(before);
+  });
+
+  it('R2-5：原销售单未完成、退货批次非原单出库批次、或累计退货超售出量均拒绝 422', async () => {
+    const inProgress = await createOrder('进行中');
+    await expectAppError(createReturn(inProgress.id), 'VALIDATION_FAILED');
+
+    const completed = await createOrder('已完成');
+    const OTHER_BATCH_ID = '01900000-0000-7000-8000-000000006129';
+    await test.database.query(
+      `INSERT INTO inventory_batch
+         (id, tenant_id, company_id, product_id, batch_no, locked_unit_cost,
+          inbound_qty, referenced_qty, in_transit_qty, pending_execution_qty, custodian_id)
+       VALUES ($1, $2, $3, $4, 'RETURN-FOREIGN', '10', '100', '0', '0', '0', $5)
+       ON CONFLICT (id) DO NOTHING`,
+      [OTHER_BATCH_ID, DEMO_IDS.tenantId, DEMO_IDS.companyId, PRODUCT_ID, DEMO_IDS.ownerEmployeeId],
+    );
+    await expectAppError(
+      createReturn(completed.id, {
+        lines: [{ productId: PRODUCT_ID, batchIds: [OTHER_BATCH_ID], qty: '1', unitPrice: '15', amount: '15' }],
+      }),
+      'VALIDATION_FAILED',
+    );
+
+    // 原单售出 2 件：先退 1.5 件成功，再退 1 件超量（2.5 > 2）拒绝 422
+    await createReturn(completed.id, {
+      lines: [{ productId: PRODUCT_ID, batchIds: [BATCH_ID], qty: '1.5', unitPrice: '15', amount: '22.5' }],
+      refundAmount: '22.5',
+    });
+    await expectAppError(
+      createReturn(completed.id, {
+        lines: [{ productId: PRODUCT_ID, batchIds: [BATCH_ID], qty: '1', unitPrice: '15', amount: '15' }],
+        refundAmount: '15',
+      }),
+      'VALIDATION_FAILED',
+    );
   });
 
 });

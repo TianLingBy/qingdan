@@ -20,7 +20,7 @@
  */
 
 import type { PaymentChannel, PaymentRequest } from '@qingdan/contracts';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import { QRCodeSVG } from 'qrcode.react';
 import { useEffect, useState } from 'react';
 import { formatMoney } from '../../lib/decimal';
@@ -89,11 +89,32 @@ export function PaymentRequestPanel({
     onError: (error) => onError(describeWriteError(error, '发起收款失败，请稍后重试')),
   });
 
+  /**
+   * 待支付时轮询「客户付了没」。
+   *
+   * 旧实现只 `invalidateQueries(paymentQueryKeys.request(...))`，但**没有任何 query 订阅这个键**
+   * （面板的 `request` 是 useState），invalidate 是空操作 → 客户付款成功后，二维码与倒计时
+   * 会一直挂到自己过期，`status === 'paid'` 那条「已到账」分支永远走不到。
+   * 契约有 `payment.request.read`（GET /payments/{id}），payments-api 也已封装，这里直接用。
+   */
+  const statusQuery = useQuery({
+    queryKey: paymentQueryKeys.request(request?.id ?? null),
+    queryFn: () => paymentsApi.read(request!.id),
+    enabled: request !== null && request.status === 'pending',
+    // 只有还在 pending 才继续轮询；一旦 paid / expired / cancelled 自动停
+    refetchInterval: (query) => (query.state.data?.status === 'pending' ? 3000 : false),
+  });
+
+  useEffect(() => {
+    if (statusQuery.data) setRequest(statusQuery.data);
+  }, [statusQuery.data]);
+
   const confirm = useMutation({
     mutationFn: (providerOrderNo: string) => paymentsApi.mockConfirm(providerOrderNo),
     onSuccess: async (result) => {
       if (result.receiptId) {
         // 真实入账了：让详情重拉，余额与收款记录都要更新。
+        await statusQuery.refetch();
         await queryClient.invalidateQueries({ queryKey: paymentQueryKeys.request(request?.id ?? null) });
         onPaid();
       }
