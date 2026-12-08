@@ -57,6 +57,10 @@ tags:
     description: 订阅与计费（平台收取商家费用）
   - name: workbench
     description: 工作台
+  - name: developer_customer_accounts
+    description: 轻单客户账号（跨租户查看/个人管理）
+  - name: developer_tenants
+    description: 轻单客户租户（开户/整户状态）
 paths:
   /api/v1/health:
     get:
@@ -331,6 +335,8 @@ paths:
                             - payment
                             - billing
                             - workbench
+                            - developer_customer_accounts
+                            - developer_tenants
                         actions:
                           type: array
                           items:
@@ -1278,6 +1284,8 @@ paths:
                           - payment
                           - billing
                           - workbench
+                          - developer_customer_accounts
+                          - developer_tenants
                       actions:
                         type: array
                         items:
@@ -1479,6 +1487,8 @@ paths:
                           - payment
                           - billing
                           - workbench
+                          - developer_customer_accounts
+                          - developer_tenants
                       action:
                         type: string
                         enum:
@@ -9641,6 +9651,8 @@ paths:
                             - payment
                             - billing
                             - workbench
+                            - developer_customer_accounts
+                            - developer_tenants
                         action:
                           type: string
                           enum:
@@ -10194,6 +10206,11 @@ paths:
                         - api_integration.read
                         - api_integration.create
                         - api_integration.update
+                        - developer_customer_accounts.read
+                        - developer_customer_accounts.create
+                        - developer_customer_accounts.update
+                        - developer_tenants.create
+                        - developer_tenants.update
                 required:
                   - id
                   - name
@@ -10262,6 +10279,11 @@ paths:
                         - api_integration.read
                         - api_integration.create
                         - api_integration.update
+                        - developer_customer_accounts.read
+                        - developer_customer_accounts.create
+                        - developer_customer_accounts.update
+                        - developer_tenants.create
+                        - developer_tenants.update
                 required:
                   - id
                   - name
@@ -10571,6 +10593,795 @@ paths:
               required:
                 - status
               additionalProperties: false
+  /api/v1/developer/customers:
+    get:
+      operationId: developer_customer_accounts.directory.read
+      summary: 轻单客户账号目录（跨租户只读；按 tenant 分页，返回全部所有者与掩码手机号）
+      tags:
+        - developer_customer_accounts
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            exclusiveMinimum: 0
+            maximum: 200
+        - name: keyword
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        tenantId:
+                          type: string
+                          format: uuid
+                          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                        name:
+                          type: string
+                          minLength: 1
+                          maxLength: 64
+                        status:
+                          type: string
+                          enum:
+                            - 启用
+                            - 停用
+                        version:
+                          type: integer
+                          exclusiveMinimum: 0
+                          maximum: 9007199254740991
+                        owners:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: string
+                                format: uuid
+                                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                              name:
+                                type: string
+                                minLength: 1
+                                maxLength: 64
+                              phoneMasked:
+                                type: string
+                                pattern: ^1\d{2}\*{4}\d{4}$
+                              status:
+                                type: string
+                                enum:
+                                  - 在职
+                                  - 停用
+                            required:
+                              - id
+                              - name
+                              - phoneMasked
+                              - status
+                            additionalProperties: false
+                      required:
+                        - tenantId
+                        - name
+                        - status
+                        - version
+                        - owners
+                      additionalProperties: false
+                  nextCursor:
+                    anyOf:
+                      - type: string
+                        minLength: 1
+                      - type: "null"
+                required:
+                  - items
+                  - nextCursor
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_customer_accounts.read
+      x-module: developer
+      x-audit:
+        kind: sensitive-read
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_customer_accounts_directory_read
+    post:
+      operationId: developer_tenants.customer.create
+      summary: 新开轻单客户（tenant+首家公司+零权限岗位+首位 owner，一次事务；需专用写通道）
+      tags:
+        - developer_tenants
+      security:
+        - adminCookieAuth: []
+      parameters: []
+      responses:
+        "201":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenantId:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  name:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                  status:
+                    type: string
+                    enum:
+                      - 启用
+                      - 停用
+                  version:
+                    type: integer
+                    exclusiveMinimum: 0
+                    maximum: 9007199254740991
+                  company:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                        pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                      name:
+                        type: string
+                        minLength: 1
+                        maxLength: 64
+                      code:
+                        type: string
+                        pattern: ^[0-9]{4}$
+                    required:
+                      - id
+                      - name
+                      - code
+                    additionalProperties: false
+                  position:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                        pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                      name:
+                        type: string
+                        minLength: 1
+                        maxLength: 64
+                    required:
+                      - id
+                      - name
+                    additionalProperties: false
+                  owner:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                        pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                      employeeNo:
+                        type: string
+                        pattern: ^[0-9]{6}$
+                      name:
+                        type: string
+                        minLength: 1
+                        maxLength: 64
+                      phoneMasked:
+                        type: string
+                        pattern: ^1\d{2}\*{4}\d{4}$
+                      status:
+                        type: string
+                        enum:
+                          - 在职
+                          - 停用
+                      version:
+                        type: integer
+                        exclusiveMinimum: 0
+                        maximum: 9007199254740991
+                    required:
+                      - id
+                      - employeeNo
+                      - name
+                      - phoneMasked
+                      - status
+                      - version
+                    additionalProperties: false
+                required:
+                  - tenantId
+                  - name
+                  - status
+                  - version
+                  - company
+                  - position
+                  - owner
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_tenants.create
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_tenants_customer_create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                ownerName:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                phone:
+                  type: string
+                  pattern: ^1[0-9]{10}$
+                companyName:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+              required:
+                - name
+                - ownerName
+                - phone
+                - companyName
+              additionalProperties: false
+  /api/v1/developer/customers/{tenantId}/employees:
+    get:
+      operationId: developer_customer_accounts.employee.list
+      summary: 指定轻单租户内的员工账号（强制 tenant_id；只回账号元数据与掩码手机号）
+      tags:
+        - developer_customer_accounts
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            exclusiveMinimum: 0
+            maximum: 200
+        - name: keyword
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                        tenantId:
+                          type: string
+                          format: uuid
+                          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                        name:
+                          type: string
+                          minLength: 1
+                          maxLength: 64
+                        phoneMasked:
+                          type: string
+                          pattern: ^1\d{2}\*{4}\d{4}$
+                        status:
+                          type: string
+                          enum:
+                            - 在职
+                            - 停用
+                        isOwner:
+                          type: boolean
+                        version:
+                          type: integer
+                          exclusiveMinimum: 0
+                          maximum: 9007199254740991
+                      required:
+                        - id
+                        - tenantId
+                        - name
+                        - phoneMasked
+                        - status
+                        - isOwner
+                        - version
+                      additionalProperties: false
+                  nextCursor:
+                    anyOf:
+                      - type: string
+                        minLength: 1
+                      - type: "null"
+                required:
+                  - items
+                  - nextCursor
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_customer_accounts.read
+      x-module: developer
+      x-audit:
+        kind: sensitive-read
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_customer_accounts_employee_list
+    post:
+      operationId: developer_customer_accounts.employee.create
+      summary: 指定轻单客户下新建普通员工（默认非所有者；D48 服务端发工号；独立 create 授予）
+      tags:
+        - developer_customer_accounts
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "201":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  tenantId:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  name:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                  phoneMasked:
+                    type: string
+                    pattern: ^1\d{2}\*{4}\d{4}$
+                  status:
+                    type: string
+                    enum:
+                      - 在职
+                      - 停用
+                  isOwner:
+                    type: boolean
+                  version:
+                    type: integer
+                    exclusiveMinimum: 0
+                    maximum: 9007199254740991
+                required:
+                  - id
+                  - tenantId
+                  - name
+                  - phoneMasked
+                  - status
+                  - isOwner
+                  - version
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_customer_accounts.create
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_customer_accounts_employee_create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                phone:
+                  type: string
+                  pattern: ^1[0-9]{10}$
+                companyIds:
+                  minItems: 1
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                positionIds:
+                  minItems: 1
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+              required:
+                - name
+                - phone
+                - companyIds
+                - positionIds
+              additionalProperties: false
+  /api/v1/developer/customers/{tenantId}/employees/{employeeId}/status:
+    patch:
+      operationId: developer_customer_accounts.employee.status
+      summary: 停用 / 恢复指定客户内的个人账号（独立 update 授予；强 If-Match；不复活旧凭证）
+      tags:
+        - developer_customer_accounts
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: employeeId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  tenantId:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  name:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                  phoneMasked:
+                    type: string
+                    pattern: ^1\d{2}\*{4}\d{4}$
+                  status:
+                    type: string
+                    enum:
+                      - 在职
+                      - 停用
+                  isOwner:
+                    type: boolean
+                  version:
+                    type: integer
+                    exclusiveMinimum: 0
+                    maximum: 9007199254740991
+                required:
+                  - id
+                  - tenantId
+                  - name
+                  - phoneMasked
+                  - status
+                  - isOwner
+                  - version
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_customer_accounts.update
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_customer_accounts_employee_status
+      x-requires-if-match: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                    - 在职
+                    - 停用
+              required:
+                - status
+              additionalProperties: false
+  /api/v1/developer/customers/{tenantId}/status-summary:
+    get:
+      operationId: developer_customer_accounts.tenant.summary
+      summary: 整户统计（总数/在职/原已单停，后端真实计数，供停用确认框）
+      tags:
+        - developer_customer_accounts
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenantId:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  version:
+                    type: integer
+                    exclusiveMinimum: 0
+                    maximum: 9007199254740991
+                  totalEmployees:
+                    type: integer
+                    minimum: 0
+                    maximum: 9007199254740991
+                  activeEmployees:
+                    type: integer
+                    minimum: 0
+                    maximum: 9007199254740991
+                  disabledEmployees:
+                    type: integer
+                    minimum: 0
+                    maximum: 9007199254740991
+                required:
+                  - tenantId
+                  - version
+                  - totalEmployees
+                  - activeEmployees
+                  - disabledEmployees
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_customer_accounts.read
+      x-module: developer
+      x-audit:
+        kind: none
+        required: false
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_customer_accounts_tenant_summary
+  /api/v1/developer/customers/{tenantId}/status:
+    patch:
+      operationId: developer_tenants.customer.status
+      summary: 整户暂停/恢复（独立 update 授予；强 If-Match；全户撤销且不改个人状态）
+      tags:
+        - developer_tenants
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenantId:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  name:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                  status:
+                    type: string
+                    enum:
+                      - 启用
+                      - 停用
+                  version:
+                    type: integer
+                    exclusiveMinimum: 0
+                    maximum: 9007199254740991
+                required:
+                  - tenantId
+                  - name
+                  - status
+                  - version
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_tenants.update
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_tenants_customer_status
+      x-requires-if-match: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                    - 启用
+                    - 停用
+              required:
+                - status
+              additionalProperties: false
+  /api/v1/developer/customers/{tenantId}/employee-options:
+    get:
+      operationId: developer_customer_accounts.employee.options
+      summary: 新建员工表单的合法候选：该客户内启用公司与岗位（需 create 授予，只回 id/name）
+      tags:
+        - developer_customer_accounts
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  companies:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                        name:
+                          type: string
+                          minLength: 1
+                          maxLength: 64
+                      required:
+                        - id
+                        - name
+                      additionalProperties: false
+                  positions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                        name:
+                          type: string
+                          minLength: 1
+                          maxLength: 64
+                      required:
+                        - id
+                        - name
+                      additionalProperties: false
+                required:
+                  - companies
+                  - positions
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_customer_accounts.create
+      x-module: developer
+      x-audit:
+        kind: sensitive-read
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_customer_accounts_employee_options
 components:
   schemas:
     AuditLog:
@@ -10721,6 +11532,8 @@ components:
                   - payment
                   - billing
                   - workbench
+                  - developer_customer_accounts
+                  - developer_tenants
               actions:
                 type: array
                 items:
@@ -10838,6 +11651,8 @@ components:
                   - payment
                   - billing
                   - workbench
+                  - developer_customer_accounts
+                  - developer_tenants
               actions:
                 type: array
                 items:

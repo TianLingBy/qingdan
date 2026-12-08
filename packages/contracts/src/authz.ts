@@ -31,6 +31,8 @@ export const ScopeEntrySchema = z.object({
     'payment',
     'billing',
     'workbench',
+    'developer_customer_accounts',
+    'developer_tenants',
   ]),
   /**
    * 这里的动作清单必须与 `domains.ts` 的 `ACTIONS` 保持一致（`domains.test.ts` 有交叉断言）。

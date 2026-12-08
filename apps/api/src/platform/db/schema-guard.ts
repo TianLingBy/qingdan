@@ -92,6 +92,20 @@ export const REQUIRED_MIGRATIONS: readonly string[] = [
   // 展开的，read_all 后加进来，老库里就没这一格。缺了它前端「看谁的」下拉不出现、
   // `?scope=all` 直接 403 —— 表现为「老板也不能看全部」，静默而不报错。
   '20261120060000_owner_read_all_backfill.sql',
+  // #600：开发者客户账号读取授权列；resolveAdminSession/开发者路由直接读该列，缺列 500。
+  '20261208000400_developer_customer_read_scope.sql',
+  // #600：客户账号创建授权列与固定开户/整户状态函数；开户或整户 PATCH 缺函数/列直接失败。
+  '20261208000500_developer_customer_create.sql',
+  '20261208000600_developer_customer_update_scope.sql',
+  '20261208000700_developer_tenant_scope.sql',
+  '20261208000800_developer_tenant_full_create.sql',
+  '20261208000900_developer_tenant_status.sql',
+  // #600 审计修复：租户 outbox → audit_log 搬运函数；缺了登录成功后审计 flush 500。
+  '20261208001000_audit_flush_tenant.sql',
+  // #600 B2 正确性依赖：整户暂停/恢复只作废 purpose='login' 的登录码。
+  // 缺这条不会 500，但会静默执行 00900 的旧语义——把同号上的换号验证码一起清掉，
+  // 属于「不报错但做错事」，必须启动期就拦住（不能用旧语义跑新代码）。
+  '20261208001100_tenant_status_login_scope.sql',
 ];
 
 export class SchemaOutOfDateError extends Error {

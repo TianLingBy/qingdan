@@ -126,4 +126,25 @@ describe('审计追加器（outbox → audit_log）', () => {
       flushAuditOutbox(test.database, auditId, '01900000-0000-7000-8000-0000000000ff'),
     ).rejects.toThrow(/审计搬运失败/);
   });
+
+  it('低权限应用角色搬租户审计不需要 audit_log 读权限（登录成功不 500）', async () => {
+    const tenantId = '01900000-0000-7000-8000-0000000000e3';
+    await test.database.exec('SET ROLE qingdan_app');
+    try {
+      // 应用角色只有 audit_outbox/audit_log 的 INSERT；搬运若走 INSERT…SELECT…ON CONFLICT
+      // + SELECT id，会因 audit_log 无 SELECT 报 42501，登录成功后 flush 直接 500。
+      await withAudit(
+        test.database,
+        baseEvent({ tenantId, action: 'platform.auth.login', actorId: 'emp-1' }),
+        async () => 'ok',
+      );
+    } finally {
+      await test.database.exec('RESET ROLE');
+    }
+    const logs = await test.database.query(
+      "SELECT 1 FROM audit_log WHERE tenant_id=$1 AND action='platform.auth.login'",
+      [tenantId],
+    );
+    expect(logs.rows).toHaveLength(1);
+  });
 });

@@ -15,7 +15,7 @@ export const AdminAccountSchema = z.object({
 export const AdminAccountPageSchema = pageSchema(AdminAccountSchema);
 export const AdminIdentitySchema = z.object({
   id: z.string().uuid(), name: z.string(),
-  scopes: z.array(z.enum(['api_integration.read', 'api_integration.create', 'api_integration.update'])),
+  scopes: z.array(z.enum(['api_integration.read', 'api_integration.create', 'api_integration.update', 'developer_customer_accounts.read', 'developer_customer_accounts.create', 'developer_customer_accounts.update', 'developer_tenants.create', 'developer_tenants.update'])),
 });
 
 const consoleRoute = { module: 'developer', domain: 'api_integration', ai: { policy: 'forbid' } } as const;

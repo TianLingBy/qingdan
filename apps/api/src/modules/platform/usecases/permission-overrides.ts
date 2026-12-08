@@ -1,7 +1,7 @@
 import {
   ACTION_KEYS,
   AppError,
-  DOMAIN_KEYS,
+  BUSINESS_DOMAIN_KEYS,
   allowsScope,
   etagOf,
   type DryRunResult,
@@ -46,7 +46,7 @@ const OBJECT_TYPE = 'employee';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const DOMAIN_SET: ReadonlySet<string> = new Set(DOMAIN_KEYS);
+const DOMAIN_SET: ReadonlySet<string> = new Set(BUSINESS_DOMAIN_KEYS);
 const ACTION_SET: ReadonlySet<string> = new Set(ACTION_KEYS);
 
 export interface PermissionOverrideContext {

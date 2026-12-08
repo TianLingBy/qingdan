@@ -1,10 +1,12 @@
 /**
  * 功能域 × 动作词表（页面本地副本）。
  *
- * 唯一真源是 `packages/contracts/src/domains.ts`（D44：24 个功能域 × 10 动作，D89 新增 workbench = 25；D98 加 merge）；
+ * 唯一真源是 `packages/contracts/src/domains.ts`（D44：24 个功能域 × 10 动作，D89 新增 workbench = 25；D98 加 merge）。
  * web 不依赖 contracts 包（避免把 zod 全量打进浏览器 bundle），这里按值复刻。
- * **contracts 词表变更时必须同步本文件**——`domain-words.test.ts` 会抽查两边数量
- * 对不上就红（读 contracts 源码文本做断言，不引包）。
+ * **只收录租户业务域**：对账口径是 `BUSINESS_DOMAIN_KEYS`，不是全局 `DOMAIN_KEYS`——
+ * 开发者专属域（目前是 `developer_customer_accounts`，D108）只服务开发者后台会话，
+ * 不进入员工权限选项、岗位模板或普通权限设置界面。
+ * **contracts 业务域变更时必须同步本文件**——`domain-words.test.ts` 会按业务域键序对账。
  *
  * 「看价 view_price」是数据可见性开关（D4）：不进岗位模板勾选表，
  * 但个人级覆盖（D50）允许显式加减，因此保留在覆盖面板里。

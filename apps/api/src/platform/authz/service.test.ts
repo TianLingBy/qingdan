@@ -1,4 +1,4 @@
-import { allowsScope, type ScopeMatrix } from '@qingdan/contracts';
+import { BUSINESS_DOMAIN_KEYS, allowsScope, type ScopeMatrix } from '@qingdan/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../testing/pglite.js';
 import { computeAuthz } from './service.js';
@@ -123,12 +123,11 @@ describe('权限判定（D15 / D50 / D52.1，三层合并 + token 交集）', ()
     expect(result!.companyIds).toEqual([COMPANY_A, COMPANY_B].sort());
   });
 
-  it('老板全权限免配：scope 覆盖全部功能域 × 全部动作（D15 / F8）', async () => {
+  it('老板全权限免配：覆盖全部业务域 × 全部动作，但不派发开发者专属域（D15 / F8 / D108）', async () => {
     const result = await computeAuthz(test.database, { employeeId: EMP_OWNER, tenantId: TENANT });
     expect(result).not.toBeNull();
-    // 25 个功能域全部可读；每个域 11 个动作齐全（老板不依赖岗位绑定；
-    // D98 起含 merge、D106 起含 read_all）
-    expect(result!.scope).toHaveLength(25);
+    expect(result!.scope.map((entry) => entry.domain).sort()).toEqual([...BUSINESS_DOMAIN_KEYS].sort());
+    expect(result!.scope.map((entry) => entry.domain)).not.toContain('developer_customer_accounts');
     for (const entry of result!.scope) {
       expect(entry.actions).toHaveLength(11);
     }

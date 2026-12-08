@@ -28,12 +28,15 @@ declare module 'fastify' {
   interface FastifyInstance {
     /** 注入的数据库句柄；未配置 `DATABASE_URL` 时为 null。 */
     database: Database | null;
+    /** 可选整户专用写池（qingdan_tenant_writer）；null = 整户写不可用，不回退主连接。 */
+    tenantWriteDatabase: Database | null;
   }
 }
 
 export interface BuildAppOptions {
   readonly config?: AppConfig;
   readonly database?: Database | null;
+  readonly tenantWriteDatabase?: Database | null;
   readonly version?: string;
   /** false 关闭日志；不传则按 config.nodeEnv / config.logLevel 决定。 */
   readonly logger?: FastifyServerOptions['logger'];
@@ -62,6 +65,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   const database = options.database ?? null;
   app.decorate('database', database);
+  app.decorate('tenantWriteDatabase', options.tenantWriteDatabase ?? null);
 
   // 有库才检查：骨架阶段允许无 DATABASE_URL 起服务。
   // 启动期就卡住「库落后于代码」，别让用户在业务路径上撞 500。

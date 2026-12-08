@@ -16,6 +16,7 @@ import {
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { v7 as uuidv7 } from 'uuid';
 import { recordAudit, withAudit, type AuditEvent } from '../../../platform/audit/writer.js';
+import { lockCustomerAccountScope } from '../../../platform/auth/issuance-guard.js';
 import type { Principal } from '../../../platform/auth/principal.js';
 import type { Database } from '../../../platform/db/client.js';
 import { requestIdFor } from '../../../platform/http/request-id.js';
@@ -308,15 +309,23 @@ export async function createApiToken(ctx: ApiTokenCreateContext): Promise<ApiTok
   });
 
   const createdAt = await withAudit(database, auditEvent, async (tx) => {
+    // #600 B1：与整户/个人停用共用同一把租户级锁；持锁后复检目标员工在职、租户启用。
+    await lockCustomerAccountScope(tx, principal.tenantId);
     // 目标员工必须同租户且在「在职」；RLS 之外再显式带 tenant_id，避免越权代建。
-    const employee = await tx.query<{ status: string }>(
-      'SELECT status FROM employee WHERE id = $1 AND tenant_id = $2',
+    const employee = await tx.query<{ status: string; tenant_status: string }>(
+      `SELECT e.status, t.status AS tenant_status
+         FROM employee e
+         JOIN tenant t ON t.id = e.tenant_id
+        WHERE e.id = $1 AND e.tenant_id = $2`,
       [input.employeeId, principal.tenantId],
     );
     const target = employee.rows[0];
     if (!target) throw new AppError('NOT_FOUND', '目标员工不存在');
     if (target.status !== '在职') {
       throw new AppError('FORBIDDEN', '目标员工不在职，不能为其创建 Token');
+    }
+    if (target.tenant_status !== '启用') {
+      throw new AppError('FORBIDDEN', '租户已停用，不能签发 Token');
     }
 
     const inserted = await tx.query<CreatedTokenRow>(

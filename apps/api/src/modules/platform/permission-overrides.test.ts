@@ -577,4 +577,17 @@ describe('platform 员工个人级权限覆盖（PGlite + seed 演示租户）',
     expect(after.some((row) => row.domain === 'sales' && row.action === 'read')).toBe(false);
     expect(await scopeHas(DEMO_IDS.salesEmployeeId, 'sales', 'read')).toBe(true);
   });
+
+  it('开发者专属域不接受为员工个人权限覆盖 → 422，且不落库（D108）', async () => {
+    const version = await versionOf(DEMO_IDS.salesEmployeeId);
+    const response = await patch(
+      ownerCookie,
+      DEMO_IDS.salesEmployeeId,
+      [{ domain: 'developer_customer_accounts', action: 'read', granted: true }],
+      { requestId: 'req-perm-dev-domain', ifMatch: String(version) },
+    );
+    expect(response.statusCode).toBe(422);
+    const rows = await overridesOf(DEMO_IDS.salesEmployeeId);
+    expect(rows.some((row) => row.domain === 'developer_customer_accounts')).toBe(false);
+  });
 });
