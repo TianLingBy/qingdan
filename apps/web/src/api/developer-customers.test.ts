@@ -241,4 +241,27 @@ describe('developer-customers API 接线', () => {
     expect(new Headers(calls[2]!.init.headers).get('If-Match')).toBe('"1"');
     expect(JSON.parse(String(calls[2]!.init.body))).toEqual({ status: '停用' });
   });
+
+  it('改名：客户/员工各打 PATCH name 端点，body 只有 name，If-Match 用目标当前版本', async () => {
+    const calls: Call[] = [];
+    const responses = [
+      { tenantId: TENANT_A, name: '改名客户', version: 4 },
+      { id: 'e1e1e1e1-1111-4111-8111-111111111111', tenantId: TENANT_A, name: '改名员工', phoneMasked: '189****0001', status: '在职', isOwner: false, version: 7 },
+    ];
+    const api = apiWith(async () => jsonResponse(responses[calls.length - 1]), calls);
+
+    await api.renameCustomer(TENANT_A, '改名客户', 3);
+    await api.renameEmployee(TENANT_A, 'e1e1e1e1-1111-4111-8111-111111111111', '改名员工', 6);
+
+    expect(new URL(calls[0]!.url, 'https://x').pathname).toBe(`/api/v1/developer/customers/${TENANT_A}/name`);
+    expect(new URL(calls[1]!.url, 'https://x').pathname).toBe(
+      `/api/v1/developer/customers/${TENANT_A}/employees/e1e1e1e1-1111-4111-8111-111111111111/name`,
+    );
+    for (const call of calls) {
+      expect(call.init.method).toBe('PATCH');
+      expect(JSON.parse(String(call.init.body))).toEqual({ name: call === calls[0] ? '改名客户' : '改名员工' });
+    }
+    expect(new Headers(calls[0]!.init.headers).get('If-Match')).toBe('"3"');
+    expect(new Headers(calls[1]!.init.headers).get('If-Match')).toBe('"6"');
+  });
 });

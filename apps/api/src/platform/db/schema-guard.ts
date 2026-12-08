@@ -106,6 +106,10 @@ export const REQUIRED_MIGRATIONS: readonly string[] = [
   // 缺这条不会 500，但会静默执行 00900 的旧语义——把同号上的换号验证码一起清掉，
   // 属于「不报错但做错事」，必须启动期就拦住（不能用旧语义跑新代码）。
   '20261208001100_tenant_status_login_scope.sql',
+  // #600 C1：开户持久化首位 owner 绑定 + 历史解析函数；缺列/函数时开户与改名失败。
+  '20261208001200_primary_owner_binding.sql',
+  // #600 C2：客户/员工改名固定函数与首位 owner 解析修正；缺函数时改名 500。
+  '20261208001300_rename_names.sql',
 ];
 
 export class SchemaOutOfDateError extends Error {

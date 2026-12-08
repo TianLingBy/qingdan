@@ -12,6 +12,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "test": "pnpm -r test",
+    "test:e2e:developer-login": "node tests/developer-login.e2e.mjs",
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
     "openapi": "pnpm -C packages/contracts openapi:build",

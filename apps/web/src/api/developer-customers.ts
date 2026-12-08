@@ -44,6 +44,11 @@ export function createDeveloperCustomersApi(client: ApiClient = apiClient) {
       return client.get<DeveloperIdentity>('/developer/auth/me');
     },
 
+    /** 退出独立开发者会话（HttpOnly Cookie）；不触碰员工会话。 */
+    logout() {
+      return client.post<{ ok: true }>('/developer/auth/logout', {});
+    },
+
     /** 目录：按 tenantId 稳定分组的分页列表；owners 全量（可为空数组）。 */
     listCustomers(query: DeveloperCustomerDirectoryQuery = {}) {
       return client.get<DeveloperCustomerDirectoryPage>('/developer/customers', {
@@ -84,6 +89,24 @@ export function createDeveloperCustomersApi(client: ApiClient = apiClient) {
       return client.patch<DeveloperCustomerEmployee>(
         `/developer/customers/${encodeURIComponent(tenantId)}/employees/${encodeURIComponent(employeeId)}/status`,
         input,
+        { headers: strongETag(version) },
+      );
+    },
+
+    /** 改客户姓名：共享原 `developer_tenants.update`，body 只有 name，强 If-Match。 */
+    renameCustomer(tenantId: string, name: string, version: number) {
+      return client.patch<{ tenantId: string; name: string; version: number }>(
+        `/developer/customers/${encodeURIComponent(tenantId)}/name`,
+        { name },
+        { headers: strongETag(version) },
+      );
+    },
+
+    /** 改普通员工本人姓名：共享原 `developer_customer_accounts.update`，body 只有 name。 */
+    renameEmployee(tenantId: string, employeeId: string, name: string, version: number) {
+      return client.patch<DeveloperCustomerEmployee>(
+        `/developer/customers/${encodeURIComponent(tenantId)}/employees/${encodeURIComponent(employeeId)}/name`,
+        { name },
         { headers: strongETag(version) },
       );
     },

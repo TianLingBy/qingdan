@@ -125,6 +125,16 @@ jobs:
           DATABASE_URL="$QINGDAN_TENANT_LIFECYCLE_TEST_DB" pnpm -C apps/api migrate
           node tests/developer-tenant-lifecycle-pg.mjs
 
+      - name: 开发者改名与撤权（独立 PostgreSQL 18 数据库，app/writer/ops 身份）
+        shell: bash
+        run: |
+          psql "$QINGDAN_TEST_DB" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE qingdan_developer_closeout_ci'
+          export QINGDAN_DEVELOPER_CLOSEOUT_TEST_DB="${QINGDAN_TEST_DB%/*}/qingdan_developer_closeout_ci"
+          pnpm -C packages/contracts build
+          pnpm -C apps/api build
+          DATABASE_URL="$QINGDAN_DEVELOPER_CLOSEOUT_TEST_DB" pnpm -C apps/api migrate
+          node tests/developer-closeout-pg.mjs
+
       - name: 轻单客户新建员工（独立 PostgreSQL 18 数据库，应用角色 qingdan_app）
         shell: bash
         run: |
@@ -192,6 +202,10 @@ jobs:
       - name: 构建 workspace 包
         timeout-minutes: 10
         run: pnpm -r build
+
+      - name: 开发者登录/改名真实交互（本机 Chromium，拦截 API 无真实短信）
+        timeout-minutes: 5
+        run: node tests/developer-login.e2e.mjs
 
       - name: 迁移真实 PostgreSQL
         timeout-minutes: 5

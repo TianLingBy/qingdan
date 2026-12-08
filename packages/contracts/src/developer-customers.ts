@@ -192,6 +192,25 @@ export const DeveloperTenantStatusSchema = z
   .strict();
 export type DeveloperTenantStatus = z.infer<typeof DeveloperTenantStatusSchema>;
 
+/**
+ * 改名入参：只允许一个 `name`（trim 后 1..64）；版本走强 If-Match，不在 body 里重复。
+ * 客户改名会同步首位 owner 的姓名；普通员工改名只改那一名非 owner。
+ */
+export const DeveloperCustomerNameInputSchema = z
+  .object({ name: z.string().trim().min(1).max(64) })
+  .strict();
+export type DeveloperCustomerNameInput = z.infer<typeof DeveloperCustomerNameInputSchema>;
+
+/** 客户改名响应：只回 tenant 的姓名与版本（首位 owner 同事务改名，不单独回）。 */
+export const DeveloperCustomerNameSchema = z
+  .object({
+    tenantId: z.string().uuid(),
+    name: z.string().min(1).max(64),
+    version: z.number().int().positive(),
+  })
+  .strict();
+export type DeveloperCustomerName = z.infer<typeof DeveloperCustomerNameSchema>;
+
 const developerCustomerRoute = {
   module: 'developer' as const,
   domain: 'developer_customer_accounts' as const,
@@ -269,5 +288,30 @@ export const DEVELOPER_CUSTOMER_ROUTES: readonly RouteDef[] = [
     audit: { kind: 'write' },
     request: { body: DeveloperCustomerCreateInputSchema },
     response: { status: 201, schema: DeveloperCustomerCreatedSchema },
+  }),
+  defineRoute({
+    ...developerCustomerRoute,
+    operationId: 'developer_tenants.customer.rename',
+    method: 'PATCH',
+    path: '/api/v1/developer/customers/{tenantId}/name',
+    domain: 'developer_tenants',
+    action: 'update',
+    summary: '改客户姓名（与首位 owner 姓名同事务；沿用 developer_tenants.update；强 If-Match）',
+    audit: { kind: 'write' },
+    requiresIfMatch: true,
+    request: { body: DeveloperCustomerNameInputSchema },
+    response: { status: 200, schema: DeveloperCustomerNameSchema },
+  }),
+  defineRoute({
+    ...developerCustomerRoute,
+    operationId: 'developer_customer_accounts.employee.rename',
+    method: 'PATCH',
+    path: '/api/v1/developer/customers/{tenantId}/employees/{employeeId}/name',
+    action: 'update',
+    summary: '改该户普通员工姓名（仅非 owner；沿用 developer_customer_accounts.update；强 If-Match）',
+    audit: { kind: 'write' },
+    requiresIfMatch: true,
+    request: { body: DeveloperCustomerNameInputSchema },
+    response: { status: 200, schema: DeveloperCustomerEmployeeSchema },
   }),
 ];

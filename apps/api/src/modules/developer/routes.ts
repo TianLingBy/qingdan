@@ -2,6 +2,7 @@ import {
   AdminAccountCreateInputSchema, AdminAccountStatusInputSchema, AppError,
   DeveloperCustomerDirectoryQuerySchema, DeveloperCustomerEmployeeListQuerySchema,
   DeveloperCustomerEmployeeStatusInputSchema, DeveloperTenantStatusInputSchema,
+  DeveloperCustomerNameInputSchema,
   PageQuerySchema, ROUTES, etagOf, routesOfModule,
 } from '@qingdan/contracts';
 import type { FastifyInstance } from 'fastify';
@@ -13,6 +14,7 @@ import type { SmsSender } from '../../platform/sms/tencent.js';
 import { auditDeveloper, createAdminAccount, listAdminAccounts, setAdminAccountStatus } from './accounts.js';
 import { getAdminMe, loginAdmin, logoutAdmin, requireAdminScope, sendAdminCode } from './auth.js';
 import { createCustomerAccount } from './customer-create.js';
+import { renameCustomer, renameCustomerEmployee } from './customer-rename.js';
 import { setCustomerEmployeeStatus } from './customer-employee-status.js';
 import { CustomerEmployeeCreateInputSchema, createCustomerEmployee } from './customer-employee-create.js';
 import { listCustomerEmployeeOptions } from './customer-employee-options.js';
@@ -99,6 +101,8 @@ export function registerDeveloperRoutes(app: FastifyInstance, options: {config: 
       'developer_customer_accounts.employee.options': 'tenant',
       'developer_tenants.customer.create': 'tenant',
       'developer_tenants.customer.status': 'tenant',
+      'developer_tenants.customer.rename': 'tenant',
+      'developer_customer_accounts.employee.rename': 'employee',
     },
     handlers: {
       'api_integration.admin_auth.code': ({ request, reply }) => sendAdminCode({ database, config, smsSender, request, reply }),
@@ -204,6 +208,37 @@ export function registerDeveloperRoutes(app: FastifyInstance, options: {config: 
         const version = expectedVersion(ctx.request.headers['if-match']);
         const { status } = validate(DeveloperTenantStatusInputSchema, ctx.request.body);
         const row = await setTenantStatus(db, ctx.app.tenantWriteDatabase, ctx.request, tenantId, version, { status });
+        ctx.reply.header('ETag', etagOf(row.version));
+        return row;
+      },
+      'developer_tenants.customer.rename': async (ctx) => {
+        const db = ctx.app.database;
+        if (!db) throw new AppError('NOT_IMPLEMENTED', '开发者客户账号数据库未配置');
+        const { tenantId } = validate(z.object({ tenantId: z.string().uuid() }), ctx.request.params);
+        const version = expectedVersion(ctx.request.headers['if-match']);
+        const body = validate(DeveloperCustomerNameInputSchema, ctx.request.body);
+        const row = await renameCustomer(db, ctx.app.tenantWriteDatabase, ctx.request, tenantId, version, body);
+        ctx.reply.header('ETag', etagOf(row.version));
+        return row;
+      },
+      'developer_customer_accounts.employee.rename': async (ctx) => {
+        const db = ctx.app.database;
+        if (!db) throw new AppError('NOT_IMPLEMENTED', '开发者客户账号数据库未配置');
+        const { tenantId, employeeId } = validate(
+          z.object({ tenantId: z.string().uuid(), employeeId: z.string().uuid() }),
+          ctx.request.params,
+        );
+        const version = expectedVersion(ctx.request.headers['if-match']);
+        const body = validate(DeveloperCustomerNameInputSchema, ctx.request.body);
+        const row = await renameCustomerEmployee(
+          db,
+          ctx.app.tenantWriteDatabase,
+          ctx.request,
+          tenantId,
+          employeeId,
+          version,
+          body,
+        );
         ctx.reply.header('ETag', etagOf(row.version));
         return row;
       },

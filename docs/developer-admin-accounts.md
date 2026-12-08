@@ -17,10 +17,22 @@
 
 ## 客户账号目录（#600）：部署前检查
 
-这里的「客户」是使用轻单的单位，不是客户自己的往来单位，也不是上面的后台人员名册。在 `/developer/customers` 开户时只填**客户姓名、公司名称、手机号**；同一个姓名用于目录名称和首位主账号。已有客户不随表单调整改名。
+这里的「客户」是使用轻单的单位，不是客户自己的往来单位，也不是上面的后台人员名册。在 `/developer/customers` 开户时只填**客户姓名、公司名称、手机号**；同一个姓名用于目录名称和首位主账号。开户表单不承担改写既有客户；改名走独立的两个 PATCH（都要求强 `If-Match`，成功 200 + 新 ETag）：
+
+- `PATCH /api/v1/developer/customers/{tenantId}/name`，body `{ "name": "…" }`，权限 `developer_tenants.update`（与整户暂停/恢复同一授权）。**客户名与首位 owner 姓名在同一事务同步改**，公司名/手机号/状态/授权/其他员工不动；响应 `{ tenantId, name, version }`。
+- `PATCH /api/v1/developer/customers/{tenantId}/employees/{employeeId}/name`，body `{ "name": "…" }`，权限 `developer_customer_accounts.update`（与个人停用同一授权）。**只允许非 owner**，跨户 id 一律 404，owner（含首位/其他 owner）不能走这条；响应复用目录员工实体。
+- 两项授权不互授、不新增 scope：能停整户才改客户名，能停员工才改普通员工名。姓名 trim 后 1..64；缺 If-Match 428、旧版本 409、无权 403、无可信首位 owner 证据 409 并整笔回滚。
 
 - 应用仍通过 `DATABASE_URL` 处理普通请求。整户开户和停用、恢复另外需要 `DEVELOPER_TENANT_WRITE_DATABASE_URL`：使用单独的最小权限连接身份，只赋予执行固定整户函数所需的 `qingdan_tenant_writer` 角色。它不是迁移账号；不要使用 `ADMIN_OPS_DATABASE_URL` 或让普通应用连接继承该角色。未配置专用连接时，整户写入不可用，不会回退到普通连接。
-- 数据库身份不代替开发者本人授权：`developer_tenants.create/update` 控制开户和整户状态；`developer_customer_accounts.read/create/update` 控制目录和员工账号。上文名册 CLI 的 `grant` **只改名册授权**，不能用来授予这些权限。
+- 数据库身份不代替开发者本人授权：`developer_tenants.create/update` 控制开户和整户状态；`developer_customer_accounts.read/create/update` 控制目录和员工账号。五项独立域只能通过受控运维 CLI 授予/撤销，不能用旧 `grant` 或任何 HTTP 端点授予：
+
+  ```sh
+  # 授予（撤销时把 granted 改成 false）
+  echo '{"op":"grant-scope","id":"<admin_account id>","scope":"developer_customer_accounts.read","granted":true}' \
+    | ADMIN_OPS_DATABASE_URL=... node apps/api/dist/modules/developer/accounts-ops.js
+  ```
+
+  白名单固定为 `developer_customer_accounts.read|create|update` 与 `developer_tenants.create|update` 五项；CLI 只映射固定列，不接受列名/SQL 片段，未知 scope 或多余字段直接拒绝。旧 `op: grant` + `action: create|update` 仍然兼容，但它只改 `api_integration` 名册授权、不会授予上述五项，也不会被上述五项影响。撤销在**下一次请求**生效（权限每请求现算），不需要重新登录；其他四项/其他人不受影响。审计只记录操作者、账号 id 与授权项，不写手机号或凭据。运维连接必须是专用高权限身份：共享应用角色对授权列没有 UPDATE 权限，尝试会被数据库拒绝。没有在线自助授权、没有默认升级，也不要走前端页面。
 - 先运行数据库迁移，再启动 API。须包含 `20261208001100_tenant_status_login_scope.sql`：旧版本整户停用可能一并作废换号流程中的验证码。验收时用两家虚构客户，确认整户恢复后旧登录仍无效、单独停用的员工仍不能登录，另一家客户不受影响。不要用正式账号做停用演练。
 
 ## 验证码记录清理（留存）

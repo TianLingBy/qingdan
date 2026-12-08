@@ -11307,6 +11307,167 @@ paths:
               required:
                 - status
               additionalProperties: false
+  /api/v1/developer/customers/{tenantId}/name:
+    patch:
+      operationId: developer_tenants.customer.rename
+      summary: 改客户姓名（与首位 owner 姓名同事务；沿用 developer_tenants.update；强 If-Match）
+      tags:
+        - developer_tenants
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenantId:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  name:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                  version:
+                    type: integer
+                    exclusiveMinimum: 0
+                    maximum: 9007199254740991
+                required:
+                  - tenantId
+                  - name
+                  - version
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_tenants.update
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_tenants_customer_rename
+      x-requires-if-match: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+              required:
+                - name
+              additionalProperties: false
+  /api/v1/developer/customers/{tenantId}/employees/{employeeId}/name:
+    patch:
+      operationId: developer_customer_accounts.employee.rename
+      summary: 改该户普通员工姓名（仅非 owner；沿用 developer_customer_accounts.update；强 If-Match）
+      tags:
+        - developer_customer_accounts
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: employeeId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  tenantId:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  name:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                  phoneMasked:
+                    type: string
+                    pattern: ^1\d{2}\*{4}\d{4}$
+                  status:
+                    type: string
+                    enum:
+                      - 在职
+                      - 停用
+                  isOwner:
+                    type: boolean
+                  version:
+                    type: integer
+                    exclusiveMinimum: 0
+                    maximum: 9007199254740991
+                required:
+                  - id
+                  - tenantId
+                  - name
+                  - phoneMasked
+                  - status
+                  - isOwner
+                  - version
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_customer_accounts.update
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_customer_accounts_employee_rename
+      x-requires-if-match: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+              required:
+                - name
+              additionalProperties: false
   /api/v1/developer/customers/{tenantId}/employee-options:
     get:
       operationId: developer_customer_accounts.employee.options
