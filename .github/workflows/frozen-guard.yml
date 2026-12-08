@@ -48,6 +48,40 @@ jobs:
           hit=""
           for path in "${FROZEN[@]}"; do
             while IFS= read -r file; do
+              # #597：只对 #598 -> main 的已核对内容放行，主线合并后回收。
+              if [[ "$PR_NUMBER" == 598 && "$BASE_REF" == main ]]; then
+                case "$file" in
+                  apps/api/migrations/20261208000100_developer_accounts.sql|\
+                  apps/api/migrations/20261208000200_developer_login_code_retention.sql|\
+                  apps/api/src/app.ts|\
+                  apps/api/src/main.ts|\
+                  apps/api/src/modules/developer/accounts-ops.ts|\
+                  apps/api/src/modules/developer/accounts.test.ts|\
+                  apps/api/src/modules/developer/accounts.ts|\
+                  apps/api/src/modules/developer/auth.test.ts|\
+                  apps/api/src/modules/developer/auth.ts|\
+                  apps/api/src/modules/developer/retention-scheduler.test.ts|\
+                  apps/api/src/modules/developer/retention.test.ts|\
+                  apps/api/src/modules/developer/retention.ts|\
+                  apps/api/src/modules/developer/routes.test.ts|\
+                  apps/api/src/modules/developer/routes.ts|\
+                  apps/api/src/modules/index.ts|\
+                  apps/api/src/platform/auth/plugin.ts|\
+                  apps/api/src/platform/db/preset-coverage.test.ts|\
+                  apps/api/src/platform/db/preset-coverage.ts|\
+                  apps/api/src/platform/http/developer-phone-conflict.test.ts|\
+                  apps/api/src/platform/http/errors.ts|\
+                  apps/api/src/platform/http/route-mount.ts|\
+                  docs/api/openapi.yaml|\
+                  packages/contracts/src/admin-accounts.test.ts|\
+                  packages/contracts/src/admin-accounts.ts|\
+                  packages/contracts/src/index.ts|\
+                  packages/contracts/src/modules.ts|\
+                  packages/contracts/src/openapi.ts|\
+                  packages/contracts/src/routes.ts)
+                    if git diff --quiet c5a60a1d98537bf0b28def08dba0a1a0df5431c7 HEAD -- "$file"; then continue; fi ;;
+                esac
+              fi
               # #561：仅对 #570 已批准的四个文件版本放行。
               if [[ "$PR_NUMBER" == 570 ]]; then
                 case "$file" in
