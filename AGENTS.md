@@ -49,6 +49,18 @@
 - 分工不变：DSH 仍负责具体干活（代码、文档、通知、验收），但「谁做什么、做到哪了」一律以 GitHub 为准。**不要把任务状态快照写进本文件**——过期快照只会误导。
 - 派活纪律：代码活 → `conductor_dispatch(agent:"claude-code")`（拆到 180s 内），杂项/文档 → Codex，DSH 只做拆解、验收、提交与汇报；不替队友写他们模块的业务代码（2026-11-07 越界代做教训）。
 
+## GitHub 主仓与 Gitee 只读镜像红线（2026-12-08 用户拍板）
+
+- **唯一主仓**：`origin`（`https://github.com/TianLingBy/qingdan.git`）是唯一协作与开发主仓库；Gitee（`https://gitee.com/itslabgithubex/lightorder.git`）仅作 `main` 的只读镜像备份，由 `.github/workflows/mirror-gitee.yml`（使用仓库 Secrets `GITEE_USERNAME` / `GITEE_TOKEN`）在每次合入 `main` 后自动快进同步。团队成员与各 agent 正常提 PR 仍只走 GitHub `origin`，无需配置 Gitee 账号。
+- **禁止改动或替换 `origin`**：任何 agent 不得修改 `origin` 地址，也不得给 `origin` 配置双 `pushurl`（防止一端失败卡死 GitHub 主流程）。
+- **禁止私自向 Gitee 推开发分支或强推**：不得把临时分支、`feat/*` / `fix/*` 或未提交改动推到 Gitee，也不得擅自 `--force` 覆盖 Gitee `main`。
+- **仅允许的无副作用手动补推**（仅当用户明确要求临时同步 `main` 时使用，不改 `.git/config`、不切工作区）：先 `git fetch origin main`，再执行 `git push https://gitee.com/itslabgithubex/lightorder.git FETCH_HEAD:refs/heads/main`。
+
+## 并发 worktree 隔离与不越权合入纪律（2026-12-08 用户拍板）
+
+- **共享对象库隔离**：多个 agent / worktree 共享同一 `.git` 对象库时，禁止在别人占用的工作区或主工作区执行 `checkout`、`commit`、`reset` 或 `git gc --prune=now`；跨分支独立变更须基于 `origin/main` 另建临时 worktree 操作，完成后清理。
+- **不越权合入超出当前授权的 PR**：任何 agent 不得擅自代合超出当前任务授权范围的 PR（尤其是涉及外部仓库同步、CI 护栏或冻结清单变更的 PR），也不得擅自开启自动合并；若因分支保护 `strict: true` 需与其他批次排队合并，须先协调或待负责人确认合并顺序后再处理，不得抢跑合入。
+
 ## 项目内真源文档
 
 - 团队计划与分工：`docs/TEAM-PLAN.md`
