@@ -2,6 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../api/query';
+import { authKeys } from '../auth/auth-api';
 import type { EmployeeSummary, MeResult } from '../../api/platform';
 import { companyDirectoryQueryKey } from '../../lib/company-directory';
 import { EmployeesPage, visibleEmployees } from './EmployeesPage';
@@ -65,7 +66,7 @@ function render(input: {
 }): string {
   const client = createQueryClient();
   const companyIds = input.companyIds ?? [C1, C2];
-  client.setQueryData(['me'], {
+  client.setQueryData(authKeys.me, {
     employeeId: 'e1',
     tenantId: 't1',
     displayName: '张明',

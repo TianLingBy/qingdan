@@ -28,10 +28,19 @@ export function stocktakeKind(value: string): StocktakeKind {
   return trimmed.startsWith('-') ? 'decrease' : 'increase';
 }
 
+/** 设计稿盘点单号：I-YYMM-NN；接口完整单号保留在 title 中。 */
+export function displayStocktakeNo(value: string): string {
+  const trimmed = value.trim();
+  if (/^I-\d{4}-\d{2,}$/i.test(trimmed)) return trimmed.toUpperCase();
+  const matched = /^I-\d{4}-(\d{4})(\d{2})\d{2}-(\d{1,4})$/i.exec(trimmed);
+  if (!matched) return trimmed;
+  const sequence = String(Number(matched[3])).padStart(2, '0');
+  return `I-${matched[1]!.slice(-2)}${matched[2]}-${sequence}`;
+}
+
 export interface StocktakesPageViewProps {
   readonly state: ListState;
   readonly items: readonly Stocktake[];
-  readonly counts: Readonly<Record<StocktakeStatusFilter, number>>;
   readonly status: StocktakeStatusFilter;
   readonly keyword: string;
   readonly companyLabel: (id: string | null) => string;
@@ -131,7 +140,9 @@ function StocktakeRows({
             style={{ '--i': index } as CSSProperties}
           >
             <td className="mono">
-              <b>{item.stocktakeNo}</b>
+              <b title={item.stocktakeNo}>
+                {displayStocktakeNo(item.stocktakeNo)}
+              </b>
             </td>
             <td>
               {kind === 'none' ? (
@@ -264,11 +275,7 @@ function StocktakeRows({
               网络波动或服务暂不可用，已保留你的筛选条件。
             </p>
             <div className="st-actions">
-              <button
-                type="button"
-                className="btn pri btn-p"
-                onClick={onRetry}
-              >
+              <button type="button" className="btn pri btn-p" onClick={onRetry}>
                 <Icon name="refresh" className="ic" />
                 重试
               </button>
@@ -283,7 +290,6 @@ function StocktakeRows({
 export function StocktakesPageView({
   state,
   items,
-  counts,
   status,
   keyword,
   companyLabel,
@@ -318,8 +324,9 @@ export function StocktakesPageView({
         <div>
           <h1>盘点</h1>
           <p>
-            盘盈 / 盘亏分别建单（`/stocktakes/increases` · `/stocktakes/decreases`），审批通过后追加
-            I 单流水，不直接改批次数量（D47 / D67）；驳回必须写原因。
+            盘盈 / 盘亏分别建单（`/stocktakes/increases` ·
+            `/stocktakes/decreases`），审批通过后追加 I
+            单流水，不直接改批次数量（D47 / D67）；驳回必须写原因。
           </p>
         </div>
         <div className="acts">
@@ -369,7 +376,6 @@ export function StocktakesPageView({
                 onClick={() => onStatusChange(chip.value)}
               >
                 {chip.label}
-                <b>{counts[chip.value] ?? 0}</b>
               </button>
             ))}
           </div>
@@ -411,7 +417,7 @@ export function StocktakesPageView({
                   items={items}
                   companyLabel={companyLabel}
                   productNameByBatchId={productNameByBatchId}
-              unitByBatchId={unitByBatchId}
+                  unitByBatchId={unitByBatchId}
                   canApprove={canApprove}
                   busyId={busyId}
                   hasFilters={hasFilters}
@@ -425,7 +431,9 @@ export function StocktakesPageView({
               </table>
             </div>
             <div className="tf">
-              <span>共 {items.length} 条 · 批准后才追加 I 单流水；驳回必须写原因</span>
+              <span>
+                本批 {items.length} 条 · 批准后才追加 I 单流水；驳回必须写原因
+              </span>
               <div className="pager" aria-label="盘点单分批翻页">
                 <button
                   type="button"
@@ -474,7 +482,9 @@ export function StocktakesPageView({
                   className="per"
                   aria-label="每批条数"
                   value={pageSize}
-                  onChange={(event) => onPageSizeChange(Number(event.target.value))}
+                  onChange={(event) =>
+                    onPageSizeChange(Number(event.target.value))
+                  }
                 >
                   <option value={10}>10 条/页</option>
                   <option value={20}>20 条/页</option>
@@ -526,7 +536,10 @@ export function StocktakeCreateDialog({
   return createPortal(
     <>
       <div className="mask on" onClick={onClose} aria-hidden="true" />
-      <div className="modal on" aria-label={`发起${increase ? '盘盈' : '盘亏'}单`}>
+      <div
+        className="modal on"
+        aria-label={`发起${increase ? '盘盈' : '盘亏'}单`}
+      >
         <h3>发起{increase ? '盘盈' : '盘亏'}单</h3>
         <p>
           {increase ? (
@@ -641,8 +654,7 @@ export function StocktakeRejectDialog({
         <p>
           驳回不动库存、不写流水；原因必填（后端{' '}
           <span className="mono">{'/stocktakes/{id}/reject'}</span>{' '}
-          要求带原因，权限{' '}
-          <span className="mono">stocktake.approve</span>）。
+          要求带原因，权限 <span className="mono">stocktake.approve</span>）。
         </p>
         <div className="fm">
           <label className="w">

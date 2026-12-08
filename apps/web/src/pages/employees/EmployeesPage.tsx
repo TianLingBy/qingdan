@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { fetchEmployees, fetchMe, fetchPositions, type EmployeeSummary } from '../../api/platform';
 import { describeListError } from '../../components/ListStates';
+import { authKeys } from '../auth/auth-api';
 import { useCompanyDirectory } from '../../layouts/company-switcher';
 import { allows } from '../../lib/access';
 import { resolveListState } from '../../lib/list-state';
@@ -94,7 +95,7 @@ export function EmployeesPage() {
       }),
   });
   const meQuery = useQuery({
-    queryKey: ['me'],
+    queryKey: authKeys.me,
     queryFn: fetchMe,
   });
   // 岗位目录（已上线）：既用于覆盖面板的基线列，也用于工具条上的岗位筛选。

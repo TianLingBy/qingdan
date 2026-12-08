@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../api/query';
 import {
+  displayStocktakeNo,
   formatStocktakeDifference,
   stocktakeKind,
   StocktakesPageView,
@@ -20,6 +21,7 @@ import {
   flowDeltaText,
   flowDirection,
   flowMatchesKeyword,
+  collectCursorPages,
   InventoryFlowsPage,
   InventoryFlowsPageView,
   inventoryFlowsCsv,
@@ -33,10 +35,7 @@ import {
 } from './InventoryPage';
 import { inventoryQueryKeys } from './inventory-api';
 import { displayBatchNo } from './inventory-ui';
-import {
-  StocktakesPage,
-  stocktakeCountsQueryKey,
-} from './StocktakesPage';
+import { StocktakesPage } from './StocktakesPage';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const BATCH_ID = '00000000-0000-4000-8000-000000000002';
@@ -225,6 +224,8 @@ describe('库存数量页（#143）', () => {
     expect(html).toContain('低库存预警');
     expect(html).toContain('有在途');
     expect(html).toContain('有占用');
+    expect(html).not.toContain('全部<b>');
+    expect(html).not.toContain('低库存预警</span><b>');
     expect(html).toContain('<span class="rowacts">');
     expect(html).toContain('aria-label="库存构成图例"');
     expect(html).toContain('background:var(--ink-3)');
@@ -380,7 +381,9 @@ describe('库存数量页（#143）', () => {
       });
     });
 
-    expect(html).toContain('<button type="button" class="on" aria-current="page">1</button>');
+    expect(html).toContain(
+      '<button type="button" class="on" aria-current="page">1</button>',
+    );
   });
 });
 
@@ -408,13 +411,11 @@ describe('库存流水页（#143）', () => {
     expect(html).toContain('E');
     expect(html).toContain('SALE-0007');
     expect(html).toContain('PURCHASE-0003');
-    expect(html).toContain('共 2 条');
+    expect(html).toContain('本批 2 条');
     expect(html).not.toContain('<th>金额</th>');
     expect(html).not.toContain('锁定 / 调整');
     expect(html).toContain('导出');
-    expect(html).toContain(
-      '需要 inventory_flow.export 权限',
-    );
+    expect(html).toContain('需要 inventory_flow.export 权限');
   });
 
   it('搜索、全部/入库/出库与只追加提示按设计稿常驻', () => {
@@ -434,9 +435,9 @@ describe('库存流水页（#143）', () => {
 
     expect(html).toContain('class="field"');
     expect(html).toContain('class="chips"');
-    expect(html).toContain('全部<b>2</b>');
-    expect(html).toContain('入库<b>1</b>');
-    expect(html).toContain('出库<b>1</b>');
+    expect(html).not.toContain('全部<b>');
+    expect(html).not.toContain('入库<b>');
+    expect(html).not.toContain('出库<b>');
     expect(html).toContain('ftype in');
     expect(html).toContain('ftype out');
     expect(html).toContain('只追加，不允许改历史流水');
@@ -444,9 +445,7 @@ describe('库存流水页（#143）', () => {
   });
 
   it('来源单据按类型接到原单深链，未知类型不伪造链接', () => {
-    expect(sourceDocHref('E', 'SALE-0007')).toBe(
-      '/sales-orders?id=SALE-0007',
-    );
+    expect(sourceDocHref('E', 'SALE-0007')).toBe('/sales-orders?id=SALE-0007');
     expect(sourceDocHref('A', 'PURCHASE-0003')).toBe(
       '/purchase-orders?id=PURCHASE-0003',
     );
@@ -494,18 +493,17 @@ describe('库存流水页（#143）', () => {
         rows={[FLOW]}
         batchNoById={new Map([[BATCH_ID, 'P-0001']])}
         unitByBatchId={new Map([[BATCH_ID, '箱']])}
-        sourceDocNoById={
-          new Map([[`E:${FLOW.sourceDocId}`, 'E-2611-0007']])
-        }
+        sourceDocNoById={new Map([[`E:${FLOW.sourceDocId}`, 'E-2611-0007']])}
         employeeLabel={() => '仓管'}
         keyword=""
         direction="all"
-        counts={{ all: 1, in: 0, out: 1 }}
+        batchLabel="P-0001"
         canExport
         pageIndex={0}
         hasNext={false}
         onKeywordChange={() => {}}
         onDirectionChange={() => {}}
+        onClearBatchFilter={() => {}}
         onExport={() => {}}
         onPrevious={() => {}}
         onNext={() => {}}
@@ -516,12 +514,10 @@ describe('库存流水页（#143）', () => {
 
     expect(html).toContain('E-2611-0007');
     expect(html).toContain('−3 箱');
-    expect(html).toContain(
-      'title="打开来源单据 · E · SALE-0007"',
-    );
-    expect(html).toContain(
-      'href="/sales-orders?id=SALE-0007"',
-    );
+    expect(html).toContain('批次 P-0001');
+    expect(html).toContain('本批 1 条');
+    expect(html).toContain('title="打开来源单据 · E · SALE-0007"');
+    expect(html).toContain('href="/sales-orders?id=SALE-0007"');
   });
 
   it('CSV 使用当前行列与单位，来源单据保持设计稿格式', () => {
@@ -630,8 +626,58 @@ describe('库存流水页（#143）', () => {
     expect(flowDirection('5')).toBe('in');
     expect(flowDirection('0.000000')).toBe('zero');
     expect(flowMatchesKeyword(FLOW, 'SALE-0007', null, '仓管')).toBe(true);
+    expect(
+      flowMatchesKeyword(
+        FLOW,
+        sourceDocLabel(
+          FLOW.sourceDocType,
+          FLOW.sourceDocId,
+          undefined,
+          FLOW.occurredAt,
+        ),
+        null,
+        '仓管',
+      ),
+    ).toBe(true);
+    expect(flowMatchesKeyword(FLOW, 'P-0001', 'P-0001', '仓管')).toBe(true);
+    expect(
+      flowMatchesKeyword(
+        FLOW,
+        BATCH.batchNo,
+        'P-0001',
+        '仓管',
+        null,
+        BATCH.batchNo,
+      ),
+    ).toBe(true);
+    expect(
+      flowMatchesKeyword(FLOW, 'E-2612-0002', null, '仓管', 'E-2612-0002'),
+    ).toBe(true);
     expect(flowMatchesKeyword(FLOW, '仓管', null, '仓管')).toBe(true);
     expect(flowMatchesKeyword(FLOW, '不存在', null, '仓管')).toBe(false);
+  });
+
+  it('导出会遍历全部游标页，并拒绝重复游标', async () => {
+    const pages = new Map<
+      string | null,
+      { items: number[]; nextCursor: string | null }
+    >([
+      [null, { items: [1, 2], nextCursor: 'page-2' }],
+      ['page-2', { items: [3], nextCursor: null }],
+    ]);
+
+    await expect(
+      collectCursorPages((cursor) => Promise.resolve(pages.get(cursor)!)),
+    ).resolves.toEqual([1, 2, 3]);
+
+    await expect(
+      collectCursorPages((cursor) =>
+        Promise.resolve({
+          items: [cursor === null ? 1 : 2],
+          nextCursor: 'same-cursor',
+        }),
+      ),
+    ).rejects.toThrow('分页游标重复');
   });
 });
 
@@ -672,10 +718,6 @@ describe('盘点页（#143）', () => {
         }),
         { items: [STOCKTAKE], nextCursor: null },
       );
-      client.setQueryData(stocktakeCountsQueryKey(''), {
-        items: [STOCKTAKE],
-        nextCursor: null,
-      });
     });
 
     expect(html).toContain('class="ph"');
@@ -684,8 +726,10 @@ describe('盘点页（#143）', () => {
     expect(html).toContain('盘亏单');
     expect(html).toContain('class="field"');
     expect(html).toContain('class="chips"');
+    expect(html).not.toContain('全部<b>');
+    expect(html).not.toContain('待审批<b>');
     expect(html).toContain('盘点');
-    expect(html).toContain(STOCKTAKE.stocktakeNo);
+    expect(html).toContain('<b title="I-0001-20261110-0001">I-2611-01</b>');
     expect(html).toContain('待审批');
     expect(html).toContain('<span class="st warn">待审批</span>');
     expect(html).toContain('烘焙坚果礼盒');
@@ -700,7 +744,8 @@ describe('盘点页（#143）', () => {
       '说明',
       '操作',
     ]) {
-      const align = heading === '差异' || heading === '操作' ? ' class="r"' : '';
+      const align =
+        heading === '差异' || heading === '操作' ? ' class="r"' : '';
       expect(html).toContain(`<th${align}>${heading}</th>`);
     }
     expect(html).toContain('驳回');
@@ -718,12 +763,17 @@ describe('盘点页（#143）', () => {
     expect(stocktakeKind('0.000000')).toBe('none');
   });
 
+  it('盘点单号按设计稿显示为 I-YYMM-NN，完整单号只放 title', () => {
+    expect(displayStocktakeNo('I-0001-20261206-0003')).toBe('I-2612-03');
+    expect(displayStocktakeNo('I-2611-01')).toBe('I-2611-01');
+    expect(displayStocktakeNo('CUSTOM-STOCKTAKE')).toBe('CUSTOM-STOCKTAKE');
+  });
+
   it('盘盈、盘亏、批准三个权限点分别控制按钮状态', () => {
     const html = renderToStaticMarkup(
       <StocktakesPageView
         state="filled"
         items={[STOCKTAKE]}
-        counts={{ '': 1, 待审批: 1, 已批准: 0, 已驳回: 0 }}
         status=""
         keyword=""
         companyLabel={() => '演示公司'}

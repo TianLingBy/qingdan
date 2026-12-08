@@ -1,9 +1,30 @@
+# 生产入口（#559）：同一个 Caddy 既发前端静态文件，也把 /api/* 转给 API。
+#
 # 现在没有域名：SITE_ADDRESS 未设置时回落到 :80，先走 HTTP。
 # 有域名并完成备案后：在 .env 设 SITE_ADDRESS=qingdan.example.com，Caddy 自动申请证书并切到 443。
+#
+# 站点根目录 /srv 由 deploy/Dockerfile.caddy 在构建时从 apps/web/dist 拷入，
+# 不再依赖宿主机先 pnpm build 再挂载（那种做法一换机器就白屏）。
+#
+# 上游用变量是为了发布回退手册：deploy/writeguard/SWITCH-RUNBOOK.md 会把
+# QD_UPSTREAM 切到 write-guard:8080 来拦写请求，这里把变量名固定住，回退才不用改文件。
 
 {$SITE_ADDRESS::80} {
 	encode zstd gzip
-	reverse_proxy api:3000
+
+	# 只把 /api/* 转给 API。其余路径一律走静态文件，
+	# 否则前端路由 /companies 这类深链会被 API 当成 404。
+	handle /api/* {
+		reverse_proxy {$QD_UPSTREAM:api:3000}
+	}
+
+	handle {
+		root * /srv
+		# SPA 回退：刷新深链时磁盘上没有对应文件，回 index.html 交给前端路由。
+		try_files {path} /index.html
+		file_server
+	}
+
 	log {
 		output stdout
 	}
