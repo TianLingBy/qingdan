@@ -98,12 +98,17 @@ export interface ModalProps {
   readonly children: ReactNode;
   readonly actions?: ReactNode;
   readonly onClose?: () => void;
+  readonly onViewportCancel?: () => void;
+}
+
+function openInViewport(node: HTMLDialogElement | null) {
+  if (node && !node.open) node.showModal();
 }
 
 /** 模态：稿子结构 = .modal > h3 + p + 内容 + .acts。 */
-export function Modal({ title, subtitle, children, actions, onClose }: ModalProps) {
-  return (
-    <div className="modal on" role="dialog" aria-modal="true" aria-label={title}>
+export function Modal({ title, subtitle, children, actions, onClose, onViewportCancel }: ModalProps) {
+  const content = (
+    <>
       <h3>{title}</h3>
       {subtitle && <p>{subtitle}</p>}
       {children}
@@ -113,8 +118,13 @@ export function Modal({ title, subtitle, children, actions, onClose }: ModalProp
           ✕
         </button>
       )}
-    </div>
+    </>
   );
+  if (onViewportCancel) {
+    return <dialog ref={openInViewport} className="modal on viewport-form-modal" aria-label={title}
+      onCancel={(event) => { event.preventDefault(); onViewportCancel(); }}>{content}</dialog>;
+  }
+  return <div className="modal on" role="dialog" aria-modal="true" aria-label={title}>{content}</div>;
 }
 
 /** 模态底部按钮行（稿子 .modal .acts，右对齐）。 */

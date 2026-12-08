@@ -150,7 +150,7 @@ const patchName = (id, name, version) =>
   );
 
 const input = () => page.locator('input[name="company-name"]');
-const dialog = () => page.locator('[role="dialog"]').first();
+const dialog = () => page.getByRole('dialog', { name: '公司改名' });
 const dialogText = async () =>
   ((await dialog().textContent()) ?? '').replace(/\s+/g, ' ');
 

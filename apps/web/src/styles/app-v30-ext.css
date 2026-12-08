@@ -1117,6 +1117,14 @@ tr.click:focus-visible{outline:2px solid var(--v30-accent);outline-offset:-2px}
   color: var(--v30-ink);
 }
 
+.inv-company {
+  display: block;
+  max-width: 15ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .inv-keeper {
   display: block;
   color: var(--v30-ink-3);
@@ -1673,3 +1681,5 @@ html[data-accent='violet']{--accent:#6d4fd1;--accent-rgb:109,79,209;--accent-lig
 /* 选中态：设置页的色块要能看出当前选的是哪一个（否则点了没反馈） */
 .sw button{position:relative}
 .sw button[aria-pressed='true']::after{content:'';position:absolute;inset:-3px;border-radius:inherit;border:2px solid var(--accent)}
+.modal.viewport-form-modal { inset: 0; margin: auto; translate: none; max-height: calc(100dvh - 32px); overflow: auto; color: var(--ink); }
+.viewport-form-modal::backdrop { background: rgba(15,14,10,.36); backdrop-filter: blur(3px); }
