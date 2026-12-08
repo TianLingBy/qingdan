@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { authKeys } from '../auth/auth-api';
 import { useState } from 'react';
 import type { ScopeMatrix } from '@qingdan/contracts';
 import {
@@ -10,6 +11,7 @@ import {
 import { fetchMe } from '../../api/platform';
 import { describeListError } from '../../components/ListStates';
 import { allows, type ScopeAction } from '../../lib/access';
+import { formatShanghaiDateTime } from '../../lib/date';
 import {
   canCreateAdminAccount,
   canEnterDeveloperConsole,
@@ -37,7 +39,7 @@ const EMPTY_FORM = { open: false, name: '', phone: '' };
 
 export function DeveloperConsolePage() {
   const queryClient = useQueryClient();
-  const meQuery = useQuery({ queryKey: ['me'], queryFn: fetchMe });
+  const meQuery = useQuery({ queryKey: authKeys.me, queryFn: fetchMe });
   const scope = meQuery.data?.scope as ScopeMatrix | undefined;
   // `/auth/me` 还没回来时先不判无权，免得首屏闪一下「没有权限」。
   const canRead = meQuery.data === undefined || canEnterDeveloperConsole(scope);
@@ -113,7 +115,7 @@ export function DeveloperConsolePage() {
       key: 'createdAt',
       title: '创建时间',
       mono: true,
-      render: (account) => account.createdAt.slice(0, 19).replace('T', ' '),
+      render: (account) => formatShanghaiDateTime(account.createdAt),
     },
     {
       key: 'acts',
