@@ -79,6 +79,10 @@ if (browserPath) {
 const context = await browser.newContext();
 let loggedIn = false;
 let force403 = false;
+// 可控延迟员工响应：复现「客户名已出现但员工仍在刷新」，避免用固定 sleep 掩盖。
+let employeeHold = false;
+let releaseEmployee = () => {};
+let employeeGate = Promise.resolve();
 const seen = [];
 const bad = [];
 
@@ -113,6 +117,7 @@ await context.route('**/api/**', async (route) => {
     return json(200, directoryBody());
   }
   if (url.pathname.endsWith('/employees') && request.method() === 'GET') {
+    if (employeeHold) await employeeGate;
     return json(200, employeesBody());
   }
   if (url.pathname.endsWith('/status-summary') && request.method() === 'GET') {
@@ -172,11 +177,26 @@ try {
   await page.getByRole('button', { name: '修改客户姓名' }).click();
   await page.getByText('同时更新首位主账号的姓名，公司名称不变。').waitFor();
   await page.getByRole('textbox', { name: '客户姓名', exact: true }).fill('改名客户');
+  // 改名成功会重置员工查询：先挂住员工响应，复现 CI 里「客户名已出现、员工仍在刷新」。
+  employeeHold = true;
+  employeeGate = new Promise((resolve) => {
+    releaseEmployee = resolve;
+  });
   await page.getByRole('button', { name: '确认改名' }).click();
   await page.getByText('改名客户').first().waitFor();
+  assert.equal(await page.getByRole('button', { name: '改名', exact: true }).count(), 0, '员工未就绪时不得出现行内入口');
 
-  assert.equal(await page.getByRole('button', { name: '改名', exact: true }).count(), 1, 'owner 行不展示个人改名入口');
-  await page.getByRole('button', { name: '改名', exact: true }).click();
+  employeeHold = false;
+  releaseEmployee();
+  await employeeGate;
+  const ownerRow = page.getByRole('row', { name: /合成老板/ });
+  const employeeRow = page.getByRole('row', { name: /合成员工乙/ });
+  // 等两种真实员工行都出现，再按各自行断言，不靠全页 count 或盲重试。
+  await ownerRow.waitFor();
+  await employeeRow.waitFor();
+  assert.equal(await ownerRow.getByRole('button', { name: '改名', exact: true }).count(), 0, 'owner 行不展示个人改名入口');
+  assert.equal(await employeeRow.getByRole('button', { name: '改名', exact: true }).count(), 1);
+  await employeeRow.getByRole('button', { name: '改名', exact: true }).click();
   await page.getByRole('textbox', { name: '员工姓名', exact: true }).fill('改名员工');
   await page.getByRole('button', { name: '确认改名' }).click();
   await page.getByRole('cell', { name: '改名员工' }).waitFor();
