@@ -33,6 +33,7 @@ import {
   Search,
   Status,
   Table,
+  TableFooter,
   type Column,
 } from '../../ui';
 import './CustomerDirectoryPage.css';
@@ -1015,14 +1016,20 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                       rows={employeeRows}
                       rowKey={(e) => e.id}
                     />
-                    <div className="tf">
-                      <span>{`共 ${employeeRows.length} 人`}</span>
-                      {employees.hasNextPage ? (
-                        <Button variant="ghost" onClick={() => void employees.fetchNextPage()} disabled={employees.isFetchingNextPage}>
-                          {employees.isFetchingNextPage ? '加载中…' : '加载更多'}
-                        </Button>
-                      ) : null}
-                    </div>
+                    <TableFooter
+                      left={`共 ${employeeRows.length} 人`}
+                      right={
+                        employees.hasNextPage ? (
+                          <Button
+                            variant="ghost"
+                            onClick={() => void employees.fetchNextPage()}
+                            disabled={employees.isFetchingNextPage}
+                          >
+                            {employees.isFetchingNextPage ? '加载中…' : '加载更多'}
+                          </Button>
+                        ) : undefined
+                      }
+                    />
                   </>
                 )}
               </>
