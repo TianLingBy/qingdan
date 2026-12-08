@@ -208,6 +208,7 @@ export function CompaniesPage() {
 
       {creating && (
         <FormModal
+          viewportModal
           title="新建子公司"
           subtitle="公司码（4 位）由服务端按 D16 自动发放，页面不提供填写入口。"
           fields={[
@@ -242,6 +243,7 @@ export function CompaniesPage() {
 
       {editing && (
         <FormModal
+          viewportModal
           title="公司改名"
           subtitle={`公司码 ${editing.code} 不可修改（D16）；改名按版本号强校验（D60）。`}
           fields={[
