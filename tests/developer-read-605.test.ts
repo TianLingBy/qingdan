@@ -15,8 +15,7 @@ import {
  * 证明：一个「已登录、且现有开发者授权全部授予」的普通开发者，仍然不能进入客户业务读取、
  * 不能写客户业务、不能走 GET 型导出；同一 Cookie 在开发者 me / 目录上必须正常。
  *
- * 这不是将来「已选户主账号」的验收：本文件只验证普通会话的拒绝基线，
- * 主账号受控指定、显式选户、切户、审计等二期能力仍未实现，需另行验收。
+ * 普通会话与合成指定主账号共用同一组业务数据，便于核对授权前后的真实 HTTP 差异。
  *
  * 复用仓库既有 PGlite 迁移、seed、buildApp + Fastify inject 和 admin_session 夹具；
  * 只用合成身份（13900000605），不读真实账号、不发短信、不提交。
@@ -57,7 +56,11 @@ const BUSINESS_MARKERS = [
 ] as const;
 
 type TestApp = ReturnType<typeof buildApp>;
-type InjectResponse = { statusCode: number; body: string; json(): Record<string, unknown> };
+type InjectResponse = {
+  statusCode: number;
+  body: string;
+  json(): Record<string, unknown>;
+};
 
 describe("#605 普通开发者全授权仍不能进入业务读写/导出", () => {
   let test: TestDatabase;
@@ -179,6 +182,7 @@ describe("#605 普通开发者全授权仍不能进入业务读写/导出", () =
     app = buildApp({
       config: testConfig({ publicBaseUrl: PUBLIC_BASE_URL }),
       database: test.database,
+      tenantWriteDatabase: test.database,
       requestIdFactory: () => "req-605-fallback",
     });
     await app.ready();
@@ -238,11 +242,23 @@ describe("#605 普通开发者全授权仍不能进入业务读写/导出", () =
         "/api/v1/sales-orders?companyId=" + DEMO_IDS.companyId,
         "req-605-read-sales",
       ],
-      ["/api/v1/sales-orders/" + BUSINESS_ORDER_ID, "req-605-read-sales-detail"],
-      ["/api/v1/purchase-orders?companyId=" + DEMO_IDS.companyId, "req-605-read-purchases"],
+      [
+        "/api/v1/sales-orders/" + BUSINESS_ORDER_ID,
+        "req-605-read-sales-detail",
+      ],
+      [
+        "/api/v1/purchase-orders?companyId=" + DEMO_IDS.companyId,
+        "req-605-read-purchases",
+      ],
       // 即便目标不存在，也须先拒绝这类凭证，不以资源不存在（404）替代授权。
-      ["/api/v1/purchase-orders/" + randomUUID(), "req-605-read-purchase-detail"],
-      ["/api/v1/inventory/batches/" + BUSINESS_BATCH_ID, "req-605-read-batch-detail"],
+      [
+        "/api/v1/purchase-orders/" + randomUUID(),
+        "req-605-read-purchase-detail",
+      ],
+      [
+        "/api/v1/inventory/batches/" + BUSINESS_BATCH_ID,
+        "req-605-read-batch-detail",
+      ],
       [
         "/api/v1/customers?companyId=" + DEMO_IDS.companyId,
         "req-605-read-customers",
@@ -316,6 +332,227 @@ describe("#605 普通开发者全授权仍不能进入业务读写/导出", () =
     expect(response.json()).not.toHaveProperty("content");
     expect(response.json()).not.toHaveProperty("filename");
     expect(response.headers["content-disposition"]).toBeUndefined();
+  });
+
+  it("唯一主账号、逐次选择、六项白名单及撤权在真实 HTTP 请求中生效", async () => {
+    const db = test.database,
+      tenantId = DEMO_IDS.tenantId,
+      companyId = DEMO_IDS.companyId;
+    const prefix = "/api/v1/developer/business/",
+      tenantOther = randomUUID(),
+      companyOther = randomUUID();
+    const primary = randomUUID(),
+      token = randomBytes(32).toString("hex");
+    await db.query(
+      "INSERT INTO admin_account(id,name,phone) VALUES ($1,'合成只读账号','13900001605')",
+      [primary],
+    );
+    await db.query(
+      "INSERT INTO admin_session(id,account_id,token_hash,expires_at) VALUES ($1,$2,$3,now()+interval '1 hour')",
+      [randomUUID(), primary, hashSessionToken(token)],
+    );
+    const headers = {
+      cookie: "qingdan_admin_session=" + token,
+      origin: PUBLIC_BASE_URL,
+    };
+    const get = (
+      path: string,
+      query: Record<string, string> = {},
+      extra: Record<string, string> = {},
+    ) =>
+      app.inject({
+        method: "GET",
+        url: prefix + path,
+        query,
+        headers: { ...headers, ...extra },
+      });
+    const post = (path: string, payload: Record<string, string>) =>
+      app.inject({ method: "POST", url: prefix + path, headers, payload });
+    const ok = (r: { statusCode: number; body: string; json(): any }) => {
+      expect(r.statusCode, r.body).toBe(200);
+      return r.json();
+    };
+    const pick = (q: Record<string, string>) => post("company", q).then(ok);
+    expect((await get("tenants")).statusCode).toBe(403);
+    await db.query(
+      "INSERT INTO developer_read_primary(account_id) VALUES($1)",
+      [primary],
+    );
+    await expect(
+      db.query("INSERT INTO developer_read_primary(account_id) VALUES($1)", [
+        developerId,
+      ]),
+    ).rejects.toMatchObject({ code: "23505" });
+    await db.query(
+      "INSERT INTO developer_read_grant(account_id,tenant_id,company_id) VALUES($1,$2,$3)",
+      [primary, tenantId, companyId],
+    );
+    expect(
+      (await get("tenants", {}, { cookie: developerCookie })).statusCode,
+    ).toBe(403);
+    expect(
+      ok(await get("tenants")).items.map((r: { id: string }) => r.id),
+    ).toEqual([tenantId]);
+    expect((await post("tenant", { tenantId: tenantOther })).statusCode).toBe(
+      403,
+    );
+    const target = { tenantId, companyId, selectionId: randomUUID() };
+    expect((await get("sales", target)).statusCode).toBe(403);
+    const tenant = ok(await post("tenant", { tenantId }));
+    expect(tenant.companyId).toBeNull();
+    expect(
+      ok(
+        await get("companies", { tenantId, selectionId: tenant.selectionId }),
+      ).items.map((r: { id: string }) => r.id),
+    ).toEqual([companyId]);
+    expect(
+      (
+        await post("company", {
+          ...target,
+          companyId: companyOther,
+          selectionId: tenant.selectionId,
+        })
+      ).statusCode,
+    ).toBe(403);
+    target.selectionId = (
+      await pick({ ...target, selectionId: tenant.selectionId })
+    ).selectionId;
+    const supplier = randomUUID(),
+      order = randomUUID(),
+      purchaseNo = "A-605-01";
+    await db.query(
+      "INSERT INTO supplier(id,tenant_id,company_id,name,contact_phone) VALUES($1,$2,$3,'合成供应商','13900002605')",
+      [supplier, tenantId, companyId],
+    );
+    await db.query(
+      "INSERT INTO purchase_order(id,tenant_id,company_id,order_no,supplier_id,handler_id,total_amount) VALUES($1,$2,$3,$4,$5,$6,98765)",
+      [
+        order,
+        tenantId,
+        companyId,
+        purchaseNo,
+        supplier,
+        DEMO_IDS.ownerEmployeeId,
+      ],
+    );
+    const permitted = [
+      [
+        "sales",
+        { id: BUSINESS_ORDER_ID, number: BUSINESS_ORDER_NO, status: "进行中" },
+        { lines: [] },
+      ],
+      [
+        "purchase",
+        { id: order, number: purchaseNo, status: "进行中" },
+        { lines: [] },
+      ],
+      [
+        "batches",
+        {
+          id: BUSINESS_BATCH_ID,
+          number: BUSINESS_BATCH_NO,
+          availableQty: "1000",
+        },
+        { remainingQty: "1000" },
+      ],
+    ] as const;
+    for (const [path, row, detail] of permitted) {
+      const r = await get(path, target);
+      expect(ok(r)).toEqual({ items: [row] });
+      expect(r.headers["cache-control"]).toBe("no-store");
+      expect(ok(await get(path + "/" + row.id, target))).toEqual({
+        ...row,
+        ...detail,
+      });
+      expect(
+        (await get(path, { ...target, keyword: "13900002605" })).statusCode,
+      ).toBe(422);
+      expect((await get(path, target, { accept: "text/csv" })).statusCode).toBe(
+        422,
+      );
+      expect(
+        (await get(path, { ...target, companyId: companyOther })).statusCode,
+      ).toBe(403);
+      expect(
+        (await get(path, { ...target, after: randomUUID() })).statusCode,
+      ).toBe(404);
+    }
+    // 已指定也不能用员工导出、打印、写入端点。
+    for (const path of [
+      "sales-orders/export",
+      "purchase-orders/export",
+      "inventory/batches/export",
+      "sales-orders/" + BUSINESS_ORDER_ID + "/print",
+    ]) {
+      expectDenied(
+        await app.inject({ method: "GET", url: "/api/v1/" + path, headers }),
+      );
+    }
+    const before = await businessSnapshot();
+    expectDenied(
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/sales-orders",
+        headers,
+        payload: {},
+      }),
+    );
+    expect(await businessSnapshot()).toEqual(before);
+    const next = await pick(target);
+    expect((await get("sales", target)).statusCode).toBe(403);
+    target.selectionId = next.selectionId;
+    await db.query("DELETE FROM developer_read_grant WHERE account_id=$1", [
+      primary,
+    ]);
+    expect((await get("sales", target)).statusCode).toBe(403);
+    await db.query(
+      "INSERT INTO developer_read_grant(account_id,tenant_id,company_id) VALUES($1,$2,$3)",
+      [primary, tenantId, companyId],
+    );
+    expect((await get("sales", target)).statusCode).toBe(403);
+    expect((await post("company", target)).statusCode).toBe(403);
+    const fresh = ok(await post("tenant", { tenantId }));
+    expect(ok(await post("clear", { selectionId: fresh.selectionId }))).toEqual(
+      { ok: true },
+    );
+    expect((await get("sales", target)).statusCode).toBe(403);
+    // 同一会话切到另一户后，旧标签页的查询或切换不能按新户解释。
+    await db.query("INSERT INTO tenant(id,name) VALUES($1,'隔离客户')", [
+      tenantOther,
+    ]);
+    await db.query(
+      "INSERT INTO company(id,tenant_id,name,code) VALUES($1,$2,'隔离公司','0001')",
+      [companyOther, tenantOther],
+    );
+    await db.query(
+      "INSERT INTO developer_read_grant(account_id,tenant_id,company_id) VALUES($1,$2,$3)",
+      [primary, tenantOther, companyOther],
+    );
+    const again = ok(await post("tenant", { tenantId }));
+    const old = await pick({ ...target, selectionId: again.selectionId });
+    const switched = ok(
+      await post("tenant", {
+        tenantId: tenantOther,
+        selectionId: old.selectionId,
+      }),
+    );
+    const other = await pick({
+      tenantId: tenantOther,
+      companyId: companyOther,
+      selectionId: switched.selectionId,
+    });
+    expect(ok(await get("sales", other))).toEqual({ items: [] });
+    expect((await get("sales", old)).statusCode).toBe(403);
+    expect((await post("company", old)).statusCode).toBe(403);
+    expect((await get("sales/" + BUSINESS_ORDER_ID, other)).statusCode).toBe(
+      404,
+    );
+    await app.inject({
+      method: "POST",
+      url: "/api/v1/developer/auth/logout",
+      headers,
+    });
+    expect((await get("sales", other)).statusCode).toBe(401);
   });
 
   it("GET 型导出：三个 CSV 导出全部拒绝，不回 CSV / 附件头 / 业务内容", async () => {

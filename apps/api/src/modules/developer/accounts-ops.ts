@@ -3,6 +3,8 @@
 //   首次开通：{"op":"bootstrap","name":"…","phone":"…"}
 //   旧名册授权（api_integration，兼容保留）：{"op":"grant","id":"…","action":"create|update","granted":true}
 //   #600 独立域授权（推荐）：{"op":"grant-scope","id":"…","scope":"developer_customer_accounts.read","granted":true}
+//   #612 指定唯一主账号（只允许首次）：{"op":"designate-read-primary","id":"…"}
+//   #612 主账号逐公司授权：{"op":"business-company-grant","id":"…","tenantId":"…","companyId":"…","granted":true}
 // 运行：node apps/api/dist/modules/developer/accounts-ops.js
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
@@ -50,6 +52,22 @@ const OperatorCommandSchema = z.discriminatedUnion('op', [
       granted: z.boolean(),
     })
     .strict(),
+  // #612：唯一主账号只能显式首次指定；公司授权只认已指定的那个账号。
+  z
+    .object({
+      op: z.literal('designate-read-primary'),
+      id: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal('business-company-grant'),
+      id: z.string().uuid(),
+      tenantId: z.string().uuid(),
+      companyId: z.string().uuid(),
+      granted: z.boolean(),
+    })
+    .strict(),
 ]);
 export type OperatorCommand = z.infer<typeof OperatorCommandSchema>;
 
@@ -85,14 +103,20 @@ function scopeColumn(scope: string): OperatorScope {
   return scope as OperatorScope;
 }
 
-async function operatorAudit(tx: SqlClient, action: string, id: string, changes?: Record<string, unknown>) {
+async function operatorAudit(
+  tx: SqlClient,
+  action: string,
+  id: string,
+  changes?: Record<string, unknown>,
+  objectType = 'admin_account',
+) {
   const {
     rows: [row],
   } = await tx.query<{ operator: string }>('SELECT session_user AS operator');
   await auditDeveloper(tx, {
     actorId: 'ops:' + row!.operator,
     requestId: uuidv7(),
-    objectType: 'admin_account',
+    objectType,
     objectId: id,
     action: 'api_integration.admin_account.' + action,
     source: 'cli',
@@ -163,6 +187,105 @@ export async function changeScopeGrant(
   });
 }
 
+/**
+ * #612：唯一开发者主账号只允许在受控运维里首次显式指定。
+ *
+ * - 目标必须是已存在且 `status='active'` 的 admin_account；
+ * - 已有主账号时绝不覆盖/转移：同一 id 重复指定按幂等处理，另一个 id 一律 STATE_CONFLICT；
+ * - 不存在自助或自动指定入口，也不从既有授权/会话推导。
+ */
+export async function designateReadPrimary(db: Database, id: string): Promise<string> {
+  return db.transaction(async (tx) => {
+    await lockAdminMaintenance(tx);
+    const account = await tx.query<{ status: string }>('SELECT status FROM admin_account WHERE id=$1 FOR UPDATE', [
+      id,
+    ]);
+    if (!account.rows.length) throw new AppError('NOT_FOUND');
+    if (account.rows[0]!.status !== 'active') {
+      throw new AppError('STATE_CONFLICT', '只能指定启用中的账号为主账号');
+    }
+    const { rows } = await tx.query<{ account_id: string }>(
+      'SELECT account_id FROM developer_read_primary FOR UPDATE',
+    );
+    const current = rows[0]?.account_id;
+    if (current === id) {
+      // 同一人重复指定不改行、不产生第二条主账号记录；这不是转移。
+      await operatorAudit(tx, 'designate_read_primary', id, { accountId: id, unchanged: true });
+      return id;
+    }
+    if (current) {
+      throw new AppError('STATE_CONFLICT', '已指定其他开发者主账号，不可覆盖或转移');
+    }
+    try {
+      await tx.query('INSERT INTO developer_read_primary(account_id) VALUES ($1)', [id]);
+    } catch (error) {
+      // 绕过运维锁的并发写入由 singleton 唯一约束兜底，仍按“已有他人”拒绝。
+      if ((error as { code?: string }).code === '23505') {
+        throw new AppError('STATE_CONFLICT', '已指定其他开发者主账号，不可覆盖或转移');
+      }
+      throw error;
+    }
+    await operatorAudit(tx, 'designate_read_primary', id, { accountId: id });
+    return id;
+  });
+}
+
+/**
+ * #612：只给已指定的主账号逐公司授权；撤销即删行，重授换新 generation。
+ *
+ * - 非主账号（含尚未指定、或已被指定为别人）一律 FORBIDDEN，不能先攒授权再指定；
+ * - company 必须属于传入的 tenant（显式校验优先于复合外键，错误更明确）；
+ * - 同一公司重复授予是幂等 no-op：ON CONFLICT DO NOTHING，不换 generation、不令当前选择失效；
+ *   只有撤销删行后重新授予才产生新 generation。
+ */
+export async function changeBusinessCompanyGrant(
+  db: Database,
+  id: string,
+  tenantId: string,
+  companyId: string,
+  granted: boolean,
+) {
+  return db.transaction(async (tx) => {
+    await lockAdminMaintenance(tx);
+    const account = await tx.query('SELECT 1 FROM admin_account WHERE id=$1 FOR SHARE', [id]);
+    if (!account.rows.length) throw new AppError('NOT_FOUND');
+    const primary = await tx.query('SELECT 1 FROM developer_read_primary WHERE account_id=$1 FOR SHARE', [id]);
+    if (!primary.rows.length) throw new AppError('FORBIDDEN', '仅可为已指定的开发者主账号授权');
+    const company = await tx.query('SELECT 1 FROM company WHERE id=$1 AND tenant_id=$2', [companyId, tenantId]);
+    if (!company.rows.length) throw new AppError('NOT_FOUND', '同户公司不存在');
+
+    if (granted) {
+      // 已授权行不做 UPDATE（触发器会在任何 UPDATE 上轮换 generation），重复授予保持幂等。
+      await tx.query(
+        `INSERT INTO developer_read_grant(account_id,tenant_id,company_id)
+         VALUES ($1,$2,$3)
+         ON CONFLICT (account_id,tenant_id,company_id) DO NOTHING`,
+        [id, tenantId, companyId],
+      );
+      await operatorAudit(
+        tx,
+        'grant_business_company',
+        id,
+        { accountId: id, tenantId, companyId, granted: true },
+        'developer_read_grant',
+      );
+      return;
+    }
+
+    const { rows } = await tx.query<{ removed: number }>(
+      'DELETE FROM developer_read_grant WHERE account_id=$1 AND tenant_id=$2 AND company_id=$3 RETURNING 1 AS removed',
+      [id, tenantId, companyId],
+    );
+    await operatorAudit(
+      tx,
+      'grant_business_company',
+      id,
+      { accountId: id, tenantId, companyId, granted: false, removed: rows.length > 0 },
+      'developer_read_grant',
+    );
+  });
+}
+
 async function run() {
   const url = process.env.ADMIN_OPS_DATABASE_URL;
   if (!url) throw new Error('缺少专用运维连接');
@@ -179,8 +302,14 @@ async function run() {
     } else if (command.op === 'grant') {
       await changeAdminGrant(database, command.id, command.action, command.granted);
       console.log('已处理');
-    } else {
+    } else if (command.op === 'grant-scope') {
       await changeScopeGrant(database, command.id, command.scope, command.granted);
+      console.log('已处理');
+    } else if (command.op === 'designate-read-primary') {
+      await designateReadPrimary(database, command.id);
+      console.log('已处理');
+    } else {
+      await changeBusinessCompanyGrant(database, command.id, command.tenantId, command.companyId, command.granted);
       console.log('已处理');
     }
   } finally {

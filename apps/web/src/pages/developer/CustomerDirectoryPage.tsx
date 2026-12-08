@@ -16,6 +16,7 @@ import type {
 } from '@qingdan/contracts';
 import { ApiError } from '../../api/client';
 import { createDeveloperCustomersApi, type DeveloperCustomersApi } from '../../api/developer-customers';
+import { PageHeader } from '../../components/PageHeader';
 import {
   Alert,
   Button,
@@ -29,7 +30,6 @@ import {
   LoadingState,
   Modal,
   ModalActs,
-  PageHeader,
   Search,
   Status,
   Table,
@@ -920,23 +920,31 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
 
   return (
     <div className="dev-cust">
+      {/*
+        公共页头：业务只读入口与登录身份、名册授权无关，401/403 安全态照样可见。
+        它只是站内链接，不取业务数据、不推断授权；目标路由由服务端独立校验。
+      */}
       <PageHeader
         title="轻单客户账号"
         subtitle="这里列出使用轻单的客户及其员工，不是客户的往来单位。"
         actions={
-          identity.isSuccess
-            ? [
-                {
-                  label: '退出开发者登录',
-                  onClick: () => {
-                    void api.logout().finally(() => {
-                      queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
-                      if (typeof window !== 'undefined') window.location.assign('/developer/login');
-                    });
-                  },
-                },
-              ]
-            : []
+          <>
+            <a className="link" href={DEVELOPER_BUSINESS_PAGE_PATH}>
+              业务只读
+            </a>
+            {identity.isSuccess && (
+              <Button
+                onClick={() => {
+                  void api.logout().finally(() => {
+                    queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+                    if (typeof window !== 'undefined') window.location.assign('/developer/login');
+                  });
+                }}
+              >
+                退出开发者登录
+              </Button>
+            )}
+          </>
         }
       />
 
@@ -1554,6 +1562,9 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
 }
 
 export const DEVELOPER_CUSTOMERS_PAGE_PATH = '/developer/customers';
+
+/** 业务只读页路径（#605 / #612）：页头只给站内链接，授权与该路由数据由服务端独立校验。 */
+export const DEVELOPER_BUSINESS_PAGE_PATH = '/developer/business';
 
 /**
  * 独立路由外壳：不套 `.app`（那是「侧栏 248px + 正文」的两列 grid，无侧栏页面会把正文挤进

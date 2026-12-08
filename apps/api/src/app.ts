@@ -8,6 +8,7 @@ import { assertSchemaReady } from './platform/db/schema-guard.js';
 import { registerAuditContext } from './platform/http/audit-context.js';
 import { registerErrorHandling } from './platform/http/errors.js';
 import { registerSecurityHeaders } from './platform/http/headers.js';
+import { safeRequestLogger } from './platform/http/request-log.js';
 import { registerRequestId } from './platform/http/request-id.js';
 import {
   createTencentSmsSender,
@@ -48,8 +49,9 @@ export interface BuildAppOptions {
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const config = options.config ?? loadConfig();
-  const logger =
-    options.logger ?? (config.nodeEnv === 'test' ? false : { level: config.logLevel });
+  const logger = safeRequestLogger(
+    options.logger ?? (config.nodeEnv === 'test' ? false : { level: config.logLevel }),
+  );
 
   // 默认不信任代理头：`request.ip` 必须是真实连接地址，否则 ip_allowlist 可被 XFF 伪造绕过。
   // 显式给出可变 `string[]` 类型，避免 Fastify 的 readonly 数组重载推断出 http2 实例。

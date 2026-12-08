@@ -35,9 +35,9 @@ describe('工作台待办契约（platform 模块 / workbench 功能域，D89）
     expect(validateRegistry(ROUTES)).toEqual([]);
   });
 
-  it('workbench 是第 25 个功能域；#600 之后追加两个开发者专属域（共 27 个）', () => {
+  it('workbench 是第 25 个功能域；#600 / #605 之后追加三个开发者专属域（共 28 个）', () => {
     expect(DOMAIN_KEYS).toContain('workbench');
-    expect(DOMAIN_KEYS).toHaveLength(27);
+    expect(DOMAIN_KEYS).toHaveLength(28);
     expect(DOMAIN_KEYS.filter((domain) => domain === 'workbench')).toHaveLength(1);
     expect(DOMAIN_KEYS.indexOf('billing')).toBeLessThan(DOMAIN_KEYS.indexOf('workbench'));
   });

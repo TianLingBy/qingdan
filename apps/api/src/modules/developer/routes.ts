@@ -1,5 +1,6 @@
 import {
   AdminAccountCreateInputSchema, AdminAccountStatusInputSchema, AppError,
+  DEVELOPER_BUSINESS_ROUTES,
   DeveloperCustomerDirectoryQuerySchema, DeveloperCustomerEmployeeListQuerySchema,
   DeveloperCustomerEmployeeStatusInputSchema, DeveloperTenantStatusInputSchema,
   DeveloperCustomerNameInputSchema,
@@ -13,6 +14,7 @@ import { mountRoutes, type RouteHandlerContext } from '../../platform/http/route
 import type { SmsSender } from '../../platform/sms/tencent.js';
 import { auditDeveloper, createAdminAccount, listAdminAccounts, setAdminAccountStatus } from './accounts.js';
 import { getAdminMe, loginAdmin, logoutAdmin, requireAdminScope, sendAdminCode } from './auth.js';
+import { developerBusinessRead } from './business-read.js';
 import { createCustomerAccount } from './customer-create.js';
 import { renameCustomer, renameCustomerEmployee } from './customer-rename.js';
 import { setCustomerEmployeeStatus } from './customer-employee-status.js';
@@ -105,6 +107,10 @@ export function registerDeveloperRoutes(app: FastifyInstance, options: {config: 
       'developer_customer_accounts.employee.rename': 'employee',
     },
     handlers: {
+      // #605 / #612：11 条业务只读 / 选户端点共用一个入口，避免逐条复制权限与校验。
+      ...Object.fromEntries(
+        DEVELOPER_BUSINESS_ROUTES.map((route) => [route.operationId, developerBusinessRead]),
+      ),
       'api_integration.admin_auth.code': ({ request, reply }) => sendAdminCode({ database, config, smsSender, request, reply }),
       'api_integration.admin_auth.login': ({ request, reply }) => loginAdmin({ database, config, request, reply }),
       'api_integration.admin_auth.me': ({ request }) => getAdminMe({ database, request }),

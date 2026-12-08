@@ -37,7 +37,7 @@ jobs:
         shell: bash
         run: pnpm --filter "@qingdan/api..." build
 
-      - name: 普通开发者凭证不能读写客户业务或导出（#605）
+      - name: 开发者单公司读取、撤权与禁止业务写入导出（#605）
         run: pnpm exec vitest run tests/developer-read-605.test.ts
 
       - name: 跑全量测试
@@ -138,6 +138,14 @@ jobs:
           DATABASE_URL="$QINGDAN_DEVELOPER_CLOSEOUT_TEST_DB" pnpm -C apps/api migrate
           node tests/developer-closeout-pg.mjs
 
+      - name: 单公司业务读取与并发撤权（独立 PostgreSQL 18 数据库）
+        shell: bash
+        run: |
+          psql "$QINGDAN_TEST_DB" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE qingdan_developer_read_ci'
+          export QINGDAN_DEVELOPER_READ_TEST_DB="${QINGDAN_TEST_DB%/*}/qingdan_developer_read_ci"
+          DATABASE_URL="$QINGDAN_DEVELOPER_READ_TEST_DB" pnpm -C apps/api migrate
+          node tests/developer-business-read-pg.mjs
+
       - name: 轻单客户新建员工（独立 PostgreSQL 18 数据库，应用角色 qingdan_app）
         shell: bash
         run: |
@@ -209,6 +217,10 @@ jobs:
       - name: 开发者登录/改名真实交互（本机 Chromium，拦截 API 无真实短信）
         timeout-minutes: 5
         run: node tests/developer-login.e2e.mjs
+
+      - name: 开发者业务只读真实交互（本机 Chromium，拦截 API）
+        timeout-minutes: 5
+        run: node tests/developer-business-read.e2e.mjs
 
       - name: 迁移真实 PostgreSQL
         timeout-minutes: 5

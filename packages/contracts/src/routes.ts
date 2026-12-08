@@ -6,6 +6,7 @@ import { AuditLogSchema } from './audit.js';
 import { ADMIN_ACCOUNT_ROUTES } from './admin-accounts.js';
 import { DEVELOPER_CUSTOMER_ROUTES } from './developer-customers.js';
 import { DEVELOPER_EMPLOYEE_CREATE_ROUTES } from './developer-employee-create.js';
+import { DEVELOPER_BUSINESS_ROUTES } from './developer-business-read.js';
 import { ScopeMatrixSchema } from './authz.js';
 import { WorkbenchEntryListSchema } from './workbench.js';
 import { PageQuerySchema, pageSchema } from './pagination.js';
@@ -307,6 +308,9 @@ export const ROUTES: readonly RouteDef[] = [
   ...DEVELOPER_CUSTOMER_ROUTES,
   // #600 W3：指定客户下新建普通员工 + 新建表单候选（需独立 create 授予）
   ...DEVELOPER_EMPLOYEE_CREATE_ROUTES,
+  // #605 / #612：唯一开发者主账号先选客户、再选已授权公司后的业务只读
+  // （独立域 developer_business；选户 / 选公司 / 清除只改平台会话选择）
+  ...DEVELOPER_BUSINESS_ROUTES,
 ];
 
 export const ROUTE_PARAM = IdParam;
