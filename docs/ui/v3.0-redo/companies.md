@@ -15,7 +15,7 @@
 | 新建表单 | 内联 `.panel`（`panel-h` + `input.search` + 三个 `btn`），从页头下方挤出 | `FormModal`（`.modal` + `.fm` + `.acts`），按钮在页头右侧 |
 | 改名 | 行内直接把名称键改成 `<input>`，保存/取消两个 `btn.btn-s` 挤在操作列 | 行内 `Button variant="sm"` → 打开 `FormModal`（公司码只读展示） |
 | 表格 | 手写 `<thead>/<tbody>` + 三行 `st-tr` 状态行 | `Table` + `columns`；四态交给 `StateBlock` |
-| 提示 | `p.bg-emerald-50` / `p.bg-rose-50`（Tailwind 死色） | `Alert kind="ok"`（`.lg-alert.ok`）+ 表单字段行内错误 |
+| 提示 | `p.bg-emerald-50` / `p.bg-rose-50`（Tailwind 死色） | `Alert kind="ok"`（`.alert.alert-ok`）+ 表单字段行内错误 |
 | 时间列 | `updatedAt.slice(0, 19).replace('T', ' ')` —— **把 UTC 当本地时间画** | `formatShanghaiDateTime()`（`lib/date.ts`，见下「变基对账」） |
 | 页脚 | 「D15/D51 说明」+「共 N 家」两个 `<span>` | `共 N 家 · 公司间数据隔离（D15），写操作必记审计（D51）` |
 | 空态 | 手写 `div.st-box` + `Icon name="pin"` | `EmptyState icon="building"`，文案换成稿子 `EMPTY.companies` 原句 |

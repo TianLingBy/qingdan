@@ -132,8 +132,15 @@ export function ModalActs({ children }: { readonly children: ReactNode }) {
   return <div className="acts">{children}</div>;
 }
 
+/**
+ * 通用提示条：走 `.alert` + `.alert-{kind}`（app-v30-ext.css）。
+ *
+ * 不要挂 `.lg-alert` —— 那个类默认 `display: none`，只在登录表单
+ * `[data-state="error"]` 下才显示（见 app-v30.css），组件放进弹窗 /
+ * 列表页时会被整块隐藏（#565 公司改名 409 的「重试」就是这么消失的）。
+ */
 export function Alert({ children, kind = 'warn' }: { readonly children: ReactNode; readonly kind?: 'warn' | 'bad' | 'ok' }) {
-  return <div className={`lg-alert ${kind}`} role="alert">{children}</div>;
+  return <div className={`alert alert-${kind}`} role="alert">{children}</div>;
 }
 
 export function Hint({ children }: { readonly children: ReactNode }) {
