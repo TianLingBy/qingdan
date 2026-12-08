@@ -71,6 +71,8 @@ jobs:
       - name: 文字锚点比对（标题 / 表头 / 筛选项）
         if: steps.changed.outputs.files != ''
         run: node tools/ui-parity/check.mjs --files "${{ steps.changed.outputs.files }}"
+      - name: 外壳结构回归（验证真实外壳，并确认移除必需类会报错）
+        run: node tools/ui-parity/structure-shell.test.mjs
       - name: 结构签名比对（版式骨架 / 两栏 / 图 / 卡片名称位）
         if: steps.changed.outputs.files != ''
         run: node tools/ui-parity/structure.mjs --files "${{ steps.changed.outputs.files }}"
