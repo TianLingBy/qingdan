@@ -232,12 +232,17 @@ describe("#605 普通开发者全授权仍不能进入业务读写/导出", () =
     ).toBe(true);
   });
 
-  it("业务读取：销售单 / 客户 / 商品 / 库存批次一律拒绝且不回业务内容", async () => {
+  it("普通开发者不能读六项首批业务数据，也不能读客户或商品目录", async () => {
     const reads = [
       [
         "/api/v1/sales-orders?companyId=" + DEMO_IDS.companyId,
         "req-605-read-sales",
       ],
+      ["/api/v1/sales-orders/" + BUSINESS_ORDER_ID, "req-605-read-sales-detail"],
+      ["/api/v1/purchase-orders?companyId=" + DEMO_IDS.companyId, "req-605-read-purchases"],
+      // 即便目标不存在，也须先拒绝这类凭证，不以资源不存在（404）替代授权。
+      ["/api/v1/purchase-orders/" + randomUUID(), "req-605-read-purchase-detail"],
+      ["/api/v1/inventory/batches/" + BUSINESS_BATCH_ID, "req-605-read-batch-detail"],
       [
         "/api/v1/customers?companyId=" + DEMO_IDS.companyId,
         "req-605-read-customers",
@@ -298,6 +303,19 @@ describe("#605 普通开发者全授权仍不能进入业务读写/导出", () =
     expectNoBusinessContent(response);
     expect(response.json()).not.toHaveProperty("id");
     expect(await businessSnapshot()).toEqual(before);
+  });
+
+  it("销售单详情的读取不等于打印权限：拒绝打印且不回打印内容", async () => {
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/v1/sales-orders/" + BUSINESS_ORDER_ID + "/print",
+      headers: { cookie: developerCookie },
+    });
+    expectDenied(response);
+    expectNoBusinessContent(response);
+    expect(response.json()).not.toHaveProperty("content");
+    expect(response.json()).not.toHaveProperty("filename");
+    expect(response.headers["content-disposition"]).toBeUndefined();
   });
 
   it("GET 型导出：三个 CSV 导出全部拒绝，不回 CSV / 附件头 / 业务内容", async () => {

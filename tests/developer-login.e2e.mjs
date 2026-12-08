@@ -25,6 +25,7 @@ const TENANT_ID = '22222222-2222-4222-8222-222222222222';
 const OWNER_ID = '33333333-3333-4333-8333-333333333333';
 const EMPLOYEE_ID = '44444444-4444-4444-8444-444444444444';
 let customerName = '合成客户甲';
+let ownerName = '合成老板';
 let employeeName = '合成员工乙';
 const directoryBody = () => ({
   items: [
@@ -33,14 +34,14 @@ const directoryBody = () => ({
       name: customerName,
       status: '启用',
       version: 1,
-      owners: [{ id: OWNER_ID, name: '合成老板', phoneMasked: '189****0001', status: '在职' }],
+      owners: [{ id: OWNER_ID, name: ownerName, phoneMasked: '189****0001', status: '在职' }],
     },
   ],
   nextCursor: null,
 });
 const employeesBody = () => ({
   items: [
-    { id: OWNER_ID, tenantId: TENANT_ID, name: '合成老板', phoneMasked: '189****0001', status: '在职', isOwner: true, version: 1 },
+    { id: OWNER_ID, tenantId: TENANT_ID, name: ownerName, phoneMasked: '189****0001', status: '在职', isOwner: true, version: 1 },
     { id: EMPLOYEE_ID, tenantId: TENANT_ID, name: employeeName, phoneMasked: '189****0002', status: '在职', isOwner: false, version: 2 },
   ],
   nextCursor: null,
@@ -141,6 +142,8 @@ await context.route('**/api/**', async (route) => {
       });
     }
     customerName = name;
+    // 与后端一致：客户改名同事务更新首位 owner 姓名，员工重读的新响应里能看到。
+    ownerName = name;
     return json(200, { tenantId: TENANT_ID, name, version: 2 });
   }
   bad.push(`未预期的 API: ${request.method()} ${url.pathname}`);
@@ -174,6 +177,8 @@ try {
 
   // 2b) 真实改名交互：客户姓名共享 tenant update；员工只有非 owner 行可改。
   await page.getByText('合成客户甲').first().click();
+  // 先确认首轮员工已渲染，后面的重读门闩才不会被首轮请求误触。
+  await page.getByRole('row', { name: /合成员工乙/ }).waitFor();
   await page.getByRole('button', { name: '修改客户姓名' }).click();
   await page.getByText('同时更新首位主账号的姓名，公司名称不变。').waitFor();
   await page.getByRole('textbox', { name: '客户姓名', exact: true }).fill('改名客户');
@@ -182,14 +187,22 @@ try {
   employeeGate = new Promise((resolve) => {
     releaseEmployee = resolve;
   });
-  await page.getByRole('button', { name: '确认改名' }).click();
+  await Promise.all([
+    page.waitForRequest((r) => r.method() === 'GET' &&
+      new URL(r.url()).pathname === `/api/v1/developer/customers/${TENANT_ID}/employees`, { timeout: 15000 }),
+    page.getByRole('button', { name: '确认改名' }).click(),
+  ]);
   await page.getByText('改名客户').first().waitFor();
-  assert.equal(await page.getByRole('button', { name: '改名', exact: true }).count(), 0, '员工未就绪时不得出现行内入口');
+  // 门闩 = 员工重读请求真的到达；响应仍被扣住时页面必须已切到加载态，旧行不得残留。
+  const detail = page.locator('.dev-cust__detail');
+  await page.locator('.dev-cust__detail[data-state="loading"]').waitFor();
+  assert.equal(await detail.getByRole('button', { name: '改名', exact: true }).count(), 0, '员工未就绪时不得出现行内入口');
 
   employeeHold = false;
   releaseEmployee();
   await employeeGate;
-  const ownerRow = page.getByRole('row', { name: /合成老板/ });
+  // 客户改名会同步首位 owner 姓名，用它作行标识，确认渲染的是重读后的员工行。
+  const ownerRow = page.getByRole('row', { name: /改名客户/ });
   const employeeRow = page.getByRole('row', { name: /合成员工乙/ });
   // 等两种真实员工行都出现，再按各自行断言，不靠全页 count 或盲重试。
   await ownerRow.waitFor();
