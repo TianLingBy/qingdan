@@ -1,4 +1,4 @@
-import type { ScopeMatrix } from '@Qingdan/contracts';
+import type { ScopeMatrix } from '@qingdan/contracts';
 import { allows } from './access';
 
 /**

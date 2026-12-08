@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { ScopeMatrix } from '@Qingdan/contracts';
+import type { ScopeMatrix } from '@qingdan/contracts';
 import {
   adminAccountKeys,
   adminAccountsApi,
@@ -8,13 +8,15 @@ import {
   type AdminAccountStatus,
 } from '../../api/admin-accounts';
 import { fetchMe } from '../../api/platform';
-import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
+import { describeListError } from '../../components/ListStates';
+import { allows, type ScopeAction } from '../../lib/access';
 import {
   canCreateAdminAccount,
   canEnterDeveloperConsole,
   canToggleAdminAccount,
 } from '../../lib/developer-access';
-import { resolveListState, type ListState } from '../../lib/list-state';
+import { resolveListState } from '../../lib/list-state';
+import { Alert, Button, EmptyState, ErrorState, FormModal, ListPage, Status, type Column } from '../../ui';
 import {
   hasErrors,
   maskPhone,
@@ -28,6 +30,7 @@ import {
  *
  * ⚠️ 前端先行：后端还没有账号端点，数据来自 `admin-accounts.mock.ts`（内存，刷新即丢）。
  * 权限：`api_integration.read` 看 / `.create` 新建 / `.update` 启停，见 lib/developer-access.ts。
+ * 页面只用 `ui/` 组件（ui-parity component-only 关），不手写设计稿零件类名与颜色。
  */
 
 const EMPTY_FORM = { open: false, name: '', phone: '' };
@@ -36,7 +39,8 @@ export function DeveloperConsolePage() {
   const queryClient = useQueryClient();
   const meQuery = useQuery({ queryKey: ['me'], queryFn: fetchMe });
   const scope = meQuery.data?.scope as ScopeMatrix | undefined;
-  const canRead = canEnterDeveloperConsole(scope);
+  // `/auth/me` 还没回来时先不判无权，免得首屏闪一下「没有权限」。
+  const canRead = meQuery.data === undefined || canEnterDeveloperConsole(scope);
   const canCreate = canCreateAdminAccount(scope);
   const canToggle = canToggleAdminAccount(scope);
 
@@ -85,153 +89,144 @@ export function DeveloperConsolePage() {
     if (!hasErrors(errors)) createMutation.mutate();
   };
 
-  if (meQuery.data && !canRead) {
-    return (
-      <section className="mx-auto max-w-6xl space-y-4">
-        <h1>开发者控制台</h1>
-        <p className="text-sm text-slate-500">进入开发者控制台需要 api_integration.read 权限，请联系有权限设置的人开通。</p>
-      </section>
-    );
-  }
+  const state = canRead
+    ? resolveListState({
+        isPending: meQuery.isPending || listQuery.isPending,
+        hasError: listQuery.isError,
+        isEmpty: accounts.length === 0,
+      })
+    : 'empty';
 
-  const listState: ListState = resolveListState({
-    isPending: meQuery.isPending || listQuery.isPending,
-    hasError: listQuery.isError,
-    isEmpty: accounts.length === 0,
-  });
+  const columns: readonly Column<AdminAccount>[] = [
+    { key: 'name', title: '姓名', render: (account) => <b>{account.name}</b> },
+    { key: 'phone', title: '手机号', mono: true, render: (account) => maskPhone(account.phone) },
+    {
+      key: 'status',
+      title: '状态',
+      render: (account) => (
+        <Status kind={account.status === 'active' ? 'ok' : 'cancel'}>
+          {account.status === 'active' ? '启用中' : '已停用'}
+        </Status>
+      ),
+    },
+    {
+      key: 'createdAt',
+      title: '创建时间',
+      mono: true,
+      render: (account) => account.createdAt.slice(0, 19).replace('T', ' '),
+    },
+    {
+      key: 'acts',
+      title: '操作',
+      align: 'right',
+      render: (account) => {
+        const next: AdminAccountStatus = account.status === 'active' ? 'disabled' : 'active';
+        return (
+          <Button
+            variant="sm"
+            disabled={!canToggle || toggleMutation.isPending}
+            title={canToggle ? undefined : '当前身份没有 api_integration.update 权限'}
+            onClick={() => toggleMutation.mutate({ account, status: next })}
+          >
+            {next === 'active' ? '启用' : '停用'}
+          </Button>
+        );
+      },
+    },
+  ];
 
   return (
-    <section className="mx-auto max-w-6xl space-y-4">
-      <div className="p-head">
-        <div>
-          <div className="eyebrow">系统 · 开发者控制台</div>
-          <h1>管理员账号</h1>
-          <p className="sub">新建、启用、停用管理员账号。</p>
-        </div>
-        <div className="actions">
-          <button
-            type="button"
-            disabled={!canCreate}
-            onClick={() => {
-              setForm({ ...EMPTY_FORM, open: true });
-              setFormErrors({});
-            }}
-            className="btn btn-p"
-            title={!canCreate ? '当前身份没有 api_integration.create 权限' : undefined}
-          >
-            + 新建账号
-          </button>
-        </div>
-      </div>
+    <>
+      <Alert kind="warn">原型：后端还没有账号接口，本页数据只存在浏览器内存里，刷新即丢失。</Alert>
+      {notice && <Alert kind="ok">{notice}</Alert>}
+      {error && <Alert kind="bad">{error}</Alert>}
 
-      <p role="note" className="rounded bg-amber-50 px-3 py-2 text-sm text-amber-800">
-        原型：后端还没有账号接口，本页数据只存在浏览器内存里，刷新即丢失。
-      </p>
-
-      {notice && <p className="rounded bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{notice}</p>}
-      {error && <p className="rounded bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
-
-      <div className="card" data-state={listState}>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-left">
-            <thead>
-              <tr>
-                <th>姓名</th>
-                <th>手机号</th>
-                <th>状态</th>
-                <th>创建时间</th>
-                <th className="text-right">操作</th>
-              </tr>
-            </thead>
-            <tbody data-state={listState}>
-              <tr className="st-tr st-loading">
-                <td colSpan={5}>
-                  <ListLoading label="账号列表加载中…" />
-                </td>
-              </tr>
-              <tr className="st-tr st-error">
-                <td colSpan={5}>
-                  <ListError
-                    title="账号列表加载失败"
-                    error={listQuery.error ?? null}
-                    onRetry={() => void listQuery.refetch()}
-                  />
-                </td>
-              </tr>
-              <tr className="st-tr st-empty">
-                <td colSpan={5}>
-                  <ListEmpty title="还没有管理员账号。" />
-                </td>
-              </tr>
-              {accounts.map((account) => {
-                const next: AdminAccountStatus = account.status === 'active' ? 'disabled' : 'active';
-                return (
-                  <tr key={account.id} className="r-row">
-                    <td className="px-4 py-3">{account.name}</td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-600">{maskPhone(account.phone)}</td>
-                    <td className="px-4 py-3">
-                      <span className={account.status === 'active' ? 'text-emerald-600' : 'text-slate-400'}>
-                        {account.status === 'active' ? '启用中' : '已停用'}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-500">
-                      {account.createdAt.slice(0, 19).replace('T', ' ')}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        disabled={!canToggle || toggleMutation.isPending}
-                        onClick={() => toggleMutation.mutate({ account, status: next })}
-                        className="btn btn-s"
-                        title={!canToggle ? '当前身份没有 api_integration.update 权限' : undefined}
-                      >
-                        {next === 'active' ? '启用' : '停用'}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <ListPage<AdminAccount>
+        title="管理员账号"
+        subtitle="开发者控制台：新建、启用、停用管理员账号。"
+        actions={
+          canRead
+            ? [
+                {
+                  label: '新建账号',
+                  variant: 'pri',
+                  icon: 'plus',
+                  need: 'api_integration.create',
+                  title: canCreate ? '新建账号' : '需要 api_integration.create 权限',
+                  onClick: () => {
+                    setForm({ ...EMPTY_FORM, open: true });
+                    setFormErrors({});
+                  },
+                },
+              ]
+            : []
+        }
+        allows={(need) => allows(scope, 'api_integration', need.split('.').pop() as ScopeAction)}
+        columns={columns}
+        rows={accounts}
+        rowKey={(account) => account.id}
+        state={state}
+        empty={
+          canRead ? (
+            <EmptyState icon="employees" title="还没有管理员账号" desc="点右上角「新建账号」添加。" />
+          ) : (
+            <EmptyState
+              icon="shield"
+              title="没有开发者控制台权限"
+              desc="缺 api_integration.read 权限点；请联系有权限设置的人开通。"
+            />
+          )
+        }
+        error={
+          <ErrorState
+            title="账号列表加载失败"
+            desc={describeListError('账号列表加载失败', listQuery.error)}
+            onRetry={() => void listQuery.refetch()}
+          />
+        }
+        onRetry={() => void listQuery.refetch()}
+        footerLeft={canRead ? `共 ${accounts.length} 个账号` : undefined}
+      />
 
       {form.open && (
-        <div role="dialog" aria-label="新建账号" className="card space-y-3 p-4">
-          <h2 className="text-base font-medium">新建账号</h2>
-          <label className="block text-sm">
-            姓名
-            <input
-              className="mt-1 block w-full rounded border border-slate-300 px-2 py-1.5"
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-            />
-            {formErrors.name && <span className="text-xs text-rose-600">{formErrors.name}</span>}
-          </label>
-          <label className="block text-sm">
-            手机号
-            <input
-              className="mt-1 block w-full rounded border border-slate-300 px-2 py-1.5"
-              inputMode="numeric"
-              value={form.phone}
-              onChange={(e) => setForm({ ...form, phone: e.target.value })}
-            />
-            {formErrors.phone && <span className="text-xs text-rose-600">{formErrors.phone}</span>}
-          </label>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setForm(EMPTY_FORM)}
-              className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50"
-            >
-              取消
-            </button>
-            <button type="button" disabled={createMutation.isPending} onClick={submit} className="btn btn-p">
-              保存
-            </button>
-          </div>
-        </div>
+        <FormModal
+          viewportModal
+          title="新建账号"
+          subtitle="姓名 + 11 位手机号；手机号不能与已有账号重复。"
+          fields={[
+            {
+              key: 'name',
+              label: '姓名',
+              required: true,
+              control: 'input',
+              input: {
+                name: 'account-name',
+                value: form.name,
+                placeholder: '最多 20 字',
+                onChange: (value) => setForm({ ...form, name: value }),
+              },
+              error: formErrors.name,
+            },
+            {
+              key: 'phone',
+              label: '手机号',
+              required: true,
+              control: 'input',
+              input: {
+                name: 'account-phone',
+                value: form.phone,
+                placeholder: '11 位数字',
+                onChange: (value) => setForm({ ...form, phone: value }),
+              },
+              error: formErrors.phone,
+            },
+          ]}
+          submitLabel={createMutation.isPending ? '保存中…' : '保存'}
+          submitting={createMutation.isPending}
+          onSubmit={submit}
+          onCancel={() => setForm(EMPTY_FORM)}
+        />
       )}
-    </section>
+    </>
   );
 }
