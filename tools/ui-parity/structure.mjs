@@ -14,6 +14,7 @@
 //
 // 约定：
 //   - structure.json 的 required = 设计稿该页的「结构类」（已剔除 22 页通用的外壳/状态类）；
+//   - `_shell` 是应用外壳分组，其余下划线前缀保留给元数据；
 //   - baseline = 这一页**已知**的缺口（历史存量）。出现 baseline 之外的缺口 → 红。
 //   - enforce: true 的页（已重做完成的页 / 正在返工的页）baseline 必须为空，一天不许带缺口。
 //   - 页面 import 的 `apps/web/src/ui/**` 组件画出来的类名算页面「有」（见下面 uiClassesOf）。
@@ -120,7 +121,7 @@ function uiClassesOf(pageFile) {
 let failed = 0;
 const rows = [];
 for (const [key, page] of Object.entries(spec)) {
-  if (key.startsWith('_')) continue;
+  if (key.startsWith('_') && key !== '_shell') continue;
   if (!page.file) continue;
   if (changed && ![...changed].some((f) => page.file.endsWith(f) || f.endsWith(page.file))) continue;
   if (filter && !`${key} ${page.file}`.includes(filter)) continue;

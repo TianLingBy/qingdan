@@ -1,4 +1,31 @@
 {
+  "_shell": {
+    "file": "apps/web/src/components/shell/AppShell.tsx",
+    "required": [
+      "app",
+      "ava",
+      "brand",
+      "crumb",
+      "grow",
+      "ib",
+      "logo",
+      "main",
+      "me",
+      "only-d",
+      "only-m",
+      "page",
+      "sb",
+      "sb-foot",
+      "sb-head",
+      "scroll",
+      "search",
+      "top",
+      "view-btn"
+    ],
+    "baseline": [],
+    "enforce": true,
+    "note": "#503（PR #526）应用外壳实门禁组，按 structure.json 原名 `_shell` 扫 AppShell.tsx。覆盖该文件真实画出的稿子骨架 .app > .sb（.sb-head > .brand > .logo、.sb-foot > .me > .ava）+ .main > .top（.ib.only-d/.only-m、.crumb、.grow、.search、.view-btn）+ .scroll > .page；required 19 项全部命中，本组缺口 0。未覆盖的真实外壳项（设计稿有、AppShell 渲染面没有，仍算 #503 缺口）：.co 公司切换器（实现传 layouts/company-switcher.tsx 的 Tailwind select + 自造 .sb-company，ui/nav 的 CompanySwitch 未接）、.kbd 搜索框 Ctrl K 角标（已从 AppShell 删掉，ui/nav 的 SearchTrigger 未接）。.nav 由 components/nav/SidebarNav.tsx 画出，本组只扫 AppShell 与 ui/** import，未纳入（扫描边界，非实现缺口）。结论：本组 PASS 只证明上述 19 个骨架类存在，不是 #503 完整验收；#503 保持 OPEN，不因本组通过自动关闭。"
+  },
   "workbench": {
     "file": "apps/web/src/pages/workbench/WorkbenchPage.tsx",
     "required": [
