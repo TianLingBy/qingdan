@@ -107,9 +107,11 @@ export function AppLayout() {
 
   const routes = useMemo(
     () =>
-      me.data
-        ? visibleRoutes(me.data.scope)
-        : ROUTE_TABLE.filter((route) => route.path !== '/login'),
+      // 权限未知时**不要**把全部页面画出来：那是把「不知道你有没有权限」当成「全都有权限」，
+
+      // 点进去才 403。/auth/me 还在加载或失败时，导航先留空，等 scope 到了再按它过滤。
+
+      me.data ? visibleRoutes(me.data.scope) : [],
     [me.data],
   );
 

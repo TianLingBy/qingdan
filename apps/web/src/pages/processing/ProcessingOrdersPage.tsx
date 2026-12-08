@@ -48,6 +48,7 @@ import {
   type DocPillTone,
 } from '../../components/OrderDetailUI';
 import { allows, type ScopeAction } from '../../lib/access';
+import { useOptionalActiveCompany } from '../../layouts/company-switcher';
 import { useCompanyLabel } from '../../lib/company-directory';
 import { detailIdFromLocation } from '../../lib/detail-route';
 import { employeeDirectoryKey, useEmployeeLabel } from '../../lib/employee-directory';
@@ -1300,6 +1301,8 @@ export function DetailPanel({
 }
 
 export function ProcessingOrdersPage() {
+  // 顶栏公司切换器是全局筛选：选中哪家，列表就只看哪家（空串 = 全部公司）。
+  const activeCompanyId = useOptionalActiveCompany()?.companyId ?? '';
   const employeeLabel = useEmployeeLabel();
   const queryClient = useQueryClient();
   const me = useQuery({ queryKey: authKeys.me, queryFn: authApi.me });
@@ -1427,8 +1430,9 @@ export function ProcessingOrdersPage() {
       keyword: optionalText(keyword),
       cursor: cursors[pageIndex] ?? null,
       scope: scopeFilter || undefined,
+      companyId: activeCompanyId || undefined,
     }),
-    [status, keyword, cursors, pageIndex, scopeFilter],
+    [status, keyword, cursors, pageIndex, scopeFilter, activeCompanyId],
   );
 
   const list = useQuery({
