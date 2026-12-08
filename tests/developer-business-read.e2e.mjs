@@ -262,11 +262,46 @@ try {
   await tenantSelect.waitFor();
   await tenantSelect.locator('option', { hasText: '合成客户甲' }).waitFor({ state: 'attached' });
 
-  // 选客户前：只有 tenants 选项 GET，没有任何业务 GET。
+  // CI 现场（#612）：Linux 无头浏览器里页面从后台恢复会合法地重验租户，实际出现两次 tenants GET。
+  // 用页面已有的 pageshow(persisted) 原生复检路径显式触发一次可控重验，等它真正返回，
+  // 证明本用例覆盖的正是 CI 那条路径；只要求“所有业务请求都是 GET tenants”，不锁次数。
+  const tenantsBeforeRevalidate = seen.filter(
+    (r) => r.path === '/api/v1/developer/business/tenants',
+  ).length;
+  const revalidateResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'GET' &&
+      new URL(response.url()).pathname === '/api/v1/developer/business/tenants',
+    { timeout: 10_000 },
+  );
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  });
+  await revalidateResponse;
+  // 响应头到达不等于 React 已把 select 挂回；先等 select 与合成客户甲选项重新 attached，再做计数/断言。
+  await tenantSelect.waitFor();
+  await tenantSelect.locator('option', { hasText: '合成客户甲' }).waitFor({ state: 'attached' });
+  const tenantsAfterRevalidate = seen.filter(
+    (r) => r.path === '/api/v1/developer/business/tenants',
+  ).length;
+  assert.ok(
+    tenantsAfterRevalidate >= tenantsBeforeRevalidate + 1,
+    '显式触发的第二次租户重验没有真正到达服务端',
+  );
+
+  // 选客户前：选项仍正确，未选公司；所有已发生的业务请求只能是 GET tenants。
   assert.equal(await page.locator('select').count(), 1, '选客户前只应有一个原生 select');
   assert.equal(await tenantSelect.evaluate((el) => el.tagName), 'SELECT');
+  assert.equal(await tenantSelect.inputValue(), '', '选客户前不得预选客户');
   assert.deepEqual(await tenantSelect.locator('option').evaluateAll((os) => os.map((o) => o.value)), ['', TENANT_A, TENANT_B]);
-  assert.deepEqual(businessGets.map((r) => r.path), ['/api/v1/developer/business/tenants'], '选客户前出现业务 GET');
+  const preSelectBusiness = seen.filter((r) => r.path.startsWith('/api/v1/developer/business/'));
+  assert.ok(preSelectBusiness.length >= 1, '选客户前应至少发过一次 tenants');
+  const preSelectUnexpected = preSelectBusiness
+    .map((r) => `${r.method} ${r.path}`)
+    .filter((entry) => entry !== 'GET /api/v1/developer/business/tenants');
+  assert.deepEqual(preSelectUnexpected, [], `选客户前出现非 tenants 业务请求: ${preSelectUnexpected.join('; ')}`);
+  assert.equal(selected.companyId, null, '选客户前不得有已选公司');
+  assert.deepEqual(selectionPosts, [], '选客户前不得有选择写');
 
   await tenantSelect.selectOption(TENANT_A);
   await page.getByRole('button', { name: '选择客户' }).click();
