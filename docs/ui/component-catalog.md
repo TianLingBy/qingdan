@@ -54,7 +54,7 @@
 | `.lg-submit` | 登录页专属主按钮 |
 | `.lg-alt` | 登录页次要入口行 |
 | `.lg-mock` | 登录页演示说明块 |
-| `.lg-alert` | 登录页错误提示（Alert 组件已覆盖语义，版式归登录页） |
+| `.lg-alert` | 登录页错误提示（登录页专用；通用提示走 `Alert` 的 `.alert` + `.alert-{kind}`） |
 | `.meteor-bg` | 星空背景层，SkyBackground 组件（#454/#466） |
 | `.sky-btn` | 星空棱形按钮，SkyBackground |
 | `.sky-hint` | 星空提示，SkyBackground |
