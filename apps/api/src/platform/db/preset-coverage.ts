@@ -144,10 +144,11 @@ export const NOT_A_DOMAIN: readonly { scope: `${DomainKey}.${Action}`; reason: s
   },
 ];
 
-/** 契约里实际被端点用到的 `domain.action` 组合（去重、排序）。 */
+/** 员工业务端点的授权组合。独立开发者名册不使用员工预设；同名业务动作仍照常覆盖。 */
 export function contractScopes(): readonly `${DomainKey}.${Action}`[] {
   const set = new Set<string>();
   for (const route of ROUTES) {
+    if (route.module === 'developer') continue;
     set.add(`${route.domain}.${route.action}`);
   }
   return [...set].sort() as `${DomainKey}.${Action}`[];

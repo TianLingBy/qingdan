@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ROUTES } from '@qingdan/contracts';
 import { POSITIONS } from './seed.js';
+import { developerScopes } from '../../modules/developer/accounts.js';
 import {
   contractScopes,
   NOT_A_DOMAIN,
@@ -117,8 +118,11 @@ describe('出厂预设的权限覆盖（#414 护栏）', () => {
     expect(expected.length).toBeGreaterThan(0);
   });
 
-  it('ROUTES 里的 domain.action 与 contractScopes() 一致（防止清理时漏域）', () => {
-    const fromRoutes = new Set(ROUTES.map((route) => `${route.domain}.${route.action}`));
+  it('每个端点都由其所属身份的授权体系覆盖，员工预设不替开发者授予权限', () => {
+    const fromRoutes = new Set(ROUTES.filter((r) => r.module !== 'developer').map((route) => `${route.domain}.${route.action}`));
     expect([...contractScopes()].sort()).toEqual([...fromRoutes].sort());
+    const consoleRoutes = ROUTES.filter(r => r.module === 'developer' && !r.publicAccess);
+    const grants = developerScopes({can_create:true,can_update:true}).flatMap(g => g.actions.map(a => `${g.domain}.${a}`));
+    expect([...new Set(consoleRoutes.map(r => r.scope))].sort()).toEqual(grants.sort());
   });
 });

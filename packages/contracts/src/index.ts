@@ -41,6 +41,7 @@ export * from './http.js';
 export * from './documents.js';
 export * from './numbering.js';
 export * from './registry.js';
+export * from './admin-accounts.js';
 export * from './routes.js';
 export * from './openapi.js';
 export * from './mcp-map.js';

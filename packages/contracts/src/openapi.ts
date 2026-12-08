@@ -101,7 +101,8 @@ export function buildOpenApiDocument(routes: readonly RouteDef[]): OpenApiDocume
       operationId: route.operationId,
       summary: route.summary,
       tags: [route.domain],
-      security: route.publicAccess ? [] : [{ cookieAuth: [] }, { bearerAuth: [] }],
+      security: route.publicAccess ? [] : route.module === 'developer'
+        ? [{ adminCookieAuth: [] }] : [{ cookieAuth: [] }, { bearerAuth: [] }],
       parameters,
       responses,
       'x-scope': route.scope,
@@ -142,6 +143,7 @@ export function buildOpenApiDocument(routes: readonly RouteDef[]): OpenApiDocume
       schemas,
       securitySchemes: {
         cookieAuth: { type: 'apiKey', in: 'cookie', name: 'qingdan_session' },
+        adminCookieAuth: { type: 'apiKey', in: 'cookie', name: 'qingdan_admin_session' },
         bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'opaque' },
       },
     },
