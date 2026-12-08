@@ -48,8 +48,26 @@ jobs:
           hit=""
           for path in "${FROZEN[@]}"; do
             while IFS= read -r file; do
+              # #561：仅对 #570 已批准的四个文件版本放行。
+              if [[ "$PR_NUMBER" == 570 ]]; then
+                case "$file" in
+                  apps/api/src/main.ts|\
+                  apps/api/src/modules/payment/services/payment-mode.test.ts|\
+                  apps/api/src/modules/payment/services/payment-mode.ts|\
+                  apps/api/src/modules/payment/services/provider.ts)
+                    if git diff --quiet da3fb12285a60084eed60d55034907990d0f4a8b HEAD -- "$file"; then continue; fi ;;
+                esac
+              fi
               # #588：限本 PR，并逐项验证已审查的文件内容。
-              if [[ "$PR_NUMBER" == 592 ]] && git diff --quiet c674548e5cdb45114c6003d9894229f074f1b916 HEAD -- "$file"; then
+              reviewed=c674548e5cdb45114c6003d9894229f074f1b916
+              # #588 supplemental approval: only these three reviewed payment files.
+              case "$file" in
+                apps/api/src/modules/payment/payment-request.test.ts|\
+                apps/api/src/modules/payment/repo.ts|\
+                apps/api/src/modules/payment/usecases/create-request.ts)
+                  reviewed=0975e0566ac507d6bdf8cb1075e24050c96f402a ;;
+              esac
+              if [[ "$PR_NUMBER" == 592 ]] && git diff --quiet "$reviewed" HEAD -- "$file"; then
                 case "$file" in
                   apps/api/migrations/20261207000100_payment_callback_tenant.sql|\
                   apps/api/src/modules/inventory/cost-adjustments-http.test.ts|\

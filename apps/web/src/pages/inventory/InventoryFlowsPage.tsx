@@ -19,10 +19,17 @@ import { formatShanghaiDateTime } from '../../lib/date';
 import { compareDecimal, formatQty } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState } from '../../lib/list-state';
+import { Chip } from '../../ui';
 import { authApi, authKeys } from '../auth/auth-api';
 import { masterdataApi } from '../masterdata/masterdata-api';
-import { internalTradeQueryKeys, internalTradesApi } from '../internal-trades/internal-trades-api';
-import { processingApi, processingQueryKeys } from '../processing/processing-api';
+import {
+  internalTradeQueryKeys,
+  internalTradesApi,
+} from '../internal-trades/internal-trades-api';
+import {
+  processingApi,
+  processingQueryKeys,
+} from '../processing/processing-api';
 import { purchaseApi, purchaseQueryKeys } from '../purchase/purchase-api';
 import { salesApi, salesQueryKeys } from '../sales/sales-api';
 import { inventoryApi, inventoryQueryKeys } from './inventory-api';
@@ -121,14 +128,24 @@ export function flowMatchesKeyword(
   keyword: string,
   resolvedBatchNo: string | null,
   handledByLabel: string,
+  resolvedSourceDocNo?: string | null,
+  resolvedFullBatchNo?: string | null,
 ): boolean {
   const needle = keyword.trim().toLocaleLowerCase();
   if (!needle) return true;
   return [
     flow.batchId,
     resolvedBatchNo ?? '',
+    resolvedFullBatchNo ?? '',
     flow.sourceDocType,
     flow.sourceDocId,
+    resolvedSourceDocNo ?? '',
+    sourceDocLabel(
+      flow.sourceDocType,
+      flow.sourceDocId,
+      resolvedSourceDocNo ?? undefined,
+      flow.occurredAt,
+    ),
     flow.handledBy,
     handledByLabel,
   ]
@@ -178,8 +195,9 @@ export function sourceDocLabel(
 ): string {
   const type = sourceDocTypeKey(sourceDocType);
   const compact = (value: string): string | null => {
-    const matched =
-      /^([ABENI])-(?:[^-]+-)?(\d{8})-(\d{4})$/i.exec(value.trim());
+    const matched = /^([ABENI])-(?:[^-]+-)?(\d{8})-(\d{4})$/i.exec(
+      value.trim(),
+    );
     if (!matched) return null;
     return `${matched[1]!.toUpperCase()}-${matched[2]!.slice(2, 6)}-${matched[3]}`;
   };
@@ -214,8 +232,7 @@ export function inventoryFlowsCsv(
 ): string {
   const lines = rows.map((flow) => {
     const kind = directionOf(flow.delta);
-    const batchNo =
-      batchNoById.get(flow.batchId) ?? shortId(flow.batchId);
+    const batchNo = batchNoById.get(flow.batchId) ?? shortId(flow.batchId);
     const sourceNo = sourceDocNoById.get(
       `${flow.sourceDocType}:${flow.sourceDocId}`,
     );
@@ -223,10 +240,7 @@ export function inventoryFlowsCsv(
       formatShanghaiDateTime(flow.occurredAt),
       batchNo,
       kind.text,
-      flowDeltaText(
-        flow.delta,
-        unitByBatchId.get(flow.batchId) ?? '',
-      ),
+      flowDeltaText(flow.delta, unitByBatchId.get(flow.batchId) ?? ''),
       sourceDocLabel(
         flow.sourceDocType,
         flow.sourceDocId,
@@ -239,6 +253,35 @@ export function inventoryFlowsCsv(
   return [FLOW_EXPORT_COLUMNS.map(csvCell), ...lines]
     .map((line) => line.join(','))
     .join('\r\n');
+}
+
+/**
+ * 游标分页接口没有「导出全量」参数；导出时逐页取完再在本地应用当前关键字与类型。
+ * 重复游标直接报错，避免服务端异常时无限翻页。
+ */
+export async function collectCursorPages<T>(
+  loadPage: (cursor: string | null) => Promise<{
+    readonly items: readonly T[];
+    readonly nextCursor: string | null;
+  }>,
+  initialCursor: string | null = null,
+): Promise<T[]> {
+  const rows: T[] = [];
+  const seenCursors = new Set<string>();
+  let cursor = initialCursor;
+
+  while (true) {
+    if (cursor !== null) {
+      if (seenCursors.has(cursor)) {
+        throw new Error('分页游标重复，已停止导出以避免死循环。');
+      }
+      seenCursors.add(cursor);
+    }
+    const page = await loadPage(cursor);
+    rows.push(...page.items);
+    if (page.nextCursor === null) return rows;
+    cursor = page.nextCursor;
+  }
 }
 
 function downloadCsv(csv: string): void {
@@ -308,9 +351,7 @@ function NumericCell({
   readonly tone?: 'pos' | 'neg';
   readonly children: ReactNode;
 }) {
-  return (
-    <td className={`r num${tone ? ` ${tone}` : ''}`}>{children}</td>
-  );
+  return <td className={`r num${tone ? ` ${tone}` : ''}`}>{children}</td>;
 }
 
 function StateRows({
@@ -368,11 +409,7 @@ function StateRows({
               网络波动或服务暂不可用，已保留你的筛选条件。
             </p>
             <div className="st-actions">
-              <button
-                type="button"
-                className="btn pri btn-p"
-                onClick={onRetry}
-              >
+              <button type="button" className="btn pri btn-p" onClick={onRetry}>
                 <Icon name="refresh" className="ic" />
                 重试
               </button>
@@ -393,12 +430,13 @@ export interface InventoryFlowsPageViewProps {
   readonly employeeLabel: (id: string) => string;
   readonly keyword: string;
   readonly direction: FlowDirectionFilter;
-  readonly counts: Readonly<Record<FlowDirectionFilter, number>>;
+  readonly batchLabel?: string;
   readonly canExport: boolean;
   readonly pageIndex: number;
   readonly hasNext: boolean;
   readonly onKeywordChange: (value: string) => void;
   readonly onDirectionChange: (value: FlowDirectionFilter) => void;
+  readonly onClearBatchFilter: () => void;
   readonly onExport: () => void;
   readonly onPrevious: () => void;
   readonly onNext: () => void;
@@ -415,12 +453,13 @@ export function InventoryFlowsPageView({
   employeeLabel,
   keyword,
   direction,
-  counts,
+  batchLabel,
   canExport,
   pageIndex,
   hasNext,
   onKeywordChange,
   onDirectionChange,
+  onClearBatchFilter,
   onExport,
   onPrevious,
   onNext,
@@ -479,9 +518,14 @@ export function InventoryFlowsPageView({
               >
                 {item.icon ? <Icon name={item.icon} className="ic" /> : null}
                 {item.label}
-                <b>{counts[item.key]}</b>
               </button>
             ))}
+            {batchLabel ? (
+              <Chip on onClick={onClearBatchFilter}>
+                批次 {batchLabel}
+                <Icon name="x" className="ic" />
+              </Chip>
+            ) : null}
           </div>
           <div className="grow" />
           <span className="note">
@@ -588,8 +632,9 @@ export function InventoryFlowsPageView({
             </TableScroll>
             <TableFooter>
               <span>
-                共 {rows.length} 条 ·
-                只追加、不允许改历史流水；金额在批次/单据上，流水本身不带金额
+                本批 {rows.length} 条 ·
+                批次由服务端筛选；关键字与类型在当前批内筛选 ·
+                只追加、不允许改历史流水
               </span>
               <FlowPager
                 pageIndex={pageIndex}
@@ -664,11 +709,7 @@ export function InventoryFlowsPage() {
   const canReadPurchase = allows(me.data?.scope, 'purchase', 'read');
   const canReadProcessing = allows(me.data?.scope, 'processing', 'read');
   const canReadSales = allows(me.data?.scope, 'sales', 'read');
-  const canReadInternalTrade = allows(
-    me.data?.scope,
-    'internal_trade',
-    'read',
-  );
+  const canReadInternalTrade = allows(me.data?.scope, 'internal_trade', 'read');
   const canReadStocktake = allows(me.data?.scope, 'stocktake', 'read');
   const products = useQuery({
     queryKey: PRODUCT_DIRECTORY_KEY,
@@ -679,37 +720,25 @@ export function InventoryFlowsPage() {
   const purchaseDocs = useQuery({
     queryKey: SOURCE_DOC_QUERY_KEYS.A,
     queryFn: () => purchaseApi.list({ cursor: null, limit: 200 }),
-    enabled:
-      me.isSuccess &&
-      canReadPurchase &&
-      sourceDocTypes.has('A'),
+    enabled: me.isSuccess && canReadPurchase && sourceDocTypes.has('A'),
     retry: false,
   });
   const processingDocs = useQuery({
     queryKey: SOURCE_DOC_QUERY_KEYS.B,
     queryFn: () => processingApi.list({ cursor: null, limit: 200 }),
-    enabled:
-      me.isSuccess &&
-      canReadProcessing &&
-      sourceDocTypes.has('B'),
+    enabled: me.isSuccess && canReadProcessing && sourceDocTypes.has('B'),
     retry: false,
   });
   const salesDocs = useQuery({
     queryKey: SOURCE_DOC_QUERY_KEYS.E,
     queryFn: () => salesApi.list({ cursor: null, limit: 200 }),
-    enabled:
-      me.isSuccess &&
-      canReadSales &&
-      sourceDocTypes.has('E'),
+    enabled: me.isSuccess && canReadSales && sourceDocTypes.has('E'),
     retry: false,
   });
   const internalTradeDocs = useQuery({
     queryKey: SOURCE_DOC_QUERY_KEYS.N,
     queryFn: () => internalTradesApi.list({ cursor: null, limit: 200 }),
-    enabled:
-      me.isSuccess &&
-      canReadInternalTrade &&
-      sourceDocTypes.has('N'),
+    enabled: me.isSuccess && canReadInternalTrade && sourceDocTypes.has('N'),
     retry: false,
   });
   const stocktakes = useQuery({
@@ -722,10 +751,7 @@ export function InventoryFlowsPage() {
         cursor: null,
         limit: 200,
       }),
-    enabled:
-      me.isSuccess &&
-      canReadStocktake &&
-      sourceDocTypes.has('I'),
+    enabled: me.isSuccess && canReadStocktake && sourceDocTypes.has('I'),
     retry: false,
   });
   const batchNoById = useMemo(
@@ -734,6 +760,16 @@ export function InventoryFlowsPage() {
         (batchDirectory.data?.items ?? []).map((batch) => [
           batch.id,
           displayBatchNo(batch.batchNo),
+        ]),
+      ),
+    [batchDirectory.data],
+  );
+  const fullBatchNoById = useMemo(
+    () =>
+      new Map(
+        (batchDirectory.data?.items ?? []).map((batch) => [
+          batch.id,
+          batch.batchNo,
         ]),
       ),
     [batchDirectory.data],
@@ -779,10 +815,7 @@ export function InventoryFlowsPage() {
       returnedRows.flatMap((flow) => {
         const orderNo = numberById.get(flow.sourceDocId);
         return orderNo
-          ? [[
-              `${flow.sourceDocType}:${flow.sourceDocId}`,
-              orderNo,
-            ] as const]
+          ? [[`${flow.sourceDocType}:${flow.sourceDocId}`, orderNo] as const]
           : [];
       }),
     );
@@ -798,8 +831,10 @@ export function InventoryFlowsPage() {
     flowMatchesKeyword(
       flow,
       keyword,
-      initialBatch.batchNo ?? null,
+      batchNoById.get(flow.batchId) ?? null,
       employeeLabel(flow.handledBy),
+      sourceDocNoById.get(`${flow.sourceDocType}:${flow.sourceDocId}`),
+      fullBatchNoById.get(flow.batchId) ?? null,
     ),
   );
   const rows = searchedRows.filter(
@@ -812,18 +847,102 @@ export function InventoryFlowsPage() {
   });
   const displayState =
     listState === 'filled' && rows.length === 0 ? 'empty' : listState;
-  const counts: Record<FlowDirectionFilter, number> = {
-    all: searchedRows.length,
-    in: searchedRows.filter((flow) => flowDirection(flow.delta) === 'in')
-      .length,
-    out: searchedRows.filter((flow) => flowDirection(flow.delta) === 'out')
-      .length,
+  const canExport = allows(me.data?.scope, 'inventory_flow', 'export');
+
+  const exportAll = async () => {
+    const exportFlows = await collectCursorPages((cursor) =>
+      inventoryApi.listFlows({
+        batchId,
+        cursor,
+      }),
+    );
+    const exportBatches = await collectCursorPages((cursor) =>
+      inventoryApi.listBatches({
+        cursor,
+        limit: 200,
+      }),
+    );
+    const exportBatchNoById = new Map(
+      exportBatches.map((batch) => [batch.id, displayBatchNo(batch.batchNo)]),
+    );
+    const exportUnitByBatchId = new Map(
+      exportBatches.map((batch) => [
+        batch.id,
+        productUnitById.get(batch.productId) ?? '',
+      ]),
+    );
+    const exportSourceDocNoById = new Map(sourceDocNoById);
+    const sourceTypes = new Set(
+      exportFlows.map((flow) => sourceDocTypeKey(flow.sourceDocType)),
+    );
+    if (sourceTypes.has('A') && canReadPurchase) {
+      const docs = await collectCursorPages((cursor) =>
+        purchaseApi.list({ cursor, limit: 200 }),
+      );
+      docs.forEach((order) => {
+        exportSourceDocNoById.set(`A:${order.id}`, order.orderNo);
+      });
+    }
+    if (sourceTypes.has('B') && canReadProcessing) {
+      const docs = await collectCursorPages((cursor) =>
+        processingApi.list({ cursor }),
+      );
+      docs.forEach((order) => {
+        exportSourceDocNoById.set(`B:${order.id}`, order.orderNo);
+      });
+    }
+    if (sourceTypes.has('E') && canReadSales) {
+      const docs = await collectCursorPages((cursor) =>
+        salesApi.list({ cursor, limit: 200 }),
+      );
+      docs.forEach((order) => {
+        exportSourceDocNoById.set(`E:${order.id}`, order.orderNo);
+      });
+    }
+    if (sourceTypes.has('N') && canReadInternalTrade) {
+      const docs = await collectCursorPages((cursor) =>
+        internalTradesApi.list({ cursor, limit: 200 }),
+      );
+      docs.forEach((order) => {
+        exportSourceDocNoById.set(`N:${order.id}`, order.orderNo);
+      });
+    }
+    if (sourceTypes.has('I') && canReadStocktake) {
+      const docs = await collectCursorPages((cursor) =>
+        inventoryApi.listStocktakes({ cursor, limit: 200 }),
+      );
+      docs.forEach((stocktake) => {
+        exportSourceDocNoById.set(`I:${stocktake.id}`, stocktake.stocktakeNo);
+        exportSourceDocNoById.set(
+          `stocktake:${stocktake.id}`,
+          stocktake.stocktakeNo,
+        );
+      });
+    }
+    const exportRows = exportFlows.filter((flow) => {
+      const keywordMatches = flowMatchesKeyword(
+        flow,
+        keyword,
+        exportBatchNoById.get(flow.batchId) ?? null,
+        employeeLabel(flow.handledBy),
+        exportSourceDocNoById.get(`${flow.sourceDocType}:${flow.sourceDocId}`),
+        fullBatchNoById.get(flow.batchId) ?? null,
+      );
+      return (
+        keywordMatches &&
+        (direction === 'all' || flowDirection(flow.delta) === direction)
+      );
+    });
+    downloadCsv(
+      inventoryFlowsCsv(
+        exportRows,
+        exportBatchNoById,
+        exportUnitByBatchId,
+        exportSourceDocNoById,
+        employeeLabel,
+      ),
+    );
   };
-  const canExport = allows(
-    me.data?.scope,
-    'inventory_flow',
-    'export',
-  );
 
   const clearFilters = () => {
     setKeyword('');
@@ -843,7 +962,13 @@ export function InventoryFlowsPage() {
       employeeLabel={employeeLabel}
       keyword={keyword}
       direction={direction}
-      counts={counts}
+      batchLabel={
+        batchId
+          ? (initialBatch.batchNo ??
+            batchNoById.get(batchId) ??
+            shortId(batchId))
+          : undefined
+      }
       canExport={canExport}
       pageIndex={pageIndex}
       hasNext={Boolean(flows.data?.nextCursor)}
@@ -852,25 +977,17 @@ export function InventoryFlowsPage() {
         setDirection(value);
         setPageIndex(0);
       }}
-      onExport={() =>
-        downloadCsv(
-          inventoryFlowsCsv(
-            rows,
-            batchNoById,
-            unitByBatchId,
-            sourceDocNoById,
-            employeeLabel,
-          ),
-        )
-      }
+      onClearBatchFilter={() => {
+        setBatchId(undefined);
+        setCursors([null]);
+        setPageIndex(0);
+      }}
+      onExport={() => void exportAll()}
       onPrevious={() => setPageIndex((index) => Math.max(0, index - 1))}
       onNext={() => {
         const nextCursor = flows.data?.nextCursor;
         if (!nextCursor) return;
-        setCursors((items) => [
-          ...items.slice(0, pageIndex + 1),
-          nextCursor,
-        ]);
+        setCursors((items) => [...items.slice(0, pageIndex + 1), nextCursor]);
         setPageIndex((index) => index + 1);
       }}
       onClearFilters={clearFilters}

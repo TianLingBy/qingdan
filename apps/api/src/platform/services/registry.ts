@@ -535,6 +535,7 @@ export interface ServiceRegistry {
   readonly salesReceipt?: SalesReceiptPort;
   readonly billingEntitlement?: BillingEntitlementPort;
   readonly processingReferences?: DownstreamReferenceSource;
+  readonly refreshOpenSalesCostFloors?: (tx: SqlClient, query: DownstreamReferenceQuery) => Promise<void>;
   readonly salesReferences?: DownstreamReferenceSource;
   readonly internalTradeReferences?: DownstreamReferenceSource;
   readonly settlementStatus?: SettlementStatusSource;
@@ -680,6 +681,11 @@ export function billingEntitlementPort(): BillingEntitlementPort {
  * 缺少任一必要来源时抛 NOT_IMPLEMENTED，**绝不**把「查不到」降级成「无引用」——
  * 那会让已结算批次被误判成 T1 直接改成本。
  */
+export function salesCostFloorPort() {
+  if (!registry.refreshOpenSalesCostFloors) throw new AppError('NOT_IMPLEMENTED', '销售成本回刷端口未注册');
+  return registry.refreshOpenSalesCostFloors;
+}
+
 export function downstreamReferencePort(): DownstreamReferencePort {
   const sources = [
     registry.processingReferences,

@@ -87,8 +87,9 @@ export function useActiveCompany(): ActiveCompanyValue {
 /**
  * 宽松版：没有 Provider 时返回 `null` 而不是抛错。
  *
- * 用于两类场景：① 「有就标当前公司、没有就不标」的展示型页面；
- * ② 单测里单独渲染某个页面（不套 Provider）时不该直接炸。
+ * 用在两类场景：① 「有就标当前公司、没有就不标」的展示型页面（如设置中心），
+ * 避免为了一个高亮徽标把整页绑死在 Provider 上；② 单测里单独渲染某个页面
+ * （不套 Provider）时不该直接炸。
  */
 export function useOptionalActiveCompany(): ActiveCompanyValue | null {
   return useContext(ActiveCompanyContext);

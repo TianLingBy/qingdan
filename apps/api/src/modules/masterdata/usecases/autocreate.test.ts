@@ -273,6 +273,14 @@ describe('masterdata 开单即建档（D100）', () => {
     expect(rows[0]!.note).toBeNull();
   });
 
+  it('已合并的客户不再作为同名候选', async () => {
+    const obsolete = await draftOf({ kind: 'customer', draft: { name: '已合并客户' } });
+    const canonical = await draftOf({ kind: 'customer', draft: { name: '保留客户' } });
+    await test.database.query('UPDATE customer SET merged_into_id = $1 WHERE id = $2', [canonical.id, obsolete.id]);
+    const next = await draftOf({ kind: 'customer', draft: { name: '已合并客户' } });
+    expect(await queueRowsFor('customer', next.id)).toHaveLength(0);
+  });
+
   it('用例5：电话相同名字不同 → name_phone；同名商品规格不同 → note=同名不同规格', async () => {
     await draftOf({
       kind: 'customer',

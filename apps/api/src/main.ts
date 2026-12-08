@@ -1,4 +1,5 @@
 import { buildApp } from './app.js';
+import { assertPaymentModeOnStartup } from './modules/payment/services/payment-mode.js';
 import { ConfigError, loadConfig } from './platform/config.js';
 import { createPgDatabase } from './platform/db/client.js';
 
@@ -12,6 +13,9 @@ async function main(): Promise<void> {
   let config;
   try {
     config = loadConfig();
+    // 支付模式自检（#561）：生产环境漏配 QINGDAN_PAYMENT_MODE 时默认 mock，
+    // 而 mock 确认端点匿名可写收款；必须在 listen 之前失败，不能等运维点支付才发现。
+    assertPaymentModeOnStartup();
   } catch (error) {
     if (error instanceof ConfigError) {
       console.error(`[api] 启动失败：${error.message}`);

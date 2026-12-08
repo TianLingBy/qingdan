@@ -1,7 +1,7 @@
 # 轻单部署手册（单机 Docker Compose）
 
 > 适用于：一台 Linux 服务器（或装了 Docker Desktop 的 Windows）跑 `postgres + api + caddy`。
-> 本手册不覆盖前端（`apps/web` 暂不部署）。
+> 前端（`apps/web`）由 `caddy` 服务同一个镜像托管（#559）：构建时把 `apps/web/dist` 打进 `deploy/Dockerfile.caddy` 的 `/srv`。
 
 ## 一、前置条件
 
@@ -190,28 +190,23 @@ Chromium 里 `login 200 → /auth/me 200（含 companyIds 与 scope）→ POST /
 （Windows 自带的 `curl.exe` 走 schannel，会因 Caddy 证书没有吊销信息报 `CRYPT_E_NO_REVOCATION_CHECK`，
 加 `--ssl-no-revoke` 即可；浏览器不受影响。）
 
-**前端 SPA 没人托管（这次最容易被当成「打不开」的坑）**
+**前端由 caddy 镜像托管（#559 之后不再需要宿主目录挂载）**
 
-仓库的 `docker-compose.yml` 只编排了 `postgres` / `api` / `caddy` / `migrate`，**没有任何服务托管 `apps/web` 的构建产物**。
-根路径 `/` 会落到 api 的鉴权中间件上，返回 `401 {"code":"UNAUTHENTICATED",...}` —— 浏览器里就是一段 JSON，
-非常像「站点打不开」，其实 API 是好的。
+`docker-compose.yml` 的 `caddy` 服务用 `deploy/Dockerfile.caddy` 构建：多阶段先 `pnpm -C apps/web build`，
+再把 `apps/web/dist` 与 `deploy/Caddyfile` 一起 COPY 进 `caddy:2-alpine` 的 `/srv`。
+`deploy/Caddyfile` 里 `handle /api/*` 反代 `{$QD_UPSTREAM:api:3000}`，其余走 `root * /srv` + `try_files {path} /index.html` + `file_server`。
 
-本机做法（部署副本里的本地文件，**不入库**）：
-
-1. 宿主机 `pnpm -C apps/web build` 产出 `apps/web/dist`；
-2. `docker-compose.override.yml` 把它只读挂进 caddy：`./apps/web/dist:/srv/web:ro`；
-3. `deploy/Caddyfile.local` 里 `handle /api/*` 反代 `api:3000`，其余走 `root * /srv/web` + `try_files {path} /index.html` + `file_server`（SPA 前端路由回退）。
-
-实测（全部 200）：
+单机验收（`curl` 全部 200，实测见 `docs/` 与 PR 附带的报告）：
 
 ```text
-https://qingdan.internal/                     -> 200 text/html（index.html）
-https://qingdan.internal/login                -> 200 text/html
-https://qingdan.internal/assets/index-*.js    -> 200，524185 B
-https://qingdan.internal/api/v1/health        -> 200 application/json
+http://<host>/                -> 200 text/html（index.html，浏览器进 /workbench）
+http://<host>/companies       -> 200 text/html（深链刷新，SPA 回退）
+http://<host>/api/v1/health    -> 200 application/json
 ```
 
-真服务器上线时前端应该做成独立镜像/服务（或在多阶段镜像里加一个 web 阶段 + nginx），不要挂宿主目录。
+历史做法（2026-12 之前，**已废弃**）：宿主机先 `pnpm -C apps/web build`，再用
+`docker-compose.override.yml` 把 `./apps/web/dist:/srv/web:ro` 挂进 stock `caddy:2-alpine`。
+它一换机器就白屏，而且远程 dockerd / dind 看不到宿主机磁盘时会静默挂成空目录。
 
 **IP / localhost 打不开是 TLS 的限制，不是证书没签**
 

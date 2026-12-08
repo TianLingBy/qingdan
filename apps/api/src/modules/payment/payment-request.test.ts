@@ -1,6 +1,9 @@
 import type { PaymentCallbackResult, PaymentRequest, SalesOrder } from '@qingdan/contracts';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createPgDatabase } from '../../platform/db/client.js';
+import { runMigrations } from '../../platform/db/migrate.js';
+import * as paymentRepo from './repo.js';
 import { buildApp } from '../../app.js';
 import { testConfig } from '../../platform/config.js';
 import { DEMO_IDS, seed } from '../../platform/db/seed.js';
@@ -37,7 +40,8 @@ function writeHeaders(
 }
 
 describe('支付发起侧（PGlite + seed）', () => {
-  let test: TestDatabase;
+  const pgUrl = process.env.QINGDAN_PAYMENT_TEST_DB;
+  let test: Pick<TestDatabase, 'database'>;
   let app: FastifyInstance;
   let ownerCookie: string;
   let warehouseCookie: string;
@@ -131,7 +135,13 @@ describe('支付发起侧（PGlite + seed）', () => {
   }
 
   beforeAll(async () => {
-    test = await createTestDatabase();
+    if (pgUrl) {
+      if (new URL(pgUrl).pathname !== '/qingdan_payment_ci') throw new Error('expected dedicated payment test database');
+      test = createPgDatabase(pgUrl);
+      await runMigrations(test.database);
+    } else {
+      test = await createTestDatabase();
+    }
     await seed(test.database);
     await test.database.query(
       `INSERT INTO customer
@@ -186,6 +196,15 @@ describe('支付发起侧（PGlite + seed）', () => {
       status: 'pending',
       paidAt: null,
     });
+    await test.database.transaction(async (tx) => {
+      await tx.query('SET LOCAL ROLE qingdan_app');
+      await tx.query("SELECT set_config('app.tenant_id', '', true)");
+      expect((await tx.query('SELECT id FROM payment_request WHERE id = $1', [payment.id])).rows).toEqual([]);
+      expect((await tx.query('SELECT * FROM public.payment_request_tenant($1)', [payment.providerOrderNo])).rows)
+        .toEqual([{ tenant_id: DEMO_IDS.tenantId }]);
+      expect((await tx.query('SELECT * FROM public.payment_company_tenant($1)', [DEMO_IDS.companyId])).rows)
+        .toEqual([{ tenant_id: DEMO_IDS.tenantId }]);
+    });
     expect(payment.qrContent?.startsWith('qingdan-mock://pay/')).toBe(true);
     expect(payment.payUrl?.startsWith('/mock-pay/')).toBe(true);
     expect(new Date(payment.expiresAt).getTime()).toBeGreaterThan(Date.now());
@@ -204,6 +223,68 @@ describe('支付发起侧（PGlite + seed）', () => {
       [order.id],
     );
     expect(count.rows[0]!.rows).toBe('1');
+  });
+
+  it.skipIf(!pgUrl)('真 PG：回调先入账时不补建支付单', async () => {
+    const order = await createOrder('80', 'req-pg-race');
+    const old = (await createRequest(order.id, 'req-pg-first')).json() as PaymentRequest;
+    await test.database.query('UPDATE sales_order SET total_amount = 65 WHERE id = $1', [order.id]);
+    const cancel = paymentRepo.cancelPendingRequest;
+    // 固定事务交错：创建端已读余额；另一连接恢复原金额并完成整笔回调。
+    const gate = vi.spyOn(paymentRepo, 'cancelPendingRequest').mockImplementationOnce(async (tx, id) => {
+      await test.database.query('UPDATE sales_order SET total_amount = 80 WHERE id = $1', [order.id]);
+      expect((await confirmMock(old.providerOrderNo, 'req-pg-confirm')).statusCode).toBe(200);
+      return cancel(tx, id);
+    });
+    try {
+      expect((await createRequest(order.id, 'req-pg-replace')).statusCode).toBe(409);
+      expect(gate).toHaveBeenCalledOnce();
+      expect((await test.database.query('SELECT id, status FROM payment_request WHERE sales_order_id = $1', [order.id])).rows)
+        .toEqual([{ id: old.id, status: 'paid' }]);
+      expect(Number((await countReceipts(order.id)).rows)).toBe(1);
+    } finally {
+      gate.mockRestore();
+    }
+  });
+
+  it('同一 UUID 大小写并发发起只生成一张支付单', async () => {
+    const order = await createOrder('80', 'req-case');
+    const responses = await Promise.all([
+      createRequest(order.id.toUpperCase(), 'req-case-upper'),
+      createRequest(order.id.toLowerCase(), 'req-case-lower'),
+    ]);
+    expect(responses.map(r => r.statusCode)).toEqual([200, 200]);
+    expect(responses[0]!.json().id).toBe(responses[1]!.json().id);
+  });
+
+  it('撤销未命中时不按旧余额生成替代支付单', async () => {
+    const order = await createOrder('80', 'req-lost-cancel');
+    const first = await createRequest(order.id, 'req-lost-first');
+    expect(first.statusCode).toBe(200);
+    await test.database.query('UPDATE sales_order SET total_amount = 65 WHERE id = $1', [order.id]);
+    // 模拟并发回调赢得状态更新：撤销语句不返回任何行。
+    await test.database.query("CREATE FUNCTION skip_cancel() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$");
+    try {
+      await test.database.query("CREATE TRIGGER skip_cancel BEFORE UPDATE ON payment_request FOR EACH ROW EXECUTE FUNCTION skip_cancel()");
+      expect((await createRequest(order.id, 'req-lost-second')).statusCode).toBe(409);
+      expect((await test.database.query('SELECT id FROM payment_request WHERE sales_order_id = $1', [order.id])).rows)
+        .toEqual([{ id: first.json().id }]);
+    } finally {
+      await test.database.query('DROP FUNCTION skip_cancel() CASCADE');
+    }
+  });
+
+  it('应收余额变化时撤销旧二维码并创建新请求', async () => {
+    const order = await createOrder('80', 'req-repriced');
+    const old = (await createRequest(order.id, 'req-before')).json() as PaymentRequest;
+    await test.database.query('UPDATE sales_order SET total_amount = 65 WHERE id = $1', [order.id]);
+    const response = await createRequest(order.id, 'req-after');
+    expect(response.statusCode).toBe(200);
+    const fresh = response.json() as PaymentRequest;
+    expect(fresh.id).not.toBe(old.id);
+    expect(Number(fresh.amount)).toBe(65);
+    expect((await confirmMock(old.providerOrderNo, 'req-old-confirm')).statusCode).toBe(409);
+    expect((await confirmMock(fresh.providerOrderNo, 'req-new-confirm')).statusCode).toBe(200);
   });
 
   it('③ 已收齐的单发起：422 该单已收齐', async () => {

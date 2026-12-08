@@ -71,11 +71,22 @@ export interface SelectProps {
   readonly onChange: (value: string) => void;
   readonly options: readonly { readonly value: string; readonly label: string }[];
   readonly disabled?: boolean;
+  /**
+   * 无障碍名（`aria-label`）。工具条上常并排两个下拉（公司 / 岗位），
+   * 光靠 `class="sel"` 无法区分，读屏与单测都需要一个名字。
+   */
+  readonly ariaLabel?: string;
 }
 
-export function Select({ value, onChange, options, disabled }: SelectProps) {
+export function Select({ value, onChange, options, disabled, ariaLabel }: SelectProps) {
   return (
-    <select className="sel" value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
+    <select
+      className="sel"
+      value={value}
+      disabled={disabled}
+      aria-label={ariaLabel}
+      onChange={(event) => onChange(event.target.value)}
+    >
       {options.map((option) => (
         <option key={option.value} value={option.value}>{option.label}</option>
       ))}
@@ -98,12 +109,17 @@ export interface ModalProps {
   readonly children: ReactNode;
   readonly actions?: ReactNode;
   readonly onClose?: () => void;
+  readonly onViewportCancel?: () => void;
+}
+
+function openInViewport(node: HTMLDialogElement | null) {
+  if (node && !node.open) node.showModal();
 }
 
 /** 模态：稿子结构 = .modal > h3 + p + 内容 + .acts。 */
-export function Modal({ title, subtitle, children, actions, onClose }: ModalProps) {
-  return (
-    <div className="modal on" role="dialog" aria-modal="true" aria-label={title}>
+export function Modal({ title, subtitle, children, actions, onClose, onViewportCancel }: ModalProps) {
+  const content = (
+    <>
       <h3>{title}</h3>
       {subtitle && <p>{subtitle}</p>}
       {children}
@@ -113,8 +129,13 @@ export function Modal({ title, subtitle, children, actions, onClose }: ModalProp
           ✕
         </button>
       )}
-    </div>
+    </>
   );
+  if (onViewportCancel) {
+    return <dialog ref={openInViewport} className="modal on viewport-form-modal" aria-label={title}
+      onCancel={(event) => { event.preventDefault(); onViewportCancel(); }}>{content}</dialog>;
+  }
+  return <div className="modal on" role="dialog" aria-modal="true" aria-label={title}>{content}</div>;
 }
 
 /** 模态底部按钮行（稿子 .modal .acts，右对齐）。 */
@@ -122,8 +143,15 @@ export function ModalActs({ children }: { readonly children: ReactNode }) {
   return <div className="acts">{children}</div>;
 }
 
+/**
+ * 通用提示条：走 `.alert` + `.alert-{kind}`（app-v30-ext.css）。
+ *
+ * 不要挂 `.lg-alert` —— 那个类默认 `display: none`，只在登录表单
+ * `[data-state="error"]` 下才显示（见 app-v30.css），组件放进弹窗 /
+ * 列表页时会被整块隐藏（#565 公司改名 409 的「重试」就是这么消失的）。
+ */
 export function Alert({ children, kind = 'warn' }: { readonly children: ReactNode; readonly kind?: 'warn' | 'bad' | 'ok' }) {
-  return <div className={`lg-alert ${kind}`} role="alert">{children}</div>;
+  return <div className={`alert alert-${kind}`} role="alert">{children}</div>;
 }
 
 export function Hint({ children }: { readonly children: ReactNode }) {

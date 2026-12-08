@@ -27,9 +27,6 @@ import {
   validateStocktakeRejectReason,
 } from '../reversals/reversals-api';
 
-export const stocktakeCountsQueryKey = (companyId: string) =>
-  ['reversals', 'stocktake', 'counts', companyId] as const;
-
 function stocktakeError(error: unknown, fallback: string): string {
   return error instanceof ApiError
     ? error.message
@@ -64,7 +61,9 @@ export function StocktakesPage() {
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [pageIndex, setPageIndex] = useState(0);
   const [pageSize, setPageSize] = useState(10);
-  const [createKind, setCreateKind] = useState<StocktakeCreateKind | null>(null);
+  const [createKind, setCreateKind] = useState<StocktakeCreateKind | null>(
+    null,
+  );
   const [createBatchId, setCreateBatchId] = useState('');
   const [bookQty, setBookQty] = useState('');
   const [actualQty, setActualQty] = useState('');
@@ -94,16 +93,6 @@ export function StocktakesPage() {
   const list = useQuery({
     queryKey: reversalsQueryKeys.stocktakes(filters),
     queryFn: () => reversalsApi.listStocktakes(filters),
-  });
-
-  const counts = useQuery({
-    queryKey: stocktakeCountsQueryKey(companyId),
-    queryFn: () =>
-      reversalsApi.listStocktakes({
-        companyId: companyId || undefined,
-        limit: 200,
-      }),
-    enabled: me.isSuccess,
   });
 
   const batches = useQuery({
@@ -143,14 +132,6 @@ export function StocktakesPage() {
     }
     return map;
   }, [batchOptions, productById]);
-
-  const countItems = counts.data?.items ?? items;
-  const chipCounts: Record<StocktakeStatusFilter, number> = {
-    '': countItems.length,
-    待审批: countItems.filter((item) => item.status === '待审批').length,
-    已批准: countItems.filter((item) => item.status === '已批准').length,
-    已驳回: countItems.filter((item) => item.status === '已驳回').length,
-  };
 
   const create = useMutation({
     mutationFn: (input: {
@@ -200,10 +181,7 @@ export function StocktakesPage() {
   });
 
   const reject = useMutation({
-    mutationFn: (input: {
-      readonly row: Stocktake;
-      readonly reason: string;
-    }) =>
+    mutationFn: (input: { readonly row: Stocktake; readonly reason: string }) =>
       reversalsApi.rejectStocktake(input.row.id, input.row.version, {
         confirm: true,
         reason: input.reason,
@@ -327,7 +305,6 @@ export function StocktakesPage() {
       <StocktakesPageView
         state={listState}
         items={items}
-        counts={chipCounts}
         status={status}
         keyword={keyword}
         companyLabel={companyLabel}
