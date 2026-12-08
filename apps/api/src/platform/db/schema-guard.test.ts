@@ -74,4 +74,17 @@ describe('schema-guard 启动期结构检查', () => {
     ]);
     await expect(assertSchemaReady(test.database)).resolves.toBeUndefined();
   });
+
+  it('012/013（首位归属与改名）也必须登记并在各自缺失时拒绝', async () => {
+    const ids = ['20261208001200_primary_owner_binding.sql', '20261208001300_rename_names.sql'];
+    for (const id of ids) {
+      expect(REQUIRED_MIGRATIONS).toContain(id);
+      const test = await open();
+      await test.database.query(`DELETE FROM schema_migrations WHERE id = $1`, [id]);
+      await expect(assertSchemaReady(test.database)).rejects.toThrow(SchemaOutOfDateError);
+      await expect(assertSchemaReady(test.database)).rejects.toThrow(
+        new RegExp(`缺少迁移 ${id.replace(/\./g, '\\.')}`),
+      );
+    }
+  });
 });

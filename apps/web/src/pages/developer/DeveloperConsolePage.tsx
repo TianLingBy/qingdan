@@ -143,6 +143,25 @@ export function DeveloperConsolePage() {
       {notice && <Alert kind="ok">{notice}</Alert>}
       {error && <Alert kind="bad">{error}</Alert>}
 
+      <p>
+        <Button
+          variant="pri"
+          onClick={() => {
+            if (typeof window !== 'undefined') window.location.assign('/developer/customers');
+          }}
+        >
+          进入真实客户目录
+        </Button>{' '}
+        <Button
+          variant="sm"
+          onClick={() => {
+            if (typeof window !== 'undefined') window.location.assign('/developer/login');
+          }}
+        >
+          开发者登录
+        </Button>
+      </p>
+
       <ListPage<AdminAccount>
         title="管理员账号"
         subtitle="开发者控制台：新建、启用、停用管理员账号。"

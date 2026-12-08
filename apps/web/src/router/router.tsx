@@ -305,10 +305,26 @@ const customerDirectoryRoute = createRoute({
   ),
 });
 
+/** 开发者独立登录：与员工登录分离，登录成功直接进入真实客户目录。 */
+const DeveloperLoginPage = lazyRouteComponent(
+  () => import('../pages/developer/DeveloperLoginPage'),
+  'DeveloperLoginPage',
+);
+const developerLoginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/developer/login',
+  component: () => (
+    <Suspense fallback={<PageLoading />}>
+      <DeveloperLoginPage />
+    </Suspense>
+  ),
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
   uiKitRoute,
+  developerLoginRoute,
   customerDirectoryRoute,
   appLayoutRoute.addChildren([...regularPageRoutes, settingsRoute, developerRoute]),
   v30InventoryLayoutRoute.addChildren(inventoryPageRoutes),

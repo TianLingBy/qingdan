@@ -126,8 +126,48 @@ export type TenantDraft = {
 export const EMPTY_TENANT_DRAFT: TenantDraft = { name: '', companyName: '', phone: '' };
 
 /** 前端必填校验；格式/唯一性仍由契约与后端兜底。 */
-export function validateTenantDraft(draft: TenantDraft): string | null {
-  if (draft.name.trim() === '') return '请填写客户姓名';
+/** 改名输入：只改姓名，不去动手机号/权限/主账号归属。 */
+export function validateRenameName(name: string): string | null {
+  if (name.trim() === '') return '请填写姓名';
+  if (name.trim().length > 64) return '姓名不能超过 64 个字';
+  return null;
+}
+
+/** 异步响应回来时客户是否仍是操作目标；切换后不提示成功、不刷新别户。 */
+export function renameTargetMatches(currentTenantId: string | null, targetTenantId: string): boolean {
+  return currentTenantId === targetTenantId;
+}
+
+export function describeRenameError(error: unknown): EmployeeStatusProblem {
+  if (error instanceof ApiError) {
+    const reason = (error.details as { reason?: unknown } | null)?.reason;
+    if (
+      error.code === 'STATE_CONFLICT' &&
+      (reason === 'PRIMARY_OWNER_MISSING' ||
+        reason === 'PRIMARY_OWNER_CHANGED' ||
+        reason === 'PRIMARY_OWNER_AMBIGUOUS')
+    ) {
+      return {
+        kind: 'generic',
+        title: '无法确认开户时的首位主账号',
+        desc: '本次未修改。请由运维核对开户时的首位主账号后再试。',
+      };
+    }
+    if (error.status === 409 || error.status === 428 || error.code === 'VERSION_CONFLICT') {
+      return { kind: 'conflict', title: '姓名已被其他人修改', desc: '这条记录刚被改过，请刷新后再改。' };
+    }
+    if (error.status === 404) {
+      return { kind: 'generic', title: '记录不存在', desc: '客户或员工可能已被删除，请刷新目录。' };
+    }
+    if (error.status === 401 || error.status === 403) {
+      const view = describeCustomerDirectoryError(error);
+      return { kind: 'blocked', title: view.title, desc: view.desc };
+    }
+  }
+  return { kind: 'generic', title: '改名失败', desc: '请稍后重试。' };
+}
+
+export function validateTenantDraft(draft: TenantDraft): string | null {  if (draft.name.trim() === '') return '请填写客户姓名';
   if (draft.name.trim().length > 64) return '客户姓名不能超过 64 个字';
   if (draft.companyName.trim() === '') return '请填写公司名称';
   if (draft.companyName.trim().length > 64) return '公司名称不能超过 64 个字';
@@ -451,6 +491,7 @@ function TenantStatus({ status }: { readonly status: DeveloperCustomerTenant['st
 function employeeColumns(
   canUpdate: boolean,
   onAction: (employee: DeveloperCustomerEmployee) => void,
+  onRename: (employee: DeveloperCustomerEmployee) => void,
 ): readonly Column<DeveloperCustomerEmployee>[] {
   const columns: Column<DeveloperCustomerEmployee>[] = [
     { key: 'name', title: '员工', render: (e) => e.name },
@@ -468,9 +509,18 @@ function employeeColumns(
       title: '操作',
       align: 'right',
       render: (e) => (
-        <Button variant="sm" onClick={() => onAction(e)}>
-          {e.status === '在职' ? '停用' : '恢复'}
-        </Button>
+        <span>
+          {!e.isOwner && (
+            <>
+              <Button variant="sm" onClick={() => onRename(e)}>
+                改名
+              </Button>{' '}
+            </>
+          )}
+          <Button variant="sm" onClick={() => onAction(e)}>
+            {e.status === '在职' ? '停用' : '恢复'}
+          </Button>
+        </span>
       ),
     });
   }
@@ -517,6 +567,20 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
   const [tenantProblem, setTenantProblem] = useState<EmployeeStatusProblem | null>(null);
   const [tenantNotice, setTenantNotice] = useState<string | null>(null);
   const [tenantOpening, setTenantOpening] = useState(false);
+  const [renameCustomer, setRenameCustomer] = useState<{
+    readonly tenantId: string;
+    readonly version: number;
+    readonly name: string;
+  } | null>(null);
+  const [renameEmployee, setRenameEmployee] = useState<{
+    readonly tenantId: string;
+    readonly employeeId: string;
+    readonly version: number;
+    readonly name: string;
+  } | null>(null);
+  const [renameInputError, setRenameInputError] = useState<string | null>(null);
+  const [renameProblem, setRenameProblem] = useState<EmployeeStatusProblem | null>(null);
+  const [renameNotice, setRenameNotice] = useState<string | null>(null);
   // 延迟响应期间用户可能切户；用 ref 读「此刻仍选中的客户」，不依赖闭包里的旧 selected。
   const currentTenantId = useRef<string | null>(tenantId);
   currentTenantId.current = tenantId;
@@ -583,6 +647,64 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
         queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
       }
       setProblem(next);
+    },
+  });
+
+  const renameCustomerMutation = useMutation({
+    mutationFn: (target: NonNullable<typeof renameCustomer>) =>
+      api.renameCustomer(target.tenantId, target.name, target.version),
+    onSuccess: async (updated) => {
+      const target = renameCustomer;
+      setRenameCustomer(null);
+      setRenameInputError(null);
+      if (!target || updated.tenantId !== target.tenantId || !renameTargetMatches(currentTenantId.current, target.tenantId)) {
+        return;
+      }
+      setRenameProblem(null);
+      setRenameNotice(`客户姓名已改为「${updated.name}」，首位主账号姓名同步更新，公司名称不变。`);
+      await Promise.all([
+        queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'customers'] }),
+        queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'employees'] }),
+        queryClient.resetQueries({ queryKey: TENANT_SUMMARY_ROOT }),
+      ]);
+    },
+    onError: (error) => {
+      const next = describeRenameError(error);
+      setRenameCustomer(null);
+      setRenameNotice(null);
+      if (next.kind === 'blocked') queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+      setRenameProblem(next);
+    },
+  });
+
+  const renameEmployeeMutation = useMutation({
+    mutationFn: (target: NonNullable<typeof renameEmployee>) =>
+      api.renameEmployee(target.tenantId, target.employeeId, target.name, target.version),
+    onSuccess: async (updated) => {
+      const target = renameEmployee;
+      setRenameEmployee(null);
+      setRenameInputError(null);
+      if (
+        !target ||
+        updated.id !== target.employeeId ||
+        updated.tenantId !== target.tenantId ||
+        !renameTargetMatches(currentTenantId.current, target.tenantId)
+      ) {
+        return;
+      }
+      setRenameProblem(null);
+      setRenameNotice(`员工姓名已改为「${updated.name}」。`);
+      await Promise.all([
+        queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'employees'] }),
+        queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'customers'] }),
+      ]);
+    },
+    onError: (error) => {
+      const next = describeRenameError(error);
+      setRenameEmployee(null);
+      setRenameNotice(null);
+      if (next.kind === 'blocked') queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+      setRenameProblem(next);
     },
   });
 
@@ -798,7 +920,25 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
 
   return (
     <div className="dev-cust">
-      <PageHeader title="轻单客户账号" subtitle="这里列出使用轻单的客户及其员工，不是客户的往来单位。" />
+      <PageHeader
+        title="轻单客户账号"
+        subtitle="这里列出使用轻单的客户及其员工，不是客户的往来单位。"
+        actions={
+          identity.isSuccess
+            ? [
+                {
+                  label: '退出开发者登录',
+                  onClick: () => {
+                    void api.logout().finally(() => {
+                      queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+                      if (typeof window !== 'undefined') window.location.assign('/developer/login');
+                    });
+                  },
+                },
+              ]
+            : []
+        }
+      />
 
       {problem?.kind === 'blocked' ? (
         <Card>
@@ -827,7 +967,21 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
               <Search value={keyword} onChange={setKeyword} placeholder="搜索客户名称" />
             </div>
             {customerError ? (
-              <ErrorState title={customerError.title} desc={customerError.desc} onRetry={() => void customers.refetch()} />
+              <>
+                <ErrorState title={customerError.title} desc={customerError.desc} onRetry={() => void customers.refetch()} />
+                {customerError.kind === 'login' && (
+                  <p>
+                    <Button
+                      variant="pri"
+                      onClick={() => {
+                        if (typeof window !== 'undefined') window.location.assign('/developer/login');
+                      }}
+                    >
+                      去开发者登录
+                    </Button>
+                  </p>
+                )}
+              </>
             ) : customerState === 'loading' ? (
               <LoadingState />
             ) : customerState === 'empty' ? (
@@ -966,7 +1120,52 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                   )}
                 </div>
                 <div className="dev-cust__section">
-                  <h4>主账号</h4>
+                  <div className="dev-cust__section-h">
+                    <h4>主账号</h4>
+                    {canUpdateTenant && (
+                      <Button
+                        variant="sm"
+                        onClick={() => {
+                          setRenameInputError(null);
+                          setRenameProblem(null);
+                          setRenameNotice(null);
+                          setRenameCustomer({
+                            tenantId: selected.tenantId,
+                            version: selected.version,
+                            name: selected.name,
+                          });
+                        }}
+                      >
+                        修改客户姓名
+                      </Button>
+                    )}
+                  </div>
+                  {renameNotice && <Alert kind="ok">{renameNotice}</Alert>}
+                  {renameProblem && (
+                    <Alert kind="warn">
+                      <div>{renameProblem.title}</div>
+                      <div className="muted">{renameProblem.desc}</div>
+                      {renameProblem.kind === 'conflict' && (
+                        <ModalActs>
+                          <Button variant="sm" onClick={() => setRenameProblem(null)}>
+                            再想想
+                          </Button>
+                          <Button
+                            variant="sm"
+                            onClick={() => {
+                              setRenameProblem(null);
+                              void Promise.all([
+                                queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'customers'] }),
+                                queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'employees'] }),
+                              ]);
+                            }}
+                          >
+                            刷新
+                          </Button>
+                        </ModalActs>
+                      )}
+                    </Alert>
+                  )}
                   {selected.owners.length === 0 ? (
                     <p className="dev-cust__note">未设置主账号</p>
                   ) : (
@@ -1010,9 +1209,22 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                 ) : (
                   <>
                     <Table
-                      columns={employeeColumns(canUpdate, (employee) =>
+                      columns={employeeColumns(
+                      canUpdate,
+                      (employee) =>
                         setPending({ tenantId: selected.tenantId, tenantName: selected.name, employee }),
-                      )}
+                      (employee) => {
+                        setRenameInputError(null);
+                        setRenameProblem(null);
+                        setRenameNotice(null);
+                        setRenameEmployee({
+                          tenantId: selected.tenantId,
+                          employeeId: employee.id,
+                          version: employee.version,
+                          name: employee.name,
+                        });
+                      },
+                    )}
                       rows={employeeRows}
                       rowKey={(e) => e.id}
                     />
@@ -1203,6 +1415,94 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
               }}
             >
               {tenantStatusMutation.isPending ? '提交中…' : tenantStatusChange!.confirmLabel}
+            </Button>
+          </ModalActs>
+        </Modal>
+      )}
+
+      {renameCustomer !== null && canUpdateTenant && (
+        <Modal
+          title="修改客户姓名"
+          subtitle={`客户：${renameCustomer.name}`}
+          onClose={renameCustomerMutation.isPending ? undefined : () => setRenameCustomer(null)}
+        >
+          <Field label="客户姓名" required>
+            <Input
+              value={renameCustomer.name}
+              onChange={(v) => setRenameCustomer({ ...renameCustomer, name: v })}
+              placeholder="1-64 字"
+            />
+          </Field>
+          <p className="dev-cust__note">同时更新首位主账号的姓名，公司名称不变。</p>
+          {renameInputError && <Alert kind="warn">{renameInputError}</Alert>}
+          <ModalActs>
+            <Button variant="sm" disabled={renameCustomerMutation.isPending} onClick={() => setRenameCustomer(null)}>
+              取消
+            </Button>
+            <Button
+              variant="pri"
+              disabled={renameCustomerMutation.isPending}
+              onClick={() => {
+                if (renameCustomerMutation.isPending) return;
+                const message = validateRenameName(renameCustomer.name);
+                if (message !== null) {
+                  setRenameInputError(message);
+                  return;
+                }
+                if (!renameTargetMatches(currentTenantId.current, renameCustomer.tenantId)) {
+                  setRenameCustomer(null);
+                  setRenameProblem({ kind: 'conflict', title: '客户已切换', desc: '改名已取消，请重新选择客户。' });
+                  return;
+                }
+                setRenameInputError(null);
+                renameCustomerMutation.mutate({ ...renameCustomer, name: renameCustomer.name.trim() });
+              }}
+            >
+              {renameCustomerMutation.isPending ? '提交中…' : '确认改名'}
+            </Button>
+          </ModalActs>
+        </Modal>
+      )}
+
+      {renameEmployee !== null && canUpdate && (
+        <Modal
+          title="修改员工姓名"
+          subtitle={`员工：${renameEmployee.name}`}
+          onClose={renameEmployeeMutation.isPending ? undefined : () => setRenameEmployee(null)}
+        >
+          <Field label="员工姓名" required>
+            <Input
+              value={renameEmployee.name}
+              onChange={(v) => setRenameEmployee({ ...renameEmployee, name: v })}
+              placeholder="1-64 字"
+            />
+          </Field>
+          <p className="dev-cust__note">只改这名员工本人的姓名，不影响主账号、整户状态或手机号。</p>
+          {renameInputError && <Alert kind="warn">{renameInputError}</Alert>}
+          <ModalActs>
+            <Button variant="sm" disabled={renameEmployeeMutation.isPending} onClick={() => setRenameEmployee(null)}>
+              取消
+            </Button>
+            <Button
+              variant="pri"
+              disabled={renameEmployeeMutation.isPending}
+              onClick={() => {
+                if (renameEmployeeMutation.isPending) return;
+                const message = validateRenameName(renameEmployee.name);
+                if (message !== null) {
+                  setRenameInputError(message);
+                  return;
+                }
+                if (!renameTargetMatches(currentTenantId.current, renameEmployee.tenantId)) {
+                  setRenameEmployee(null);
+                  setRenameProblem({ kind: 'conflict', title: '客户已切换', desc: '改名已取消，请重新选择客户。' });
+                  return;
+                }
+                setRenameInputError(null);
+                renameEmployeeMutation.mutate({ ...renameEmployee, name: renameEmployee.name.trim() });
+              }}
+            >
+              {renameEmployeeMutation.isPending ? '提交中…' : '确认改名'}
             </Button>
           </ModalActs>
         </Modal>

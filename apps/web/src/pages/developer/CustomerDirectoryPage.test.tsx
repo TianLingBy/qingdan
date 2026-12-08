@@ -21,17 +21,20 @@ import {
   describeEmployeeCreateError,
   describeEmployeeStatusChange,
   describeEmployeeStatusError,
+  describeRenameError,
   describeTenantConfirmGate,
   describeTenantStatusChange,
   describeTenantStatusError,
   employeeDraftPayload,
   mergePage,
+  renameTargetMatches,
   resolveTenantConfirm,
   tenantDraftPayload,
   tenantSubmitTargetMatches,
   tenantSummaryKey,
   toggleId,
   validateEmployeeDraft,
+  validateRenameName,
   validateTenantDraft,
 } from './CustomerDirectoryPage';
 
@@ -101,6 +104,15 @@ const neverCalled: DeveloperCustomersApi = {
     throw new Error('不应触发网络请求（测试使用预置缓存）');
   },
   setTenantStatus: () => {
+    throw new Error('不应触发网络请求（测试使用预置缓存）');
+  },
+  logout: () => {
+    throw new Error('不应触发网络请求（测试使用预置缓存）');
+  },
+  renameCustomer: () => {
+    throw new Error('不应触发网络请求（测试使用预置缓存）');
+  },
+  renameEmployee: () => {
     throw new Error('不应触发网络请求（测试使用预置缓存）');
   },
 };
@@ -179,6 +191,23 @@ describe('轻单客户账号目录页面', () => {
     expect(html).toContain('未获查看权限');
     expect(html).not.toContain('甲老板');
     expect(html).not.toContain('189****1001');
+
+    // 401（未登录开发者后台）额外给出可达登录入口；403 不给。
+    const loginClient = createQueryClient();
+    loginClient.setQueryData(key, { pages: [DIRECTORY], pageParams: [undefined] });
+    const loginQuery = loginClient.getQueryCache().find({ queryKey: key })!;
+    (loginQuery as unknown as { setState: (state: unknown) => void }).setState({
+      status: 'error',
+      error: new ApiError({ status: 401, code: 'UNAUTHENTICATED', message: 'x' }),
+    });
+    const loginHtml = renderToStaticMarkup(
+      <QueryClientProvider client={loginClient}>
+        <CustomerDirectoryPage api={neverCalled} />
+      </QueryClientProvider>,
+    );
+    expect(loginHtml).toContain('需要登录开发者后台');
+    expect(loginHtml).toContain('去开发者登录');
+    expect(html).not.toContain('去开发者登录');
   });
 
   it('目录加载更多入口按 nextCursor 出现；合并去重不重复', () => {
@@ -510,5 +539,46 @@ describe('整户开户与整户状态（前端规则）', () => {
     expect(tenantSubmitTargetMatches(T1, T1, T1)).toBe(true);
     expect(tenantSubmitTargetMatches(T1, T2, T1)).toBe(false);
     expect(tenantSubmitTargetMatches(T1, T1, T2)).toBe(false);
+  });
+
+  it('改名：同名校验、409/404/403 口径、跨户目标守卫，owner 行没有个人改名入口', () => {
+    expect(validateRenameName('  ')).toBe('请填写姓名');
+    expect(validateRenameName('名'.repeat(65))).toBe('姓名不能超过 64 个字');
+    expect(validateRenameName('新名字')).toBeNull();
+    expect(describeRenameError(new ApiError({ status: 409, code: 'VERSION_CONFLICT', message: 'x' })).kind).toBe('conflict');
+    expect(describeRenameError(new ApiError({ status: 404, code: 'NOT_FOUND', message: 'x' })).title).toContain('不存在');
+    expect(describeRenameError(new ApiError({ status: 403, code: 'FORBIDDEN', message: 'x' })).kind).toBe('blocked');
+    expect(renameTargetMatches(T1, T1)).toBe(true);
+    expect(renameTargetMatches(T2, T1)).toBe(false);
+    expect(renameTargetMatches(null, T1)).toBe(false);
+
+    const html = render(T1, {
+      ...UPDATE_IDENTITY,
+      scopes: [...UPDATE_IDENTITY.scopes, 'developer_tenants.update'],
+    });
+    expect(html).toContain('修改客户姓名');
+    // 员工表里只有非 owner 行出现「改名」；owner 行不展示个人改名入口。
+    expect((html.match(/>改名</g) ?? []).length).toBe(1);
+    expect(html).not.toContain('修改员工姓名');
+
+    const readHtml = render(T1, READ_IDENTITY);
+    expect(readHtml).not.toContain('修改客户姓名');
+    expect((readHtml.match(/>改名</g) ?? []).length).toBe(0);
+  });
+
+  it('改名：STATE_CONFLICT 的首位主账号证据缺失不当作版本冲突，不提示刷新', () => {
+    for (const reason of ['PRIMARY_OWNER_MISSING', 'PRIMARY_OWNER_CHANGED', 'PRIMARY_OWNER_AMBIGUOUS']) {
+      const view = describeRenameError(
+        new ApiError({ status: 409, code: 'STATE_CONFLICT', message: 'x', details: { reason } }),
+      );
+      expect(view.kind).toBe('generic');
+      expect(view.title).toContain('首位主账号');
+      expect(view.desc).toContain('未修改');
+      expect(view.desc).toContain('运维');
+      expect(view.desc).not.toContain('刷新');
+    }
+    expect(
+      describeRenameError(new ApiError({ status: 409, code: 'VERSION_CONFLICT', message: 'x' })).kind,
+    ).toBe('conflict');
   });
 });
