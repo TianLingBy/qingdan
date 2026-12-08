@@ -111,6 +111,7 @@ node .tmp/e2e-v013/shoot-detail-redo.mjs purchase 进行中
 | 2 | 操作日志（第 21 页） | #554 | `ListPage` | 额度 25 → 实际 **0** | 缺口 5 → 1（`field`，在 baseline；需 #553 的工具口径） | 待跑 | `audit-logs.md` |
 | 3 | 主数据四页（商品 / 客户 / 供应商 / 加工厂） | #555 | `ListPage` + `beforeCard` / `children` 插槽 | 额度 37 → **21**（余量在内联表单与详情面板） | 四页缺口 2（`field` `tools`，在 baseline） | 待跑 | `masterdata.md` |
 | 4 | 公司管理 | 本轮 | `ListPage` + `FormModal` | 额度 22 → 实际 **0** | 缺口 **0** | **28 处**（骨架 12 + 数据 11 + 入口/文案 5；见 `companies.md`）；像素 4.04%（记录 6.53%） | `companies.md` |
+| 5 | 员工（第 16 页） | #558 | `ListPage` | 额度 13 → 实际 **0** | 缺口 **0** | **7 处**（工具条 5 + 卡片外套 1 + 说明段 1；卡内真实差异 39 处，见 `employees.md`）；像素 17.24%（记录 17.96%） | `employees.md` |
 
 填表轮的分支是**一条链**：`#553`（工具口径）→ `#550` → `#554` → `#555` → 公司管理。
 后一层把前一层当基线，每层只给 `ListPage` 加自己需要的那一个插槽
@@ -125,3 +126,9 @@ node .tmp/e2e-v013/shoot-detail-redo.mjs purchase 进行中
 前五张单据页（A / B / E / N / C）与利润报表仍是手写骨架，待统一迁到 `ui/`：
 迁移时**同时**下调 `tools/ui-parity/component-only.json` 的额度，并在 PR 里登记
 第 6 关的「组件层缺口」（见 `api-integration.md`「第 6 关还缺的 7 个类名」）。
+
+员工页顺手补了三个**组件缺口**（页面照稿子画不出来、不补就得自己拼类名）：
+`Table` 右列补 `num`（稿子是 `class="r num "`，`num` = tabular-nums，缺了金额列会跳）、
+`Status` 补 `cancel` 档（稿子停用是 `st cancel`；v3 样式表里没有这条规则，
+渲染成默认灰与稿子一致）、`Select` 补 `ariaLabel`（工具条并排两个下拉，读屏与单测都要名字）。
+三处都只加不改，对所有 `ListPage` 页生效，详见 `employees.md`。

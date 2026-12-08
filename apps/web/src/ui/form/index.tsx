@@ -71,11 +71,22 @@ export interface SelectProps {
   readonly onChange: (value: string) => void;
   readonly options: readonly { readonly value: string; readonly label: string }[];
   readonly disabled?: boolean;
+  /**
+   * 无障碍名（`aria-label`）。工具条上常并排两个下拉（公司 / 岗位），
+   * 光靠 `class="sel"` 无法区分，读屏与单测都需要一个名字。
+   */
+  readonly ariaLabel?: string;
 }
 
-export function Select({ value, onChange, options, disabled }: SelectProps) {
+export function Select({ value, onChange, options, disabled, ariaLabel }: SelectProps) {
   return (
-    <select className="sel" value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
+    <select
+      className="sel"
+      value={value}
+      disabled={disabled}
+      aria-label={ariaLabel}
+      onChange={(event) => onChange(event.target.value)}
+    >
       {options.map((option) => (
         <option key={option.value} value={option.value}>{option.label}</option>
       ))}

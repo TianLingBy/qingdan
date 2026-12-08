@@ -14,7 +14,7 @@
   { "id": "inventory-light", "route": "/inventory", "refHash": "inventory", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
   { "id": "inventory-flows-light", "route": "/inventory-flows", "refHash": "inventory-flows", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
   { "id": "stocktakes-light", "route": "/stocktakes", "refHash": "stocktakes", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
-  { "id": "employees-light", "route": "/employees", "refHash": "employees", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "employees-light", "route": "/employees", "refHash": "employees", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section, main > .wrap", "ready": "table" },
   { "id": "permissions-light", "route": "/permissions", "refHash": "permissions", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table, .card" },
   { "id": "companies-light", "route": "/companies", "refHash": "companies", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section, main > .wrap", "ready": "table" },
   { "id": "profit-report-light", "route": "/profit-report", "refHash": "profit-report", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table, .card" },
