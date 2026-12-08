@@ -4,7 +4,7 @@
 >
 > **真源优先级**：`packages/contracts/src/*.ts`（契约）→ `docs/api/openapi.yaml`（生成物）→ 用例实现 `apps/api/src/modules/**/usecases/*.ts`。本文每个结论都标了 `file:line`；标「待补」的地方是仓库里查不到的，没有编造。
 >
-> **端点清单**：见 [`docs/kb/04-端点索引.md`](04-端点索引.md)（152 个操作 / 113 条路径）。
+> **端点清单**：见 [`docs/kb/04-端点索引.md`](04-端点索引.md)。数量与逐条 scope 以生成物 [`docs/api/openapi.yaml`](../api/openapi.yaml) 为准，本文不复写会漂移的计数。
 
 ## 0. 读前须知
 
@@ -185,7 +185,7 @@ Token 的 `status` / 过期 / IP 白名单都在每次请求校验，停用后�
 
 ## 5. 乐观锁（If-Match 强 ETag）
 
-51 个写操作要求 `If-Match`（04 表「If-Match」列为「是」的行，对应 `x-requires-if-match: true`）。
+标了 `x-requires-if-match: true` 的写操作必须带 `If-Match`（逐条名单看 04 表「If-Match」列；数量以 [`docs/api/openapi.yaml`](../api/openapi.yaml) 为准，当前 56 条）。
 
 ### 5.1 规则
 
@@ -283,16 +283,16 @@ Token 的 `status` / 过期 / IP 白名单都在每次请求校验，停用后�
 
 另外：AI 的每次**写**请求还必须带 `X-Reason`，缺 → `422 VALIDATION_FAILED`（`apps/api/src/platform/http/audit-context.ts:82-92`、`packages/contracts/src/http.ts:33-36`）。
 
-### 9.2 152 个操作里，70 个对 AI 关闭
+### 9.2 169 个操作里，87 个对 AI 关闭
 
-按域统计：employee 8、permission 4、company 1、api_integration 2、product 1、customer 5、supplier 2、processor 2、stocktake 4、inventory_qty 4、sales 7、customer_return 2、purchase 7、supplier_return 3、processing 7、internal_trade 5、settlement 2、commission 2、payment 2。明细（`(reasonRequired)` 表示该动作还要求 `X-Reason`）：
+按域统计：employee 8、permission 4、company 1、api_integration 9、product 1、customer 5、supplier 2、processor 2、stocktake 4、inventory_qty 4、sales 7、customer_return 2、purchase 7、supplier_return 3、processing 7、internal_trade 5、settlement 2、commission 2、payment 2、developer_customer_accounts 7、developer_tenants 3。其中 17 条是开发者控制台接口（`module: 'developer'`）：2 条发码/登录为 `security: []`，其余 15 条声明 `adminCookieAuth`；这 17 条都拒绝 `Authorization`，不能复用员工 Cookie / AI Bearer，也不能拿来给员工或 AI 补「全权」。明细（`(reasonRequired)` 表示该动作还要求 `X-Reason`）：
 
 | 域 | AI 禁止的操作 |
 | --- | --- |
 | employee | `POST /api/v1/auth/code`、`POST /api/v1/auth/login`、`POST /api/v1/auth/logout`、`POST /api/v1/employees`、`DELETE /api/v1/employees/{id}`(reasonRequired)、`POST /api/v1/employees/me/phone/request`(reasonRequired)、`POST /api/v1/employees/me/phone/confirm`(reasonRequired)、`DELETE /api/v1/employees/me/sessions/{id}`(reasonRequired) |
 | permission | `POST /api/v1/positions`、`PATCH /api/v1/positions/{id}`、`DELETE /api/v1/positions/{id}`、`PATCH /api/v1/employees/{employeeId}/permissions`（均 reasonRequired） |
 | company | `POST /api/v1/companies` |
-| api_integration | `POST /api/v1/api-tokens`、`DELETE /api/v1/api-tokens/{id}`(reasonRequired) |
+| api_integration | `POST /api/v1/api-tokens`、`DELETE /api/v1/api-tokens/{id}`(reasonRequired)、`POST /api/v1/developer/auth/code`、`POST /api/v1/developer/auth/login`、`GET /api/v1/developer/auth/me`、`POST /api/v1/developer/auth/logout`、`GET /api/v1/admin-accounts`、`POST /api/v1/admin-accounts`、`PATCH /api/v1/admin-accounts/{id}` |
 | product | `DELETE /api/v1/products/{id}`(reasonRequired) |
 | customer | `DELETE /api/v1/customers/{id}`、`DELETE /api/v1/customer-contacts/{contactId}`、`POST /api/v1/masterdata/dedupe/{id}/keep-separate`、`POST /api/v1/masterdata/dedupe/{id}/reopen`、`POST /api/v1/masterdata/dedupe/{id}/merge`（均 reasonRequired） |
 | supplier | `DELETE /api/v1/suppliers/{id}`、`DELETE /api/v1/supplier-contacts/{contactId}`（reasonRequired） |
@@ -308,8 +308,10 @@ Token 的 `status` / 过期 / IP 白名单都在每次请求校验，停用后�
 | settlement | `POST /api/v1/settlement-orders/{id}/confirm`、`POST /api/v1/settlement-orders/{id}/unsettle`（reasonRequired） |
 | commission | `POST /api/v1/commission-rates`、`DELETE /api/v1/commission-rates/{id}`（reasonRequired） |
 | payment | `POST /api/v1/sales-orders/{orderId}/payment-requests`、`POST /api/v1/payments/mock/{providerOrderNo}/confirm`（reasonRequired） |
+| developer_customer_accounts | `GET /api/v1/developer/customers`、`GET /api/v1/developer/customers/{tenantId}/employees`、`POST /api/v1/developer/customers/{tenantId}/employees`、`PATCH /api/v1/developer/customers/{tenantId}/employees/{employeeId}/status`、`GET /api/v1/developer/customers/{tenantId}/status-summary`、`PATCH /api/v1/developer/customers/{tenantId}/employees/{employeeId}/name`、`GET /api/v1/developer/customers/{tenantId}/employee-options`（仅控制台会话） |
+| developer_tenants | `POST /api/v1/developer/customers`、`PATCH /api/v1/developer/customers/{tenantId}/status`、`PATCH /api/v1/developer/customers/{tenantId}/name`（仅控制台会话） |
 
-（完整字段见 `openapi.yaml` 每个 operation 的 `x-ai-policy.policy` / `.reasonRequired`；统计口径 `allow` 82 / `forbid` 70。）
+（完整字段见 [`docs/api/openapi.yaml`](../api/openapi.yaml) 每个 operation 的 `x-ai-policy.policy` / `.reasonRequired`；统计口径 `allow` 82 / `forbid` 87。开发者接口 17 条中，2 条发码/登录是 `security: []`，其余 15 条只认 `qingdan_admin_session`；17 条均拒绝 `Authorization`，员工 Cookie / AI Bearer 不能复用，见 `apps/api/src/platform/auth/plugin.ts:146-151`。）
 
 ### 9.3 为什么是这些动作
 
@@ -400,7 +402,7 @@ curl -sS "$BASE/api/v1/products?companyId=COMPANY_ID&page=1&pageSize=20" \
 | 1 | 「版本不符 → 412」 | 实际是 **409 `VERSION_CONFLICT`**；缺 If-Match 是 **428**。全仓 `packages/contracts/src`、`apps/api/src` 里 `412` 零命中 | `packages/contracts/src/errors.ts:15,23`、`errors.test.ts:16-19` |
 | 2 | 「无 view_price 时金额键不存在」 | 实际是**键保留、值为 `null`** | `apps/api/src/modules/sales/services/masking.ts:10-11`、`docs/decisions.md:17` |
 | 3 | 「400 校验错误」 | 系统**没有 400**，4xx 一律重映射 422 | `apps/api/src/platform/http/errors.ts:74-79` |
-| 4 | 「`x-scope` 为空表示无需额外 scope」 | 152 个操作**全部**有非空 `x-scope`；匿名端点靠 `publicAccess` | `packages/contracts/src/openapi.ts:104` |
+| 4 | 「`x-scope` 为空表示无需额外 scope」 | 169 个操作**全部**有非空 `x-scope`；匿名端点靠 `publicAccess` | `packages/contracts/src/openapi.ts:104` |
 | 5 | OpenAPI 里 `GET /sales-orders/export` 声明了 `cursor`/`limit` | 运行时传了就 422（`SalesExportQuerySchema` 继承了 `PageQuerySchema`） | `packages/contracts/src/exports.ts:99`、`:86-97` |
 | 6 | 契约 `HEADERS.idempotencyKey` 存在 | **服务端没有代码读 `Idempotency-Key`**；`IDEMPOTENCY_CONFLICT` 枚举已定义但未使用 | `packages/contracts/src/http.ts:11`、全仓 0 命中 |
 | 7 | `parseIfMatch` 接受 `3` 与 `"3"` 两种 | 用例层正则 `/^"([0-9]+)"$/` **只认带引号** | `packages/contracts/src/envelope.ts:31-35` vs `apps/api/src/modules/sales/usecases/sales-orders.ts:295` |
