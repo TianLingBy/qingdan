@@ -24,6 +24,7 @@ export interface FormFieldSpec {
 }
 
 export interface FormModalProps {
+  readonly viewportModal?: boolean;
   readonly title: string;
   readonly subtitle?: string;
   readonly fields: readonly FormFieldSpec[];
@@ -38,6 +39,7 @@ export interface FormModalProps {
 }
 
 export function FormModal({
+  viewportModal,
   title,
   subtitle,
   fields,
@@ -50,7 +52,7 @@ export function FormModal({
   onCancel,
 }: FormModalProps) {
   return (
-    <Modal title={title} subtitle={subtitle}>
+    <Modal title={title} subtitle={subtitle} onViewportCancel={viewportModal ? () => { if (!submitting) onCancel?.(); } : undefined}>
       <FormGrid>
         {fields.map((field) => (
           <Field key={field.key} label={field.label} wide={field.wide} required={field.required} error={field.error}>

@@ -16,7 +16,7 @@
   { "id": "stocktakes-light", "route": "/stocktakes", "refHash": "stocktakes", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
   { "id": "employees-light", "route": "/employees", "refHash": "employees", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
   { "id": "permissions-light", "route": "/permissions", "refHash": "permissions", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table, .card" },
-  { "id": "companies-light", "route": "/companies", "refHash": "companies", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
+  { "id": "companies-light", "route": "/companies", "refHash": "companies", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section, main > .wrap", "ready": "table" },
   { "id": "profit-report-light", "route": "/profit-report", "refHash": "profit-report", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table, .card" },
   { "id": "audit-logs-light", "route": "/audit-logs", "refHash": "audit-logs", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section", "ready": "table" },
   { "id": "api-integration-light", "route": "/api-integration", "refHash": "api-integration", "theme": "light", "refRoot": "main.page", "appRoot": "main .page, main > section, main > .wrap", "ready": "table, .card" },
