@@ -33,7 +33,7 @@
 
 - **它是什么**：集团内部交易与成本归集的台账系统。采购 A → 入库建批次 → 加工 B / 销售 E / 内部交易 N → 结算 C 一单一成本；冲正走 R（客户退货）/ S（供应商退货）/ I（盘点）。
 - **认证**：手机号验证码登录（`POST /api/v1/auth/code` → `POST /api/v1/auth/login`），下发 httpOnly cookie；AI/脚本用 `POST /api/v1/api-tokens` 建长期 token（明文只回一次）。
-- **权限**：功能域 × 动作，**25 域 × 11 动作**（`read read_all create update approve ship delete merge view_price view_handler export`），scope 形如 `sales.ship`。**没有职位判断，只有权限点**。
+- **权限**：功能域 × 动作，**27 个声明域（25 个业务域 + 2 个开发者控制台域）× 11 个动作**（`read read_all create update approve ship delete merge view_price view_handler export`），scope 形如 `sales.ship`。员工/老板的授权面只有 25 个业务域；2 个开发者控制台域不进员工权限，也不接受员工 Cookie 或 AI Bearer（真源：`packages/contracts/src/domains.ts:40-59`、`apps/api/src/platform/authz/service.ts:116-128`）。**没有职位判断，只有权限点**；域清单见 [`02-权限与身份模型.md`](02-权限与身份模型.md)。
 - **脱敏**：没有 `view_price` 时，**单据类**响应（采购/销售/加工/内部交易/结算）的金额字段返回 `null`（不下发 0、不删键、不 403，见 `apps/api/src/modules/purchase/services/masking.ts:31-52`）；**对接人汇总类**响应（客户/供应商/加工厂 summary）则**不下发该键**（`packages/contracts/src/contacts.ts:17-18`）。没有 `view_handler` 时经手人脱敏。
 - **写操作**：必须带 `If-Match: "<version>"`。缺头 → **428 `PRECONDITION_REQUIRED`**；版本旧 → **409 `VERSION_CONFLICT`**（`packages/contracts/src/errors.ts:15,23`；本仓库没有 412）。
 - **数据隔离**：几乎一切都按 `companyId` 隔离，跨公司等同于「不存在」。
