@@ -53,4 +53,25 @@ describe('schema-guard 启动期结构检查', () => {
     const app = buildApp({ config: testConfig(), database: test.database });
     await expect(app.ready()).rejects.toThrow(SchemaOutOfDateError);
   });
+
+  it('只缺 011 也必须拒绝并指名 011；补回后才允许启动', async () => {
+    // #600 B2：011 决定整户停用只清登录码、不误清换号码。
+    // 其余 REQUIRED 全部在册、只少这一条时，仍必须启动失败，不能静默跑 00900 旧语义。
+    const test = await open();
+    await test.database.query(`DELETE FROM schema_migrations WHERE id = $1`, [
+      '20261208001100_tenant_status_login_scope.sql',
+    ]);
+    await expect(assertSchemaReady(test.database)).rejects.toThrow(SchemaOutOfDateError);
+    await expect(assertSchemaReady(test.database)).rejects.toThrow(
+      /缺少迁移 20261208001100_tenant_status_login_scope\.sql/,
+    );
+    expect(REQUIRED_MIGRATIONS).toContain('20261208001100_tenant_status_login_scope.sql');
+
+    // 补回后（guard 只读 id）应能启动。
+    await test.database.query(`INSERT INTO schema_migrations (id, checksum) VALUES ($1, $2)`, [
+      '20261208001100_tenant_status_login_scope.sql',
+      'guard-test',
+    ]);
+    await expect(assertSchemaReady(test.database)).resolves.toBeUndefined();
+  });
 });

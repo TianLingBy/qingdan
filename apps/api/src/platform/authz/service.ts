@@ -1,7 +1,7 @@
 import {
   ACTION_KEYS,
   AppError,
-  DOMAIN_KEYS,
+  BUSINESS_DOMAIN_KEYS,
   ScopeMatrixSchema,
   allowsScope,
   type ScopeMatrix,
@@ -114,7 +114,7 @@ export async function computeAuthz(db: SqlClient, input: AuthzInput): Promise<Au
 
   // 老板 = 全权限免配（D15 / F8）：不依赖岗位绑定，直接给全量域 × 动作。
   if (row.is_owner) {
-    const ownerScope = DOMAIN_KEYS.map((domain) => ({
+    const ownerScope = BUSINESS_DOMAIN_KEYS.map((domain) => ({
       domain,
       actions: [...ACTION_KEYS],
     })) as ScopeMatrix;

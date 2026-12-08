@@ -48,6 +48,109 @@ jobs:
           hit=""
           for path in "${FROZEN[@]}"; do
             while IFS= read -r file; do
+              # #600：仅允许 #603 → main 中下列 63 个文件的已审查版本。
+              if [[ "$PR_NUMBER" == 603 && "$BASE_REF" == main ]]; then
+                case "$file" in
+                  apps/api/migrations/20261208000300_tenant_version.sql|\
+                  apps/api/migrations/20261208000400_developer_customer_read_scope.sql|\
+                  apps/api/migrations/20261208000500_developer_customer_create.sql|\
+                  apps/api/migrations/20261208000600_developer_customer_update_scope.sql|\
+                  apps/api/migrations/20261208000700_developer_tenant_scope.sql|\
+                  apps/api/migrations/20261208000800_developer_tenant_full_create.sql|\
+                  apps/api/migrations/20261208000900_developer_tenant_status.sql|\
+                  apps/api/migrations/20261208001000_audit_flush_tenant.sql|\
+                  apps/api/migrations/20261208001100_tenant_status_login_scope.sql|\
+                  apps/api/src/app.ts|\
+                  apps/api/src/main.ts|\
+                  apps/api/src/modules/developer/accounts.ts|\
+                  apps/api/src/modules/developer/auth.ts|\
+                  apps/api/src/modules/developer/customer-create.test.ts|\
+                  apps/api/src/modules/developer/customer-create.ts|\
+                  apps/api/src/modules/developer/customer-directory.test.ts|\
+                  apps/api/src/modules/developer/customer-directory.ts|\
+                  apps/api/src/modules/developer/customer-employee-create.test.ts|\
+                  apps/api/src/modules/developer/customer-employee-create.ts|\
+                  apps/api/src/modules/developer/customer-employee-options.ts|\
+                  apps/api/src/modules/developer/customer-employee-routes.test.ts|\
+                  apps/api/src/modules/developer/customer-employee-status.test.ts|\
+                  apps/api/src/modules/developer/customer-employee-status.ts|\
+                  apps/api/src/modules/developer/customer-read-scope.test.ts|\
+                  apps/api/src/modules/developer/customer-routes.test.ts|\
+                  apps/api/src/modules/developer/customer-status-routes.test.ts|\
+                  apps/api/src/modules/developer/customer-tenant-routes.test.ts|\
+                  apps/api/src/modules/developer/routes.ts|\
+                  apps/api/src/modules/developer/tenant-scope.test.ts|\
+                  apps/api/src/modules/developer/tenant-status-routes.test.ts|\
+                  apps/api/src/modules/developer/tenant-status.test.ts|\
+                  apps/api/src/modules/developer/tenant-status.ts|\
+                  apps/api/src/modules/platform/permission-overrides.test.ts|\
+                  apps/api/src/modules/platform/positions.test.ts|\
+                  apps/api/src/modules/platform/usecases/api-tokens.ts|\
+                  apps/api/src/modules/platform/usecases/login.ts|\
+                  apps/api/src/modules/platform/usecases/permission-overrides.ts|\
+                  apps/api/src/modules/platform/usecases/send-code.ts|\
+                  apps/api/src/platform/audit/writer.test.ts|\
+                  apps/api/src/platform/audit/writer.ts|\
+                  apps/api/src/platform/auth/issuance-guard.test.ts|\
+                  apps/api/src/platform/auth/issuance-guard.ts|\
+                  apps/api/src/platform/auth/session-store.ts|\
+                  apps/api/src/platform/authz/service.test.ts|\
+                  apps/api/src/platform/authz/service.ts|\
+                  apps/api/src/platform/config.ts|\
+                  apps/api/src/platform/db/preset-coverage.test.ts|\
+                  apps/api/src/platform/db/preset-coverage.ts|\
+                  apps/api/src/platform/db/schema-guard.test.ts|\
+                  apps/api/src/platform/db/schema-guard.ts|\
+                  apps/api/src/platform/http/route-mount.ts|\
+                  docs/api/openapi.yaml|\
+                  packages/contracts/src/admin-accounts.ts|\
+                  packages/contracts/src/authz.ts|\
+                  packages/contracts/src/developer-customers.test.ts|\
+                  packages/contracts/src/developer-customers.ts|\
+                  packages/contracts/src/developer-employee-create.ts|\
+                  packages/contracts/src/domains.ts|\
+                  packages/contracts/src/index.ts|\
+                  packages/contracts/src/openapi.test.ts|\
+                  packages/contracts/src/positions.ts|\
+                  packages/contracts/src/routes.ts|\
+                  packages/contracts/src/todos.test.ts)
+                    if git diff --quiet 164cff3ac22173a8d44961d4fcfa4fb1fba5315e HEAD -- "$file"; then continue; fi ;;
+                esac
+              fi
+              # #597：只对 #598 -> main 的已核对内容放行，主线合并后回收。
+              if [[ "$PR_NUMBER" == 598 && "$BASE_REF" == main ]]; then
+                case "$file" in
+                  apps/api/migrations/20261208000100_developer_accounts.sql|\
+                  apps/api/migrations/20261208000200_developer_login_code_retention.sql|\
+                  apps/api/src/app.ts|\
+                  apps/api/src/main.ts|\
+                  apps/api/src/modules/developer/accounts-ops.ts|\
+                  apps/api/src/modules/developer/accounts.test.ts|\
+                  apps/api/src/modules/developer/accounts.ts|\
+                  apps/api/src/modules/developer/auth.test.ts|\
+                  apps/api/src/modules/developer/auth.ts|\
+                  apps/api/src/modules/developer/retention-scheduler.test.ts|\
+                  apps/api/src/modules/developer/retention.test.ts|\
+                  apps/api/src/modules/developer/retention.ts|\
+                  apps/api/src/modules/developer/routes.test.ts|\
+                  apps/api/src/modules/developer/routes.ts|\
+                  apps/api/src/modules/index.ts|\
+                  apps/api/src/platform/auth/plugin.ts|\
+                  apps/api/src/platform/db/preset-coverage.test.ts|\
+                  apps/api/src/platform/db/preset-coverage.ts|\
+                  apps/api/src/platform/http/developer-phone-conflict.test.ts|\
+                  apps/api/src/platform/http/errors.ts|\
+                  apps/api/src/platform/http/route-mount.ts|\
+                  docs/api/openapi.yaml|\
+                  packages/contracts/src/admin-accounts.test.ts|\
+                  packages/contracts/src/admin-accounts.ts|\
+                  packages/contracts/src/index.ts|\
+                  packages/contracts/src/modules.ts|\
+                  packages/contracts/src/openapi.ts|\
+                  packages/contracts/src/routes.ts)
+                    if git diff --quiet c5a60a1d98537bf0b28def08dba0a1a0df5431c7 HEAD -- "$file"; then continue; fi ;;
+                esac
+              fi
               # #561：仅对 #570 已批准的四个文件版本放行。
               if [[ "$PR_NUMBER" == 570 ]]; then
                 case "$file" in

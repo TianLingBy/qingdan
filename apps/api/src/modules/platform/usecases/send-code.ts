@@ -2,7 +2,12 @@ import { AppError } from '@qingdan/contracts';
 import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import type { AppConfig } from '../../../platform/config.js';
-import type { Database } from '../../../platform/db/client.js';
+import {
+  isIssuableAccount,
+  loadIssuableAccount,
+  lockCustomerAccountScope,
+} from '../../../platform/auth/issuance-guard.js';
+import type { Database, SqlClient } from '../../../platform/db/client.js';
 import { requestIdFor } from '../../../platform/http/request-id.js';
 import type { SmsSender } from '../../../platform/sms/tencent.js';
 
@@ -31,6 +36,14 @@ export interface SendCodeContext {
 
 export interface SendCodeResult {
   readonly sent: true;
+}
+
+/** `auth_find_login` 的返回列；只取签发复检需要的字段。 */
+interface LoginLookupRow {
+  tenant_id: string;
+  employee_id: string;
+  employee_status: string;
+  tenant_status: string;
 }
 
 function isProduction(config: AppConfig): boolean {
@@ -108,65 +121,87 @@ export async function sendLoginCode(ctx: SendCodeContext): Promise<SendCodeResul
     ctx.request.log.info({ phone, code }, '非生产环境：登录验证码仅打印，不发送短信');
   }
 
-  await database.query(
-    `INSERT INTO login_code (id, phone, purpose, code_hash, expires_at, request_ip, request_id)
-     VALUES ($1, $2, 'login', $3, now() + ($4 || ' minutes')::interval, $5, $6)`,
-    [
-      randomUUID(),
-      phone,
-      hashLoginCode(phone, code, ctx.config.loginCodePepper),
-      String(ttlMinutes),
-      ctx.request.ip,
-      requestIdFor(ctx.request),
-    ],
-  );
+  // #600 B1：登录码也是可换取会话的凭证，落库必须与停用共用同一把租户级锁，
+  // 并在持锁后复检「员工在职 + 租户启用」。停用先提交 → 不落码；发码先提交 →
+  // 停用事务会把未消费的码一起作废，恢复后不会留下可用的旧码。
+  // 短信已在上面发出；这里拒绝落库仍返回 sent=true，不向客户端暴露账号状态。
+  await database.transaction(async (tx) => {
+    const found = await tx.query<LoginLookupRow>('SELECT * FROM auth_find_login($1)', [phone]);
+    const row = found.rows[0];
+    if (row) {
+      await tx.query(`SELECT set_config('app.tenant_id', $1, true)`, [row.tenant_id]);
+      await lockCustomerAccountScope(tx, row.tenant_id);
+      const account = await loadIssuableAccount(tx, row.tenant_id, row.employee_id);
+      if (!isIssuableAccount(account)) return;
+    }
+    await tx.query(
+      `INSERT INTO login_code (id, phone, purpose, code_hash, expires_at, request_ip, request_id)
+       VALUES ($1, $2, 'login', $3, now() + ($4 || ' minutes')::interval, $5, $6)`,
+      [
+        randomUUID(),
+        phone,
+        hashLoginCode(phone, code, ctx.config.loginCodePepper),
+        String(ttlMinutes),
+        ctx.request.ip,
+        requestIdFor(ctx.request),
+      ],
+    );
+  });
 
   return { sent: true };
 }
 
 /**
- * 校验并消费验证码。返回 false 表示：没有有效码 / 已过期 / 已用过 / 次数超限 / 码不对。
- * 调用方统一按 `UNAUTHENTICATED` 处理，不区分原因。
+ * 校验并消费验证码（在调用方事务内）。返回 false 表示：没有有效码 / 已过期 /
+ * 已用过 / 次数超限 / 码不对。只消费 `purpose='login'` 的码，不碰换绑手机号的码。
  */
+export async function consumeLoginCodeInTx(
+  tx: SqlClient,
+  config: AppConfig,
+  phone: string,
+  code: string,
+): Promise<boolean> {
+  const found = await tx.query<{ id: string; code_hash: string }>(
+    `SELECT id, code_hash FROM login_code
+      WHERE phone = $1
+        AND purpose = 'login'
+        AND consumed_at IS NULL
+        AND expires_at > now()
+        AND attempts < $2
+      ORDER BY created_at DESC
+      LIMIT 1
+      FOR UPDATE`,
+    [phone, MAX_ATTEMPTS],
+  );
+  const row = found.rows[0];
+  if (!row) return false;
+
+  const expected = Buffer.from(hashLoginCode(phone, code, config.loginCodePepper), 'hex');
+  const actual = Buffer.from(row.code_hash, 'hex');
+  const matched = expected.length === actual.length && timingSafeEqual(expected, actual);
+
+  if (!matched) {
+    await tx.query('UPDATE login_code SET attempts = attempts + 1 WHERE id = $1', [row.id]);
+    return false;
+  }
+
+  const consumed = await tx.query<{ id: string }>(
+    `UPDATE login_code
+        SET consumed_at = now()
+      WHERE id = $1
+        AND consumed_at IS NULL
+      RETURNING id`,
+    [row.id],
+  );
+  return consumed.rows.length > 0;
+}
+
+/** 单独事务版（登录以外的地方用）；登录路径必须用 `consumeLoginCodeInTx` 与签发同事务。 */
 export async function consumeLoginCode(
   database: Database,
   config: AppConfig,
   phone: string,
   code: string,
 ): Promise<boolean> {
-  return database.transaction(async (tx) => {
-    const found = await tx.query<{ id: string; code_hash: string }>(
-      `SELECT id, code_hash FROM login_code
-        WHERE phone = $1
-          AND purpose = 'login'
-          AND consumed_at IS NULL
-          AND expires_at > now()
-          AND attempts < $2
-        ORDER BY created_at DESC
-        LIMIT 1
-        FOR UPDATE`,
-      [phone, MAX_ATTEMPTS],
-    );
-    const row = found.rows[0];
-    if (!row) return false;
-
-    const expected = Buffer.from(hashLoginCode(phone, code, config.loginCodePepper), 'hex');
-    const actual = Buffer.from(row.code_hash, 'hex');
-    const matched = expected.length === actual.length && timingSafeEqual(expected, actual);
-
-    if (!matched) {
-      await tx.query('UPDATE login_code SET attempts = attempts + 1 WHERE id = $1', [row.id]);
-      return false;
-    }
-
-    const consumed = await tx.query<{ id: string }>(
-      `UPDATE login_code
-          SET consumed_at = now()
-        WHERE id = $1
-          AND consumed_at IS NULL
-        RETURNING id`,
-      [row.id],
-    );
-    return consumed.rows.length > 0;
-  });
+  return database.transaction((tx) => consumeLoginCodeInTx(tx, config, phone, code));
 }

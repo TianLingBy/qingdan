@@ -3,6 +3,7 @@ import type { AppConfig } from '../platform/config.js';
 import type { SmsSender } from '../platform/sms/tencent.js';
 import { registerServices, resetServices } from '../platform/services/registry.js';
 import { registerInternalTradeRoutes } from './internal-trade/routes.js';
+import { registerDeveloperRoutes } from './developer/routes.js';
 import { internalTradeReferenceServices } from './internal-trade/services/references.js';
 import { registerInventoryRoutes } from './inventory/routes.js';
 import { inventoryServices } from './inventory/services/ports.js';
@@ -35,6 +36,7 @@ import { settlementStatusServices } from './settlement/services/status.js';
  */
 export const MOUNTED_MODULE_KEYS = [
   'platform',
+  'developer',
   'masterdata',
   'inventory',
   'sales',
@@ -83,6 +85,7 @@ export function registerModules(app: FastifyInstance, options: RegisterModulesOp
     smsSender: options.smsSender,
   });
   registerMasterdataRoutes(app);
+  registerDeveloperRoutes(app, options);
   registerInventoryRoutes(app);
   registerSalesRoutes(app);
   registerPurchaseRoutes(app);

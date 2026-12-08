@@ -117,6 +117,16 @@ export async function flushAuditOutbox(
     const tenantFilter = tenantId ? 'AND tenant_id = $2' : 'AND tenant_id IS NULL';
     const params = tenantId ? [auditId, tenantId] : [auditId];
 
+    // 租户日志：应用角色没有 audit_log 的 SELECT，不能走 INSERT…SELECT…ON CONFLICT+SELECT。
+    // 固定 SECURITY DEFINER 函数只搬本租户这一行（幂等、缺行抛错），不扩共享角色表权限。
+    if (tenantId) {
+      const flushed = await tx.query<{ ok: boolean }>('SELECT public.audit_flush_tenant($1) AS ok', [auditId]);
+      if (flushed.rows[0]?.ok !== true) {
+        throw new Error(`审计搬运失败：${auditId} 未确认`);
+      }
+      return;
+    }
+
     const inserted = await tx.query<{ id: string }>(
       `INSERT INTO audit_log ${INSERT_COLUMNS}
        SELECT ${COLUMN_LIST} FROM audit_outbox

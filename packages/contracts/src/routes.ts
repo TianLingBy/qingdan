@@ -3,6 +3,9 @@ import { DOMAIN_KEYS, ACTION_KEYS } from './domains.js';
 import { defineRoute, type RouteDef } from './registry.js';
 import { ApiTokenCreatedSchema, ApiTokenSchema, EmployeeSummarySchema } from './entities.js';
 import { AuditLogSchema } from './audit.js';
+import { ADMIN_ACCOUNT_ROUTES } from './admin-accounts.js';
+import { DEVELOPER_CUSTOMER_ROUTES } from './developer-customers.js';
+import { DEVELOPER_EMPLOYEE_CREATE_ROUTES } from './developer-employee-create.js';
 import { ScopeMatrixSchema } from './authz.js';
 import { WorkbenchEntryListSchema } from './workbench.js';
 import { PageQuerySchema, pageSchema } from './pagination.js';
@@ -299,6 +302,11 @@ export const ROUTES: readonly RouteDef[] = [
   ...SETTINGS_ROUTES,
   // —— report 模块：利润报表 2 条（D43 / #97，Issue #164）——
   ...PROFIT_REPORT_ROUTES,
+  ...ADMIN_ACCOUNT_ROUTES,
+  // #600 B2b-2：轻单客户账号目录两个只读端点（独立域 developer_customer_accounts）
+  ...DEVELOPER_CUSTOMER_ROUTES,
+  // #600 W3：指定客户下新建普通员工 + 新建表单候选（需独立 create 授予）
+  ...DEVELOPER_EMPLOYEE_CREATE_ROUTES,
 ];
 
 export const ROUTE_PARAM = IdParam;

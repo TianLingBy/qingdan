@@ -1,4 +1,4 @@
-import { AppError, SYSTEM_ACTOR_ID, type RouteDef } from '@qingdan/contracts';
+import { AppError, PLATFORM_ACTOR_PREFIX, SYSTEM_ACTOR_ID, type RouteDef } from '@qingdan/contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { recordAuditFailure, wasFailureAuditRecorded } from '../audit/writer.js';
 import { requestIdFor } from './request-id.js';
@@ -50,7 +50,7 @@ function headerValue(request: FastifyRequest, name: string): string | undefined 
 
 function objectIdOf(request: FastifyRequest): string | null {
   const params = request.params as Record<string, unknown> | undefined;
-  const value = params?.employeeId ?? params?.id;
+  const value = params?.tenantId ?? params?.employeeId ?? params?.id;
   return typeof value === 'string' ? value : null;
 }
 
@@ -74,12 +74,13 @@ async function auditHandlerFailure(
   if (!database) return;
 
   const principal = request.principal;
+  const admin = request.adminSession;
   try {
     await recordAuditFailure(database, {
       tenantId: principal?.tenantId ?? null,
-      actorType: principal?.actorType ?? 'system',
-      actorId: principal?.actorId ?? SYSTEM_ACTOR_ID,
-      credentialId: principal?.credentialId ?? null,
+      actorType: admin ? 'platform' : principal?.actorType ?? 'system',
+      actorId: admin ? PLATFORM_ACTOR_PREFIX + admin.id : principal?.actorId ?? SYSTEM_ACTOR_ID,
+      credentialId: admin?.sessionId ?? principal?.credentialId ?? null,
       source: request.auditSource,
       action: route.operationId,
       objectType: failureObjectTypes[route.operationId] ?? 'http_request',
@@ -125,6 +126,12 @@ export function mountRoutes(app: FastifyInstance, options: MountRoutesOptions): 
     app.route({
       method: route.method,
       url: fastifyPath(route.path),
+      // 控制台的拒绝（含仅持员工凭证、跨源等 onRequest 阶段失败）同样要留痕。
+      ...(route.module === 'developer' ? {
+        onError: async (request: FastifyRequest, _reply: FastifyReply, error: Error) => {
+          await auditHandlerFailure(app, route, request, error, failureObjectTypes);
+        },
+      } : {}),
       // 与契约注册表对齐：日志 / 错误体 / 认证插件 / 后续 reason、If-Match、dry-run 闸门都读这里。
       config: {
         operationId: route.operationId,
@@ -155,7 +162,7 @@ export function mountRoutes(app: FastifyInstance, options: MountRoutesOptions): 
           return await handler({ app, request, reply, route });
         } catch (error) {
           // 被拒的写请求同样要留痕：先补失败审计，再把原错误交给统一错误处理。
-          await auditHandlerFailure(app, route, request, error, failureObjectTypes);
+          if (route.module !== 'developer') await auditHandlerFailure(app, route, request, error, failureObjectTypes);
           throw error;
         }
       },

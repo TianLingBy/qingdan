@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import { registerModules } from './modules/index.js';
+import { resolveAdminSession } from './modules/developer/auth.js';
 import { registerAuthPlugin } from './platform/auth/plugin.js';
 import { loadConfig, type AppConfig } from './platform/config.js';
 import type { Database } from './platform/db/client.js';
@@ -27,12 +28,15 @@ declare module 'fastify' {
   interface FastifyInstance {
     /** 注入的数据库句柄；未配置 `DATABASE_URL` 时为 null。 */
     database: Database | null;
+    /** 可选整户专用写池（qingdan_tenant_writer）；null = 整户写不可用，不回退主连接。 */
+    tenantWriteDatabase: Database | null;
   }
 }
 
 export interface BuildAppOptions {
   readonly config?: AppConfig;
   readonly database?: Database | null;
+  readonly tenantWriteDatabase?: Database | null;
   readonly version?: string;
   /** false 关闭日志；不传则按 config.nodeEnv / config.logLevel 决定。 */
   readonly logger?: FastifyServerOptions['logger'];
@@ -61,6 +65,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   const database = options.database ?? null;
   app.decorate('database', database);
+  app.decorate('tenantWriteDatabase', options.tenantWriteDatabase ?? null);
 
   // 有库才检查：骨架阶段允许无 DATABASE_URL 起服务。
   // 启动期就卡住「库落后于代码」，别让用户在业务路径上撞 500。
@@ -72,7 +77,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   registerRequestId(app, options.requestIdFactory ? { factory: options.requestIdFactory } : {});
   registerAuditContext(app);
-  registerAuthPlugin(app, { config });
+  registerAuthPlugin(app, { config, resolveAdminSession });
   registerSecurityHeaders(app);
   registerErrorHandling(app);
   const smsSender: SmsSender =

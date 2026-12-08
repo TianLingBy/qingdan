@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ROUTES } from '@qingdan/contracts';
+import { BUSINESS_DOMAIN_KEYS, DEVELOPER_ONLY_DOMAIN_KEYS, ROUTES } from '@qingdan/contracts';
 import { POSITIONS } from './seed.js';
+import { developerScopes } from '../../modules/developer/accounts.js';
 import {
   contractScopes,
   NOT_A_DOMAIN,
@@ -117,8 +118,57 @@ describe('出厂预设的权限覆盖（#414 护栏）', () => {
     expect(expected.length).toBeGreaterThan(0);
   });
 
-  it('ROUTES 里的 domain.action 与 contractScopes() 一致（防止清理时漏域）', () => {
-    const fromRoutes = new Set(ROUTES.map((route) => `${route.domain}.${route.action}`));
+  it('每个端点都由其所属身份的授权体系覆盖，员工预设不替开发者授予权限', () => {
+    // 业务域 = BUSINESS_DOMAIN_KEYS；员工预设只覆盖非开发者模块的业务端点。
+    const businessDomains = new Set<string>(BUSINESS_DOMAIN_KEYS);
+    const fromRoutes = new Set(
+      ROUTES.filter((route) => route.module !== 'developer' && businessDomains.has(route.domain)).map(
+        (route) => `${route.domain}.${route.action}`,
+      ),
+    );
     expect([...contractScopes()].sort()).toEqual([...fromRoutes].sort());
+    // 非开发者模块不得出现开发者专属域（反过来也不让员工预设碰开发者域）。
+    const employeeRouteDomains = new Set(
+      ROUTES.filter((route) => route.module !== 'developer').map((route) => route.domain),
+    );
+    for (const domain of employeeRouteDomains) {
+      expect((DEVELOPER_ONLY_DOMAIN_KEYS as readonly string[]).includes(domain)).toBe(false);
+    }
+
+    const consoleRoutes = ROUTES.filter(
+      (route) => route.module === 'developer' && !route.publicAccess,
+    );
+    // 开发者路由只允许落在开发者专属域，历史 api_integration 名册端点除外。
+    const allowedConsoleDomains = new Set<string>([
+      ...DEVELOPER_ONLY_DOMAIN_KEYS,
+      'api_integration',
+    ]);
+    expect(new Set(consoleRoutes.map((route) => route.domain))).toEqual(allowedConsoleDomains);
+
+    // 全集对账：把所有可显式授予的独立字段置真，才覆盖 #600 的四个新域/动作。
+    const grants = developerScopes({
+      can_create: true,
+      can_update: true,
+      can_read_customer_accounts: true,
+      can_create_customer_accounts: true,
+      can_update_customer_accounts: true,
+      can_create_tenants: true,
+      can_update_tenants: true,
+    }).flatMap((entry) => entry.actions.map((action) => `${entry.domain}.${action}`));
+    expect([...new Set(consoleRoutes.map((route) => `${route.domain}.${route.action}`))].sort()).toEqual(
+      [...new Set(grants)].sort(),
+    );
+
+    // 只给旧两项（api_integration read/create/update）时，不能派生出任何开发者专属域。
+    const legacy = developerScopes({
+      can_create: true,
+      can_update: true,
+      can_read_customer_accounts: false,
+      can_create_customer_accounts: false,
+      can_update_customer_accounts: false,
+      can_create_tenants: false,
+      can_update_tenants: false,
+    });
+    expect([...new Set(legacy.map((entry) => entry.domain))]).toEqual(['api_integration']);
   });
 });

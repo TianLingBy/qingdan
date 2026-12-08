@@ -6,6 +6,7 @@
  */
 export const MODULES = {
   platform: '平台内核（认证 / 权限 / 审计 / Token）',
+  developer: '开发者后台（独立会话 / 平台管理员名册）',
   masterdata: '主数据（商品 / 客户 / 供应商 / 加工厂）',
   inventory: '库存（批次 / 流水 / 盘点）',
   purchase: '采购（A 单）',

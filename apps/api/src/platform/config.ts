@@ -44,6 +44,8 @@ export const EnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   HOST: z.string().trim().min(1).default('0.0.0.0'),
   DATABASE_URL: optionalString,
+  /** 可选：仅整户开户/状态函数的专用最小权限池；未配置则整户写拒绝，不回退主连接。 */
+  DEVELOPER_TENANT_WRITE_DATABASE_URL: optionalString,
   LOG_LEVEL: z.enum(LOG_LEVELS).default('info'),
   /** 非生产环境的固定验证码（本地 / 测试免发短信）；production 只认短信下发的真实码。 */
   LOGIN_DEV_CODE: z.string().trim().min(1).default('000000'),
@@ -119,6 +121,8 @@ export interface AppConfig {
   readonly port: number;
   readonly host: string;
   readonly databaseUrl: string | undefined;
+  /** 可选专用写池（qingdan_tenant_writer）；undefined = 整户写不可用。 */
+  readonly developerTenantWriteDatabaseUrl: string | undefined;
   readonly logLevel: Env['LOG_LEVEL'];
   readonly loginDevCode: string;
   /** 验证码哈希 pepper；生产必须显式配置（默认值只用于本地/测试）。 */
@@ -195,6 +199,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     port: value.PORT,
     host: value.HOST,
     databaseUrl: value.DATABASE_URL,
+    developerTenantWriteDatabaseUrl: value.DEVELOPER_TENANT_WRITE_DATABASE_URL,
     logLevel: value.LOG_LEVEL,
     loginDevCode: value.LOGIN_DEV_CODE,
     loginCodePepper: value.LOGIN_CODE_PEPPER,
@@ -223,6 +228,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     port: 3000,
     host: '127.0.0.1',
     databaseUrl: undefined,
+    developerTenantWriteDatabaseUrl: undefined,
     logLevel: 'silent',
     loginDevCode: '000000',
     loginCodePepper: 'test-pepper',

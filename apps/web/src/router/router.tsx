@@ -286,10 +286,30 @@ const developerRoute = createRoute({
   ),
 });
 
+/**
+ * #600 F2：轻单客户账号只读目录。
+ * 独立于 `_app`（后者先 readSession 员工会话），直接用开发者 Cookie 打真实端点；
+ * 不做员工登录重定向，401/403 由页面自行明示。
+ */
+const CustomerDirectoryPage = lazyRouteComponent(
+  () => import('../pages/developer/CustomerDirectoryPage'),
+  'CustomerDirectoryStandalonePage',
+);
+const customerDirectoryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/developer/customers',
+  component: () => (
+    <Suspense fallback={<PageLoading />}>
+      <CustomerDirectoryPage />
+    </Suspense>
+  ),
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
   uiKitRoute,
+  customerDirectoryRoute,
   appLayoutRoute.addChildren([...regularPageRoutes, settingsRoute, developerRoute]),
   v30InventoryLayoutRoute.addChildren(inventoryPageRoutes),
 ]);
