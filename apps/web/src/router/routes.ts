@@ -130,6 +130,19 @@ export const SETTINGS_ROUTE = {
 } as const satisfies RouteSpec;
 
 /**
+ * 开发者控制台（docs/design-admin-accounts.md，2026-12-08 前端先行）。
+ * 与设置中心同理不进 `ROUTE_TABLE`（那张表锁 22 页 IA）；由 `router.tsx` 单独注册。
+ * 2026-12-08 用户只要了页面本身，**未要求加侧栏入口**，目前只能直接访问 URL。
+ */
+export const DEVELOPER_ROUTE = {
+  id: 'developer',
+  path: '/developer',
+  page: '开发者控制台',
+  domain: '系统',
+  title: '开发者控制台',
+} as const satisfies RouteSpec;
+
+/**
  * 按功能域分组，供左侧导航渲染。
  * 传 `routes` 可只分组「当前身份可见」的子集（工作台与导航共用同一套 scope 过滤）。
  * 用 `RouteSpec` 而不是 `RouteEntry` 接收参数，是为了让 `SETTINGS_ROUTE` 这类

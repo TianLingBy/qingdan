@@ -18,7 +18,7 @@ import { SettingsPage } from '../pages/settings/SettingsPage';
 import { WorkbenchPage } from '../pages/workbench/WorkbenchPage';
 import { UiKitPage } from '../ui-kit/UiKitPage';
 import type { ImplementedPageId } from './implemented';
-import { DEFAULT_ROUTE_PATH, ROUTE_TABLE, SETTINGS_ROUTE, type RouteEntry } from './routes';
+import { DEFAULT_ROUTE_PATH, DEVELOPER_ROUTE, ROUTE_TABLE, SETTINGS_ROUTE, type RouteEntry } from './routes';
 import { readSession } from './session-guard';
 
 /**
@@ -271,11 +271,26 @@ const uiKitRoute = createRoute({
   component: UiKitPage,
 });
 
+/** 开发者控制台（docs/design-admin-accounts.md）：不在 22 页 IA 里，懒加载、单独注册。 */
+const DeveloperConsolePage = lazyRouteComponent(
+  () => import('../pages/developer/DeveloperConsolePage'),
+  'DeveloperConsolePage',
+);
+const developerRoute = createRoute({
+  getParentRoute: () => appLayoutRoute,
+  path: DEVELOPER_ROUTE.path,
+  component: () => (
+    <Suspense fallback={<PageLoading />}>
+      <DeveloperConsolePage />
+    </Suspense>
+  ),
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
   uiKitRoute,
-  appLayoutRoute.addChildren([...regularPageRoutes, settingsRoute]),
+  appLayoutRoute.addChildren([...regularPageRoutes, settingsRoute, developerRoute]),
   v30InventoryLayoutRoute.addChildren(inventoryPageRoutes),
 ]);
 
