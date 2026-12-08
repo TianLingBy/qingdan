@@ -27,10 +27,29 @@ function contractKeys(source: string, objectName: string): string[] {
   return [...block.matchAll(/^\s{2}([a-z_]+):/gm)].map((m) => m[1]!);
 }
 
+/** 字符串数组常量（如 DEVELOPER_ONLY_DOMAIN_KEYS）按出现顺序取键。 */
+function contractArrayKeys(source: string, name: string): string[] {
+  const start = source.indexOf(`export const ${name} = [`);
+  expect(start, `contracts 里应存在 ${name}`).toBeGreaterThanOrEqual(0);
+  const end = source.indexOf('] as const', start);
+  const block = source.slice(start, end);
+  return [...block.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]!);
+}
+
 describe('domain-words（页面本地词表）', () => {
-  it('功能域与 contracts/domains.ts 完全一致（键 + 数量）', () => {
-    const contractDomains = contractKeys(readFileSync(CONTRACT_PATH, 'utf8'), 'DOMAINS');
-    expect(DOMAIN_WORDS.map((w) => w.key)).toEqual(contractDomains);
+  it('员工可选功能域与 BUSINESS_DOMAIN_KEYS 完整同序，开发者专属域除外', () => {
+    const source = readFileSync(CONTRACT_PATH, 'utf8');
+    const allDomains = contractKeys(source, 'DOMAINS');
+    const developerOnly = contractArrayKeys(source, 'DEVELOPER_ONLY_DOMAIN_KEYS');
+    const businessDomains = allDomains.filter((domain) => !developerOnly.includes(domain));
+
+    // 全局词表确实含开发者专属域（它存在，只是不属于租户员工授权面）。
+    expect(allDomains).toContain('developer_customer_accounts');
+    expect(developerOnly).toContain('developer_customer_accounts');
+
+    // 员工页面词表 = 业务域全集且同序（不是子集、不是 25/26 拍脑袋）。
+    expect(DOMAIN_WORDS.map((w) => w.key)).toEqual(businessDomains);
+    expect(DOMAIN_WORDS.map((w) => w.key)).not.toContain('developer_customer_accounts');
   });
 
   it('动作与 contracts/domains.ts 完全一致（键 + 数量）', () => {

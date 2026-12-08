@@ -31,11 +31,32 @@ export const DOMAINS = {
   payment: '在线支付（客户扫码 / 回调）',
   billing: '订阅与计费（平台收取商家费用）',
   workbench: '工作台',
+  developer_customer_accounts: '轻单客户账号（跨租户查看/个人管理）',
+  developer_tenants: '轻单客户租户（开户/整户状态）',
 } as const;
 
 export type DomainKey = keyof typeof DOMAINS;
 
 export const DOMAIN_KEYS = Object.keys(DOMAINS) as DomainKey[];
+
+/**
+ * 开发者专属域：只服务开发者后台会话，绝不进入租户员工的授权面
+ * （公司/岗位模板/个人覆盖/普通权限设置界面）。新增此类域必须登记在这里。
+ */
+export const DEVELOPER_ONLY_DOMAIN_KEYS = [
+  'developer_customer_accounts',
+  'developer_tenants',
+] as const satisfies readonly DomainKey[];
+
+export function isDeveloperOnlyDomain(domain: DomainKey): boolean {
+  return (DEVELOPER_ONLY_DOMAIN_KEYS as readonly DomainKey[]).includes(domain);
+}
+
+/**
+ * 业务域 = 全局域去掉开发者专属域。租户员工与老板派生权限只能复用这份列表，
+ * 不要直接遍历 DOMAIN_KEYS —— 后者含开发者专属域，会让老板“顺带”拿到跨租户能力。
+ */
+export const BUSINESS_DOMAIN_KEYS = DOMAIN_KEYS.filter((domain) => !isDeveloperOnlyDomain(domain));
 
 /**
  * 11 动作（D4 底层模型 + D90 view_handler + D98 merge + D106 read_all）：

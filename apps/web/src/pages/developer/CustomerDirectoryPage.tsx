@@ -1,0 +1,1266 @@
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
+import type {
+  CustomerEmployeeStatus,
+  DeveloperCustomerCreateInput,
+  DeveloperCustomerDirectoryPage,
+  DeveloperCustomerDirectoryQuery,
+  DeveloperCustomerEmployee,
+  DeveloperCustomerEmployeeCreateInput,
+  DeveloperCustomerEmployeeListQuery,
+  DeveloperCustomerEmployeeOptions,
+  DeveloperCustomerEmployeePage,
+  DeveloperCustomerOwner,
+  DeveloperCustomerTenant,
+  DeveloperTenantSummary,
+} from '@qingdan/contracts';
+import { ApiError } from '../../api/client';
+import { createDeveloperCustomersApi, type DeveloperCustomersApi } from '../../api/developer-customers';
+import {
+  Alert,
+  Button,
+  Card,
+  CardHeader,
+  EmptyState,
+  ErrorState,
+  Field,
+  FormGrid,
+  Input,
+  LoadingState,
+  Modal,
+  ModalActs,
+  PageHeader,
+  Search,
+  Status,
+  Table,
+  type Column,
+} from '../../ui';
+import './CustomerDirectoryPage.css';
+
+/**
+ * #600 F2：轻单客户账号只读目录（/developer/customers）。
+ *
+ * - 独立开发者会话（F1 client 直连真实端点），不挂在检查员工会话的 _app 下；
+ * - 401 → 明示需要登录开发者后台，403 → 明示未获查看权限，都不回退假数据；
+ * - 只读：不画新建 / 停用 / 代登录等未交付按钮；
+ * - 切换客户时员工查询 key 含 tenantId，加载中不显示上一户结果；
+ * - 目录与员工都按游标分页（“加载更多”），员工结果不静默截断；
+ * - 布局：桌面左名册 340px + 右详情；手机先列表、点开详情可返回（列表搜索与滚动位置由
+ *   state 保留）。名册不用宽表，窄屏不横向拖动；主账号与员工分两段，整户状态与个人状态分开。
+ *
+ * 个人账号启停（本单）：
+ * - 只认**独立开发者会话** `GET /developer/auth/me` 的 `developer_customer_accounts.update`，
+ *   不读员工 `/auth/me`、不做默认授权；
+ * - 确认弹窗写清客户名 + 员工名 + 影响范围；停用提示会话退出，恢复提示需重新登录；
+ * - PATCH 带当前员工 version 的强 `If-Match`，不做乐观更新；成功刷新目录与员工；
+ * - 409 / 428 提示刷新；401 / 403 清掉旧数据、不再显示客户名与手机号。
+ */
+
+export interface CustomerDirectoryPageProps {
+  readonly api?: DeveloperCustomersApi;
+  /** 预览/测试用：初始选中的客户；不传则默认未选中。 */
+  readonly initialTenantId?: string;
+}
+
+export const customerDirectoryKeys = {
+  identity: ['developer-customer-accounts', 'me'] as const,
+  customers: (keyword: string) => ['developer-customer-accounts', 'customers', keyword] as const,
+  employees: (tenantId: string, keyword: string) =>
+    ['developer-customer-accounts', 'employees', tenantId, keyword] as const,
+  employeeOptions: (tenantId: string) => ['developer-customer-accounts', 'employee-options', tenantId] as const,
+};
+
+export type CustomerErrorView = {
+  readonly title: string;
+  readonly desc: string;
+  readonly kind: 'login' | 'forbidden' | 'generic';
+};
+
+/** 401/403 的文案必须是“开发者后台”语义，绝不引导员工登录。 */
+export function describeCustomerDirectoryError(error: unknown): CustomerErrorView {
+  if (error instanceof ApiError) {
+    if (error.status === 401) {
+      return { title: '需要登录开发者后台', desc: '当前没有有效的开发者会话，请先登录开发者后台再打开本页。', kind: 'login' };
+    }
+    if (error.status === 403) {
+      return { title: '未获查看权限', desc: '当前开发者账号没有查看轻单客户账号的授权，请联系平台负责人授予。', kind: 'forbidden' };
+    }
+    if (error.status === 0) {
+      return { title: '无法连接服务', desc: error.message, kind: 'generic' };
+    }
+  }
+  return { title: '数据加载失败', desc: '请稍后重试。', kind: 'generic' };
+}
+
+/**
+ * 只有独立开发者会话被**显式授予** `developer_customer_accounts.update` 才允许显示启停操作。
+ * 不读员工 `/auth/me`、不按职位推断、也不因 read 授权顺带给出写权限。
+ */
+export function allowsEmployeeStatusUpdate(scopes: readonly string[] | undefined): boolean {
+  return scopes?.includes('developer_customer_accounts.update') === true;
+}
+
+/** 新建员工同样只认独立开发者会话的显式 `developer_customer_accounts.create`。 */
+export function allowsEmployeeCreate(scopes: readonly string[] | undefined): boolean {
+  return scopes?.includes('developer_customer_accounts.create') === true;
+}
+
+/** 整户开户只认 `developer_tenants.create`，与员工管理 create 分离。 */
+export function allowsTenantCreate(scopes: readonly string[] | undefined): boolean {
+  return scopes?.includes('developer_tenants.create') === true;
+}
+
+/** 整户状态只认 `developer_tenants.update`，不与员工管理 update/read 混用。 */
+export function allowsTenantUpdate(scopes: readonly string[] | undefined): boolean {
+  return scopes?.includes('developer_tenants.update') === true;
+}
+
+export type TenantDraft = {
+  /** 客户姓名：同时作为首位主账号姓名（用户拍板只填一次）。 */
+  readonly name: string;
+  readonly companyName: string;
+  readonly phone: string;
+};
+
+export const EMPTY_TENANT_DRAFT: TenantDraft = { name: '', companyName: '', phone: '' };
+
+/** 前端必填校验；格式/唯一性仍由契约与后端兜底。 */
+export function validateTenantDraft(draft: TenantDraft): string | null {
+  if (draft.name.trim() === '') return '请填写客户姓名';
+  if (draft.name.trim().length > 64) return '客户姓名不能超过 64 个字';
+  if (draft.companyName.trim() === '') return '请填写公司名称';
+  if (draft.companyName.trim().length > 64) return '公司名称不能超过 64 个字';
+  if (!/^1[0-9]{10}$/.test(draft.phone)) return '手机号必须是 11 位数字、以 1 开头';
+  return null;
+}
+
+/** 只填一次姓名：去空白后同值传给契约的 name 与 ownerName；公司名独立。 */
+export function tenantDraftPayload(draft: TenantDraft): DeveloperCustomerCreateInput {
+  const name = draft.name.trim();
+  return {
+    name,
+    ownerName: name,
+    companyName: draft.companyName.trim(),
+    phone: draft.phone,
+  };
+}
+
+/** 开户表单三个输入框：客户姓名 / 公司名称 / 手机号（不再有第二个姓名）。 */
+export function TenantCreateFormFields(input: {
+  readonly draft: TenantDraft;
+  readonly onChange: (patch: Partial<TenantDraft>) => void;
+}) {
+  return (
+    <FormGrid>
+      <Field label="客户姓名" required>
+        <Input value={input.draft.name} onChange={(v) => input.onChange({ name: v })} placeholder="1-64 字" />
+      </Field>
+      <Field label="公司名称" required>
+        <Input value={input.draft.companyName} onChange={(v) => input.onChange({ companyName: v })} placeholder="1-64 字" />
+      </Field>
+      <Field label="手机号" required>
+        <Input value={input.draft.phone} onChange={(v) => input.onChange({ phone: v })} placeholder="11 位手机号" />
+      </Field>
+    </FormGrid>
+  );
+}
+
+export type TenantStatusChange = {
+  readonly nextStatus: DeveloperCustomerTenant['status'];
+  readonly title: string;
+  readonly subtitle: string;
+  readonly impact: string;
+  readonly confirmLabel: string;
+};
+
+/** 整户确认文案：客户名 + 后端真实人数（总/在职/单停），明确不改个人状态。 */
+export function describeTenantStatusChange(
+  name: string,
+  status: DeveloperCustomerTenant['status'],
+  summary: { totalEmployees: number; activeEmployees: number; disabledEmployees: number },
+): TenantStatusChange {
+  const disabling = status === '启用';
+  return {
+    nextStatus: disabling ? '停用' : '启用',
+    title: disabling ? '整户停用客户' : '恢复整户客户',
+    subtitle: `客户：${name} · 总 ${summary.totalEmployees} 人（在职 ${summary.activeEmployees}，原已单停 ${summary.disabledEmployees}）`,
+    impact: disabling
+      ? '停用后该户所有人无法访问轻单，数据不会删除；员工个人状态与岗位均不改变，旧会话、令牌与未消费验证码全部撤销。'
+      : '恢复后仅原在职员工可重新登录，原已单停员工仍不能登录；不会复活旧凭证，也不改变任何人的个人状态。',
+    confirmLabel: disabling ? '确认整户停用' : '确认整户恢复',
+  };
+}
+
+/** 整户失败处置：409/428 刷新后由用户重试；401/403 清缓存；501 表示专用写通道未配置。 */
+export function describeTenantStatusError(error: unknown): EmployeeStatusProblem {
+  if (error instanceof ApiError) {
+    if (error.status === 409 || error.status === 428 || error.code === 'VERSION_CONFLICT') {
+      return { kind: 'conflict', title: '整户状态已变化', desc: '这家客户的状态刚被改过，请刷新人数与状态后再操作。' };
+    }
+    if (error.status === 401 || error.status === 403) {
+      const view = describeCustomerDirectoryError(error);
+      return { kind: 'blocked', title: view.title, desc: view.desc };
+    }
+    if (error.code === 'NOT_IMPLEMENTED') {
+      return { kind: 'generic', title: '整户写通道未配置', desc: '当前环境未配置专用写通道，暂不能开户或变更整户状态。' };
+    }
+  }
+  return { kind: 'generic', title: '整户操作失败', desc: '请稍后重试。' };
+}
+
+/** 整户统计的缓存根/单户 key：写操作后必须刷新它，确认框打开时也要主动重取。 */
+export const TENANT_SUMMARY_ROOT = ['developer-customer-accounts', 'tenant-summary'] as const;
+export function tenantSummaryKey(tenantId: string): readonly unknown[] {
+  return [...TENANT_SUMMARY_ROOT, tenantId];
+}
+
+export type TenantConfirmGate = {
+  readonly disabled: boolean;
+  readonly label: string;
+  readonly reason: string | null;
+};
+
+/**
+ * 「整户停用/恢复」按钮与确认框的可用性：
+ * 人数正在重取、读取失败、或已有提交在途时都不可提交；成功提交后重新打开必须等新人数。
+ */
+export function describeTenantConfirmGate(input: {
+  readonly summaryStatus: 'loading' | 'error' | 'success';
+  readonly opening: boolean;
+  readonly mutationPending: boolean;
+}): TenantConfirmGate {
+  if (input.mutationPending) return { disabled: true, label: '提交中…', reason: null };
+  if (input.opening) return { disabled: true, label: '读取人数…', reason: null };
+  if (input.summaryStatus === 'loading') return { disabled: true, label: '读取人数…', reason: null };
+  if (input.summaryStatus === 'error') {
+    return { disabled: true, label: '人数读取失败', reason: '人数读取失败，暂不能变更整户状态。' };
+  }
+  return { disabled: false, label: '整户状态', reason: null };
+}
+
+export type TenantConfirmResolution = {
+  readonly ok: boolean;
+  readonly problem: EmployeeStatusProblem | null;
+  readonly summary: DeveloperTenantSummary | null;
+};
+
+/**
+ * 延迟响应下的错户门禁：等待人数期间用户可能切到乙户或返回列表。
+ * 只有「点的是当前户 + 请求成功 + 无 error + 返回数据 tenantId 与点击目标一致」才允许打开确认框；
+ * 切换导致失效时静默放弃（不弹错户确认），读取失败则明确报错。
+ */
+export function resolveTenantConfirm(input: {
+  readonly clickedTenantId: string;
+  readonly currentTenantId: string | null;
+  readonly result: { readonly isSuccess: boolean; readonly error: unknown; readonly data?: DeveloperTenantSummary };
+}): TenantConfirmResolution {
+  if (input.currentTenantId !== input.clickedTenantId) {
+    return { ok: false, problem: null, summary: null };
+  }
+  if (!input.result.isSuccess || input.result.error != null || input.result.data === undefined) {
+    return { ok: false, problem: describeTenantStatusError(input.result.error), summary: null };
+  }
+  if (input.result.data.tenantId !== input.clickedTenantId) {
+    return {
+      ok: false,
+      problem: { kind: 'conflict', title: '客户已切换', desc: '人数返回的不是当前客户，请重新打开后再操作。' },
+      summary: null,
+    };
+  }
+  return { ok: true, problem: null, summary: input.result.data };
+}
+
+/** 提交前再核对：未提交框与 mutation 都必须仍指向当前客户且同一户统计。 */
+export function tenantSubmitTargetMatches(
+  pendingTenantId: string,
+  currentTenantId: string | null,
+  summaryTenantId: string,
+): boolean {
+  return pendingTenantId === currentTenantId && summaryTenantId === pendingTenantId;
+}
+
+export function describeCustomerCreateError(error: unknown): EmployeeStatusProblem {
+  if (error instanceof ApiError) {
+    if (error.status === 409) {
+      return { kind: 'conflict', title: '手机号已被占用', desc: '这个手机号已有账号，请换一个号码；不会自动换绑。' };
+    }
+    if (error.status === 401 || error.status === 403) {
+      const view = describeCustomerDirectoryError(error);
+      return { kind: 'blocked', title: view.title, desc: view.desc };
+    }
+    if (error.code === 'NOT_IMPLEMENTED') {
+      return { kind: 'generic', title: '开户通道未配置', desc: '当前环境未配置专用写通道，暂不能新开客户。' };
+    }
+    if (error.status === 422) {
+      return { kind: 'generic', title: '提交内容不合法', desc: '请检查客户名、公司名、姓名与手机号。' };
+    }
+  }
+  return { kind: 'generic', title: '新开客户失败', desc: '请稍后重试。' };
+}
+
+export type EmployeeStatusChange = {
+  readonly nextStatus: CustomerEmployeeStatus;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly impact: string;
+  readonly confirmLabel: string;
+};
+
+/** 确认弹窗文案：客户名 + 员工名 + 只影响这一名员工的说明。 */
+export function describeEmployeeStatusChange(input: {
+  readonly tenantName: string;
+  readonly employeeName: string;
+  readonly currentStatus: CustomerEmployeeStatus;
+}): EmployeeStatusChange {
+  const disabling = input.currentStatus === '在职';
+  return {
+    nextStatus: disabling ? '停用' : '在职',
+    title: disabling ? '停用员工账号' : '恢复员工账号',
+    subtitle: `客户：${input.tenantName} · 员工：${input.employeeName}`,
+    impact: disabling
+      ? '停用后该员工将无法登录轻单，已经登录的会话会退出。只影响这一名员工，其他员工与整户状态不变。'
+      : '恢复后该员工之前登录的会话不会自动恢复，需要重新登录才能继续使用。只影响这一名员工，其他员工与整户状态不变。',
+    confirmLabel: disabling ? '确认停用' : '确认恢复',
+  };
+}
+
+export type EmployeeStatusProblem = {
+  readonly kind: 'conflict' | 'blocked' | 'generic';
+  readonly title: string;
+  readonly desc: string;
+};
+
+/** 写失败的处置口径：版本冲突要刷新；401/403 按会话问题处理且不再展示旧数据。 */
+export function describeEmployeeStatusError(error: unknown): EmployeeStatusProblem {
+  if (error instanceof ApiError) {
+    if (error.status === 409 || error.status === 428 || error.code === 'VERSION_CONFLICT') {
+      return {
+        kind: 'conflict',
+        title: '状态已被其他人修改',
+        desc: '这名员工的状态在别处改过了，请刷新后再操作。',
+      };
+    }
+    if (error.status === 401 || error.status === 403) {
+      const view = describeCustomerDirectoryError(error);
+      return { kind: 'blocked', title: view.title, desc: view.desc };
+    }
+    if (error.status === 0) {
+      return { kind: 'generic', title: '提交失败', desc: error.message };
+    }
+  }
+  return { kind: 'generic', title: '提交失败', desc: '请稍后重试。' };
+}
+
+/**
+ * 新建员工表单草稿：只含契约允许的四个字段，不带工号 / isOwner / 权限 / tenantId。
+ * 公司、岗位候选一律来自 `GET …/employee-options`，页面不写死任何 UUID。
+ */
+export type EmployeeDraft = {
+  readonly name: string;
+  readonly phone: string;
+  readonly companyIds: readonly string[];
+  readonly positionIds: readonly string[];
+};
+
+export const EMPTY_EMPLOYEE_DRAFT: EmployeeDraft = {
+  name: '',
+  phone: '',
+  companyIds: [],
+  positionIds: [],
+};
+
+export function toggleId(ids: readonly string[], id: string): string[] {
+  return ids.includes(id) ? ids.filter((current) => current !== id) : [...ids, id];
+}
+
+/** 前端只做“点提交前”的必填校验；真正的规则仍由后端 `.strict()` 契约兜底。 */
+export function validateEmployeeDraft(draft: EmployeeDraft): string | null {
+  if (draft.name.trim() === '') return '请填写员工姓名';
+  if (draft.name.trim().length > 64) return '姓名不能超过 64 个字';
+  if (!/^1[0-9]{10}$/.test(draft.phone.trim())) return '手机号应为 11 位数字（以 1 开头）';
+  if (draft.companyIds.length === 0) return '至少选择一家公司';
+  if (draft.positionIds.length === 0) return '至少选择一个岗位';
+  return null;
+}
+
+export function employeeDraftPayload(draft: EmployeeDraft): DeveloperCustomerEmployeeCreateInput {
+  return {
+    name: draft.name.trim(),
+    phone: draft.phone.trim(),
+    companyIds: [...draft.companyIds],
+    positionIds: [...draft.positionIds],
+  };
+}
+
+/** 新建失败的处置：候选失效要刷新，会话/权限问题按 blocked 处理，绝不在本地假装成功。 */
+export function describeEmployeeCreateError(error: unknown): EmployeeStatusProblem {
+  if (error instanceof ApiError) {
+    if (error.status === 401 || error.status === 403) {
+      const view = describeCustomerDirectoryError(error);
+      return { kind: 'blocked', title: view.title, desc: view.desc };
+    }
+    if (error.status === 404) {
+      return {
+        kind: 'conflict',
+        title: '候选已失效',
+        desc: '这家客户或其中的公司、岗位已被改动，请刷新候选后再提交。',
+      };
+    }
+    if (error.status === 409 || error.status === 428) {
+      return {
+        kind: 'conflict',
+        title: '数据已变化',
+        desc: '这家客户的状态刚被改过，请刷新后再提交。',
+      };
+    }
+    if (error.status === 422) {
+      return { kind: 'generic', title: '提交内容不合法', desc: '请检查姓名、手机号与所选公司、岗位。' };
+    }
+  }
+  return { kind: 'generic', title: '新建失败', desc: '请稍后重试。' };
+}
+
+/** 分页合并按 id 去重，防止“加载更多”重复追加（员工结果不得静默截断/重复）。 */
+export function mergePage<T extends { readonly id?: string; readonly tenantId?: string }>(
+  previous: readonly T[],
+  next: readonly T[],
+  keyOf: (item: T) => string,
+): T[] {
+  const seen = new Set(previous.map(keyOf));
+  return [...previous, ...next.filter((item) => !seen.has(keyOf(item)))];
+}
+
+export function ownersLabel(owners: readonly DeveloperCustomerOwner[]): string {
+  return owners.length === 0 ? '未设置主账号' : owners.map((owner) => owner.name).join('、');
+}
+
+/** 名册行的主账号摘要：0 户写“未设置主账号”，多户给人数，不在窄栏里堆名字。 */
+export function ownersSummary(owners: readonly DeveloperCustomerOwner[]): string {
+  return owners.length === 0 ? '未设置主账号' : `主账号 ${owners.length} 人`;
+}
+
+function TenantStatus({ status }: { readonly status: DeveloperCustomerTenant['status'] }) {
+  return (
+    <span aria-label={`整户状态 ${status}`}>
+      <Status kind={status === '启用' ? 'ok' : 'cancel'}>{status}</Status>
+    </span>
+  );
+}
+
+function employeeColumns(
+  canUpdate: boolean,
+  onAction: (employee: DeveloperCustomerEmployee) => void,
+): readonly Column<DeveloperCustomerEmployee>[] {
+  const columns: Column<DeveloperCustomerEmployee>[] = [
+    { key: 'name', title: '员工', render: (e) => e.name },
+    { key: 'phone', title: '手机号', mono: true, render: (e) => e.phoneMasked },
+    {
+      key: 'status',
+      title: '个人状态',
+      render: (e) => <Status kind={e.status === '在职' ? 'ok' : 'cancel'}>{e.status}</Status>,
+    },
+    { key: 'owner', title: '归属', render: (e) => (e.isOwner ? '主账号' : '员工') },
+  ];
+  if (canUpdate) {
+    columns.push({
+      key: 'action',
+      title: '操作',
+      align: 'right',
+      render: (e) => (
+        <Button variant="sm" onClick={() => onAction(e)}>
+          {e.status === '在职' ? '停用' : '恢复'}
+        </Button>
+      ),
+    });
+  }
+  return columns;
+}
+
+function queryOf(keyword: string): DeveloperCustomerDirectoryQuery {
+  return { keyword: keyword.trim() === '' ? undefined : keyword.trim(), limit: 20 };
+}
+
+function employeeQueryOf(keyword: string): DeveloperCustomerEmployeeListQuery {
+  return { keyword: keyword.trim() === '' ? undefined : keyword.trim(), limit: 20 };
+}
+
+type PendingStatusChange = {
+  readonly tenantId: string;
+  readonly tenantName: string;
+  readonly employee: DeveloperCustomerEmployee;
+};
+
+export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), initialTenantId }: CustomerDirectoryPageProps) {
+  const queryClient = useQueryClient();
+  const [keyword, setKeyword] = useState('');
+  const [employeeKeyword, setEmployeeKeyword] = useState('');
+  const [tenantId, setTenantId] = useState<string | null>(initialTenantId ?? null);
+  const [pending, setPending] = useState<PendingStatusChange | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [problem, setProblem] = useState<EmployeeStatusProblem | null>(null);
+  const [creating, setCreating] = useState<{
+    readonly tenantId: string;
+    readonly tenantName: string;
+    readonly draft: EmployeeDraft;
+  } | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const [createProblem, setCreateProblem] = useState<EmployeeStatusProblem | null>(null);
+  const [tenantDraft, setTenantDraft] = useState<TenantDraft | null>(null);
+  const [tenantDraftError, setTenantDraftError] = useState<string | null>(null);
+  const [tenantCreateProblem, setTenantCreateProblem] = useState<EmployeeStatusProblem | null>(null);
+  const [tenantPending, setTenantPending] = useState<{
+    readonly name: string;
+    readonly status: DeveloperCustomerTenant['status'];
+    readonly summary: DeveloperTenantSummary;
+  } | null>(null);
+  const [tenantProblem, setTenantProblem] = useState<EmployeeStatusProblem | null>(null);
+  const [tenantNotice, setTenantNotice] = useState<string | null>(null);
+  const [tenantOpening, setTenantOpening] = useState(false);
+  // 延迟响应期间用户可能切户；用 ref 读「此刻仍选中的客户」，不依赖闭包里的旧 selected。
+  const currentTenantId = useRef<string | null>(tenantId);
+  currentTenantId.current = tenantId;
+
+  const identity = useQuery({
+    queryKey: customerDirectoryKeys.identity,
+    queryFn: () => api.getMe(),
+    staleTime: 30_000,
+    retry: false,
+  });
+  // 不默认授权：identity 还没回来或失败时不显示操作；只认显式 update scope。
+  const canUpdate = identity.isSuccess && allowsEmployeeStatusUpdate(identity.data.scopes);
+  const canCreate = identity.isSuccess && allowsEmployeeCreate(identity.data.scopes);
+  const canCreateTenant = identity.isSuccess && allowsTenantCreate(identity.data.scopes);
+  const canUpdateTenant = identity.isSuccess && allowsTenantUpdate(identity.data.scopes);
+  const canReadTenant = identity.isSuccess && identity.data.scopes.includes('developer_customer_accounts.read');
+
+  const customers = useInfiniteQuery({
+    queryKey: customerDirectoryKeys.customers(keyword),
+    queryFn: ({ pageParam }) => api.listCustomers({ ...queryOf(keyword), cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last: DeveloperCustomerDirectoryPage) => last.nextCursor ?? undefined,
+    staleTime: 30_000,
+  });
+  const tenants = customers.data?.pages.flatMap((page) => page.items) ?? [];
+
+  const employees = useInfiniteQuery({
+    queryKey: customerDirectoryKeys.employees(tenantId ?? '', employeeKeyword),
+    queryFn: ({ pageParam }) => api.listEmployees(tenantId!, { ...employeeQueryOf(employeeKeyword), cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last: DeveloperCustomerEmployeePage) => last.nextCursor ?? undefined,
+    staleTime: 30_000,
+    enabled: tenantId !== null,
+  });
+  const employeeRows = tenantId === null ? [] : (employees.data?.pages.flatMap((page) => page.items) ?? []);
+  const selected = tenants.find((t) => t.tenantId === tenantId);
+
+  const statusMutation = useMutation({
+    mutationFn: (target: PendingStatusChange) =>
+      api.setEmployeeStatus(
+        target.tenantId,
+        target.employee.id,
+        { status: target.employee.status === '在职' ? '停用' : '在职' },
+        target.employee.version,
+      ),
+    // 不做乐观更新：写成功后才关弹窗、刷新，失败一律按问题处理。
+    onSuccess: async (updated) => {
+      setPending(null);
+      setProblem(null);
+      setNotice(`已${updated.status === '停用' ? '停用' : '恢复'}「${updated.name}」，目录与员工状态已刷新。`);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'customers'] }),
+        queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'employees'] }),
+        // 个人停用/恢复会改变整户统计（在职/单停人数），必须同步刷新，不能等用户刷新页面。
+        queryClient.resetQueries({ queryKey: TENANT_SUMMARY_ROOT }),
+      ]);
+    },
+    onError: (error) => {
+      const next = describeEmployeeStatusError(error);
+      setPending(null);
+      setNotice(null);
+      if (next.kind === 'blocked') {
+        // 会话失效/无权限：清掉缓存，页面不再展示旧的客户名与手机号。
+        queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+      }
+      setProblem(next);
+    },
+  });
+
+  // 候选只在弹窗打开时取：没有 create 授予就不该多打一次 create 授权端点。
+  const options = useQuery({
+    queryKey: customerDirectoryKeys.employeeOptions(creating?.tenantId ?? ''),
+    queryFn: () => api.getEmployeeOptions(creating!.tenantId),
+    enabled: creating !== null && canCreate,
+    staleTime: 0,
+    retry: false,
+  });
+  const companies = options.data?.companies ?? [];
+  const positions = options.data?.positions ?? [];
+  const optionsUnavailable =
+    options.isSuccess && (companies.length === 0 || positions.length === 0);
+  const optionsBlocked = optionsUnavailable
+    ? companies.length === 0
+      ? '该客户还没有启用中的公司，暂时不能新建员工。'
+      : '该客户还没有启用中的岗位，暂时不能新建员工。'
+    : null;
+
+  const createMutation = useMutation({
+    mutationFn: (payload: { readonly tenantId: string; readonly body: DeveloperCustomerEmployeeCreateInput }) =>
+      api.createEmployee(payload.tenantId, payload.body),
+    onSuccess: async (created) => {
+      setCreating(null);
+      setDraftError(null);
+      setCreateProblem(null);
+      setProblem(null);
+      // 清掉员工搜索，确保新员工能被看到；重置到首屏重新取。
+      setEmployeeKeyword('');
+      setNotice(`已新建员工「${created.name}」，可在下方直接停用或恢复。`);
+      await queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'employees'] });
+      // 新建员工后本户总数/在职数变化，立即失效本户统计；确认框再次打开会重取。
+      await queryClient.resetQueries({ queryKey: TENANT_SUMMARY_ROOT });
+    },
+    onError: (error) => {
+      const next = describeEmployeeCreateError(error);
+      if (next.kind === 'blocked') {
+        setCreating(null);
+        setNotice(null);
+        queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+        setProblem(next);
+        return;
+      }
+      setCreateProblem(next);
+    },
+  });
+
+  // 整户统计：确认框只绑后端真实计数与同一版本；切换客户时 key 变化，不显示上一户。
+  const tenantSummary = useQuery({
+    queryKey: tenantSummaryKey(tenantId ?? ''),
+    queryFn: () => api.getTenantSummary(tenantId!),
+    enabled: tenantId !== null && canReadTenant,
+    staleTime: 0,
+    retry: false,
+  });
+
+  const createTenantMutation = useMutation({
+    mutationFn: (body: DeveloperCustomerCreateInput) => api.createCustomer(body),
+    onSuccess: async (created) => {
+      setTenantDraft(null);
+      setTenantDraftError(null);
+      setTenantCreateProblem(null);
+      setKeyword('');
+      setTenantNotice(`已新开客户「${created.name}」，首家公司 ${created.company.name}（${created.company.code}）。`);
+      await queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'customers'] });
+      setTenantId(created.tenantId);
+    },
+    onError: (error) => {
+      const next = describeCustomerCreateError(error);
+      if (next.kind === 'blocked') {
+        setTenantDraft(null);
+        queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+        setTenantProblem(next);
+        return;
+      }
+      setTenantCreateProblem(next);
+    },
+  });
+
+  const tenantStatusMutation = useMutation({
+    mutationFn: (target: NonNullable<typeof tenantPending>) => {
+      if (!tenantSubmitTargetMatches(target.summary.tenantId, currentTenantId.current, target.summary.tenantId)) {
+        throw new Error('客户已切换，整户操作已取消');
+      }
+      return api.setTenantStatus(
+        target.summary.tenantId,
+        target.status === '启用' ? '停用' : '启用',
+        target.summary.version,
+      );
+    },
+    onSuccess: async (updated) => {
+      setTenantPending(null);
+      setTenantProblem(null);
+      setTenantNotice(`客户「${updated.name}」已${updated.status === '停用' ? '整户停用' : '整户恢复'}。`);
+      await Promise.all([
+        queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'customers'] }),
+        queryClient.resetQueries({ queryKey: TENANT_SUMMARY_ROOT }),
+        queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'employees'] }),
+      ]);
+    },
+    onError: (error) => {
+      const next = describeTenantStatusError(error);
+      setTenantPending(null);
+      setTenantNotice(null);
+      if (next.kind === 'blocked') {
+        queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+      }
+      setTenantProblem(next);
+      if (next.kind === 'conflict') void tenantSummary.refetch();
+    },
+  });
+
+  const customerState = customers.isError
+    ? 'error'
+    : customers.isLoading
+      ? 'loading'
+      : tenants.length === 0
+        ? 'empty'
+        : 'filled';
+  const employeeState = employees.isError
+    ? 'error'
+    : employees.isLoading
+      ? 'loading'
+      : employeeRows.length === 0
+        ? 'empty'
+        : 'filled';
+
+  const customerError = customers.isError ? describeCustomerDirectoryError(customers.error) : null;
+  const employeeError = employees.isError ? describeCustomerDirectoryError(employees.error) : null;
+
+  const confirmation =
+    pending === null
+      ? null
+      : describeEmployeeStatusChange({
+          tenantName: pending.tenantName,
+          employeeName: pending.employee.name,
+          currentStatus: pending.employee.status,
+        });
+
+  const tenantStatusChange =
+    tenantPending === null
+      ? null
+      : describeTenantStatusChange(tenantPending.name, tenantPending.status, tenantPending.summary);
+
+  const tenantGate = describeTenantConfirmGate({
+    summaryStatus: tenantSummary.isError ? 'error' : tenantSummary.isSuccess ? 'success' : 'loading',
+    opening: tenantOpening,
+    mutationPending: tenantStatusMutation.isPending,
+  });
+
+  /** 打开确认框前主动重取本户真实人数与版本；切户/返回/失败都不打开、不提交。 */
+  const openTenantConfirm = async () => {
+    if (selected === undefined || tenantOpening || tenantStatusMutation.isPending) return;
+    const clicked = { tenantId: selected.tenantId, name: selected.name, status: selected.status };
+    setTenantOpening(true);
+    setTenantProblem(null);
+    setTenantNotice(null);
+    try {
+      const fresh = await tenantSummary.refetch();
+      const resolved = resolveTenantConfirm({
+        clickedTenantId: clicked.tenantId,
+        currentTenantId: currentTenantId.current,
+        result: fresh,
+      });
+      if (!resolved.ok) {
+        if (resolved.problem?.kind === 'blocked') {
+          queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+        }
+        if (resolved.problem) setTenantProblem(resolved.problem);
+        return;
+      }
+      setTenantPending({ name: clicked.name, status: clicked.status, summary: resolved.summary! });
+    } catch (error) {
+      const next = describeTenantStatusError(error);
+      if (next.kind === 'blocked') queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+      setTenantProblem(next);
+    } finally {
+      setTenantOpening(false);
+    }
+  };
+
+  /** 写失败后刷新：重新取目录与当前客户员工，让用户按最新状态再操作。 */
+  const refreshAfterProblem = async () => {
+    setProblem(null);
+    await Promise.all([customers.refetch(), employees.refetch()]);
+  };
+
+  const updateDraft = (patch: Partial<EmployeeDraft>) =>
+    setCreating((current) => (current === null ? null : { ...current, draft: { ...current.draft, ...patch } }));
+
+  /** 提交前先做客户端必填校验；真正规则仍由后端契约兜底。 */
+  const submitCreate = () => {
+    if (creating === null || createMutation.isPending) return;
+    const message = validateEmployeeDraft(creating.draft);
+    if (message !== null) {
+      setDraftError(message);
+      return;
+    }
+    setDraftError(null);
+    setCreateProblem(null);
+    createMutation.mutate({ tenantId: creating.tenantId, body: employeeDraftPayload(creating.draft) });
+  };
+
+  const createSubmitDisabled =
+    createMutation.isPending ||
+    !canCreate ||
+    options.isLoading ||
+    options.isError ||
+    optionsUnavailable ||
+    !options.isSuccess;
+
+  return (
+    <div className="dev-cust">
+      <PageHeader title="轻单客户账号" subtitle="这里列出使用轻单的客户及其员工，不是客户的往来单位。" />
+
+      {problem?.kind === 'blocked' ? (
+        <Card>
+          <ErrorState title={problem.title} desc={problem.desc} onRetry={() => void refreshAfterProblem()} />
+        </Card>
+      ) : (
+        <div className="dev-cust__panes" data-view={tenantId === null ? 'list' : 'detail'}>
+          <Card dataState={customerState} className="list-card dev-cust__list">
+            <CardHeader title="客户" hint={customers.isSuccess ? `共 ${tenants.length} 户` : undefined} />
+            {canCreateTenant && (
+              <div className="dev-cust__section-h">
+                <h4>名册</h4>
+                <Button
+                  variant="sm"
+                  onClick={() => {
+                    setTenantDraftError(null);
+                    setTenantCreateProblem(null);
+                    setTenantDraft(EMPTY_TENANT_DRAFT);
+                  }}
+                >
+                  新开客户
+                </Button>
+              </div>
+            )}
+            <div className="toolbar" role="search">
+              <Search value={keyword} onChange={setKeyword} placeholder="搜索客户名称" />
+            </div>
+            {customerError ? (
+              <ErrorState title={customerError.title} desc={customerError.desc} onRetry={() => void customers.refetch()} />
+            ) : customerState === 'loading' ? (
+              <LoadingState />
+            ) : customerState === 'empty' ? (
+              <EmptyState title="还没有轻单客户" desc="当前没有可查看的客户账号。" />
+            ) : (
+              <div className="dev-cust__rows" role="list">
+                {tenants.map((tenant) => {
+                  const current = tenant.tenantId === tenantId;
+                  return (
+                    <button
+                      key={tenant.tenantId}
+                      type="button"
+                      role="listitem"
+                      className="dev-cust__row"
+                      aria-current={current ? 'true' : undefined}
+                      onClick={() => {
+                        // 切户即作废在途/未提交的整户确认，避免在乙页操作甲。
+                        setTenantPending(null);
+                        setTenantProblem(null);
+                        setTenantNotice(null);
+                        setTenantId(tenant.tenantId);
+                      }}
+                    >
+                      <span className="dev-cust__row-main">
+                        <span>{tenant.name}</span>
+                        <TenantStatus status={tenant.status} />
+                      </span>
+                      <span className="dev-cust__row-meta">{ownersSummary(tenant.owners)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <div className="dev-cust__foot">
+              <span>{customers.isSuccess ? `共 ${tenants.length} 户` : ''}</span>
+              {customers.hasNextPage ? (
+                <Button variant="ghost" onClick={() => void customers.fetchNextPage()} disabled={customers.isFetchingNextPage}>
+                  {customers.isFetchingNextPage ? '加载中…' : '下一页'}
+                </Button>
+              ) : null}
+            </div>
+          </Card>
+
+          <Card dataState={employeeState} className="dev-cust__detail">
+            {selected === undefined ? (
+              <div className="dev-cust__section">
+                <EmptyState title="选择客户查看员工" desc="左侧点选一位客户，这里显示它的主账号和员工。" />
+              </div>
+            ) : (
+              <>
+                <CardHeader
+                  title={
+                    <span>
+                      <button type="button" className="dev-cust__back" onClick={() => {
+                        setTenantPending(null);
+                        setTenantProblem(null);
+                        setTenantNotice(null);
+                        setTenantId(null);
+                      }}>
+                        ← 返回客户列表
+                      </button>
+                      {selected.name}
+                      <TenantStatus status={selected.status} />
+                    </span>
+                  }
+                  hint="手机号仅显示前 3 位和后 4 位"
+                />
+                {notice !== null && (
+                  <div className="dev-cust__section">
+                    <Alert kind="ok">{notice}</Alert>
+                  </div>
+                )}
+                {problem !== null && (
+                  <div className="dev-cust__section">
+                    <Alert kind="warn">
+                      <div>{problem.title}</div>
+                      <div className="muted">{problem.desc}</div>
+                    </Alert>
+                    {problem.kind === 'conflict' && (
+                      <ModalActs>
+                        <Button variant="sm" onClick={() => setProblem(null)}>
+                          再想想
+                        </Button>
+                        <Button variant="sm" onClick={() => void refreshAfterProblem()}>
+                          刷新
+                        </Button>
+                      </ModalActs>
+                    )}
+                  </div>
+                )}
+                <div className="dev-cust__section">
+                  <div className="dev-cust__section-h">
+                    <h4>整户状态</h4>
+                    {canUpdateTenant && (
+                      <Button
+                        variant={selected.status === '启用' ? 'danger' : 'sm'}
+                        disabled={tenantGate.disabled}
+                        onClick={() => void openTenantConfirm()}
+                      >
+                        {tenantGate.label === '整户状态'
+                          ? selected.status === '启用'
+                            ? '整户停用'
+                            : '恢复整户'
+                          : tenantGate.label}
+                      </Button>
+                    )}
+                  </div>
+                  {tenantNotice && <Alert kind="ok">{tenantNotice}</Alert>}
+                  {tenantProblem && (
+                    <Alert kind="warn">
+                      <div>{tenantProblem.title}</div>
+                      <div className="muted">{tenantProblem.desc}</div>
+                      {tenantProblem.kind === 'conflict' && (
+                        <ModalActs>
+                          <Button variant="sm" onClick={() => setTenantProblem(null)}>
+                            再想想
+                          </Button>
+                          <Button variant="sm" onClick={() => void tenantSummary.refetch()}>
+                            刷新人数
+                          </Button>
+                        </ModalActs>
+                      )}
+                    </Alert>
+                  )}
+                  {!canReadTenant ? (
+                    <p className="dev-cust__note">没有整户查看授权。</p>
+                  ) : tenantSummary.isError ? (
+                    <p className="dev-cust__note">{tenantGate.reason ?? '人数读取失败，暂不能变更整户状态。'}</p>
+                  ) : tenantSummary.isSuccess ? (
+                    <p className="dev-cust__note">
+                      总 {tenantSummary.data.totalEmployees} 人（在职 {tenantSummary.data.activeEmployees}，原已单停{' '}
+                      {tenantSummary.data.disabledEmployees}）。整户操作不会改变任何人的个人状态。
+                    </p>
+                  ) : (
+                    <p className="dev-cust__note">正在读取整户人数…</p>
+                  )}
+                </div>
+                <div className="dev-cust__section">
+                  <h4>主账号</h4>
+                  {selected.owners.length === 0 ? (
+                    <p className="dev-cust__note">未设置主账号</p>
+                  ) : (
+                    selected.owners.map((owner) => (
+                      <div key={owner.id} className="dev-cust__owner">
+                        <span>{owner.name}</span>
+                        <span className="mono">{owner.phoneMasked}</span>
+                        <span aria-label={`个人状态 ${owner.status}`}>
+                          <Status kind={owner.status === '在职' ? 'ok' : 'cancel'}>{owner.status}</Status>
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div className="dev-cust__section">
+                  <div className="dev-cust__section-h">
+                    <h4>员工</h4>
+                    {canCreate && (
+                      <Button
+                        variant="sm"
+                        onClick={() => {
+                          setCreateProblem(null);
+                          setDraftError(null);
+                          setCreating({ tenantId: selected.tenantId, tenantName: selected.name, draft: EMPTY_EMPLOYEE_DRAFT });
+                        }}
+                      >
+                        新建员工账号
+                      </Button>
+                    )}
+                  </div>
+                  <div className="toolbar" role="search">
+                    <Search value={employeeKeyword} onChange={setEmployeeKeyword} placeholder="搜索该客户员工" />
+                  </div>
+                </div>
+                {employeeError ? (
+                  <ErrorState title={employeeError.title} desc={employeeError.desc} onRetry={() => void employees.refetch()} />
+                ) : employeeState === 'loading' ? (
+                  <LoadingState rows={3} />
+                ) : employeeState === 'empty' ? (
+                  <EmptyState title="该客户还没有员工" desc="这里只显示属于该客户的账号。" />
+                ) : (
+                  <>
+                    <Table
+                      columns={employeeColumns(canUpdate, (employee) =>
+                        setPending({ tenantId: selected.tenantId, tenantName: selected.name, employee }),
+                      )}
+                      rows={employeeRows}
+                      rowKey={(e) => e.id}
+                    />
+                    <div className="tf">
+                      <span>{`共 ${employeeRows.length} 人`}</span>
+                      {employees.hasNextPage ? (
+                        <Button variant="ghost" onClick={() => void employees.fetchNextPage()} disabled={employees.isFetchingNextPage}>
+                          {employees.isFetchingNextPage ? '加载中…' : '加载更多'}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {pending !== null && confirmation !== null && (
+        <Modal
+          title={confirmation.title}
+          subtitle={confirmation.subtitle}
+          onClose={statusMutation.isPending ? undefined : () => setPending(null)}
+        >
+          <p>{confirmation.impact}</p>
+          <ModalActs>
+            <Button variant="sm" disabled={statusMutation.isPending} onClick={() => setPending(null)}>
+              取消
+            </Button>
+            <Button
+              variant="pri"
+              disabled={statusMutation.isPending}
+              onClick={() => {
+                // 防重复提交：连点只发一次。
+                if (statusMutation.isPending) return;
+                statusMutation.mutate(pending);
+              }}
+            >
+              {statusMutation.isPending ? '提交中…' : confirmation.confirmLabel}
+            </Button>
+          </ModalActs>
+        </Modal>
+      )}
+
+      {creating !== null && canCreate && (
+        <Modal
+          title="新建员工账号"
+          subtitle={`客户：${creating.tenantName}`}
+          onClose={createMutation.isPending ? undefined : () => setCreating(null)}
+        >
+          <p className="dev-cust__note">只在这家客户下新增一名普通员工；不会创建主账号，也不会新开客户。</p>
+          <FormGrid>
+            <Field label="姓名" required>
+              <Input
+                value={creating.draft.name}
+                onChange={(value) => updateDraft({ name: value })}
+                placeholder="1-64 字"
+                error={draftError === '请填写员工姓名' || draftError === '姓名不能超过 64 个字'}
+              />
+            </Field>
+            <Field label="手机号" required>
+              <Input
+                value={creating.draft.phone}
+                onChange={(value) => updateDraft({ phone: value })}
+                placeholder="11 位手机号"
+                error={draftError?.startsWith('手机号') === true}
+              />
+            </Field>
+          </FormGrid>
+
+          <div className="dev-cust__opts">
+            <h4>公司（至少 1 家）</h4>
+            {options.isLoading ? (
+              <p className="dev-cust__note">正在读取本户可选公司与岗位…</p>
+            ) : options.isError ? (
+              <Alert kind="warn">
+                <div>候选读取失败，暂时不能提交。</div>
+                <ModalActs>
+                  <Button variant="sm" onClick={() => void options.refetch()}>
+                    重试
+                  </Button>
+                </ModalActs>
+              </Alert>
+            ) : companies.length === 0 ? (
+              <p className="dev-cust__note">{optionsBlocked ?? '该客户还没有可选公司。'}</p>
+            ) : (
+              companies.map((item) => (
+                <label key={item.id} className="dev-cust__opt">
+                  <input
+                    type="checkbox"
+                    checked={creating.draft.companyIds.includes(item.id)}
+                    onChange={() => updateDraft({ companyIds: toggleId(creating.draft.companyIds, item.id) })}
+                  />
+                  <span>{item.name}</span>
+                </label>
+              ))
+            )}
+          </div>
+
+          <div className="dev-cust__opts">
+            <h4>岗位（至少 1 个）</h4>
+            {options.isSuccess && positions.length === 0 ? (
+              <p className="dev-cust__note">{optionsBlocked ?? '该客户还没有可选岗位。'}</p>
+            ) : (
+              positions.map((item) => (
+                <label key={item.id} className="dev-cust__opt">
+                  <input
+                    type="checkbox"
+                    checked={creating.draft.positionIds.includes(item.id)}
+                    onChange={() => updateDraft({ positionIds: toggleId(creating.draft.positionIds, item.id) })}
+                  />
+                  <span>{item.name}</span>
+                </label>
+              ))
+            )}
+          </div>
+
+          {draftError !== null && <Alert kind="bad">{draftError}</Alert>}
+          {createProblem !== null && (
+            <Alert kind="warn">
+              <div>{createProblem.title}</div>
+              <div className="muted">{createProblem.desc}</div>
+              {createProblem.kind === 'conflict' && (
+                <ModalActs>
+                  <Button
+                    variant="sm"
+                    onClick={() => {
+                      setCreateProblem(null);
+                      void options.refetch();
+                      void employees.refetch();
+                    }}
+                  >
+                    刷新候选
+                  </Button>
+                </ModalActs>
+              )}
+            </Alert>
+          )}
+
+          <ModalActs>
+            <Button variant="sm" disabled={createMutation.isPending} onClick={() => setCreating(null)}>
+              取消
+            </Button>
+            <Button
+              variant="pri"
+              disabled={createSubmitDisabled}
+              onClick={() => {
+                // 防重复提交：连点只发一次。
+                if (createMutation.isPending) return;
+                submitCreate();
+              }}
+            >
+              {createMutation.isPending ? '提交中…' : '新建'}
+            </Button>
+          </ModalActs>
+        </Modal>
+      )}
+
+      {tenantPending !== null && (
+        <Modal
+          title={tenantStatusChange!.title}
+          subtitle={tenantStatusChange!.subtitle}
+          onClose={tenantStatusMutation.isPending ? undefined : () => setTenantPending(null)}
+        >
+          <p>{tenantStatusChange!.impact}</p>
+          <ModalActs>
+            <Button variant="sm" disabled={tenantStatusMutation.isPending} onClick={() => setTenantPending(null)}>
+              取消
+            </Button>
+            <Button
+              variant="pri"
+              disabled={tenantStatusMutation.isPending}
+              onClick={() => {
+                if (tenantStatusMutation.isPending) return;
+                if (!tenantSubmitTargetMatches(tenantPending.summary.tenantId, currentTenantId.current, tenantPending.summary.tenantId)) {
+                  setTenantPending(null);
+                  setTenantProblem({ kind: 'conflict', title: '客户已切换', desc: '整户操作已取消，请在当前客户上重新打开确认。' });
+                  return;
+                }
+                tenantStatusMutation.mutate(tenantPending);
+              }}
+            >
+              {tenantStatusMutation.isPending ? '提交中…' : tenantStatusChange!.confirmLabel}
+            </Button>
+          </ModalActs>
+        </Modal>
+      )}
+
+      {tenantDraft !== null && canCreateTenant && (
+        <Modal
+          title="新开客户"
+          subtitle="将一并创建客户、首家公司与首位主账号；任一步失败都不会留下半套数据。"
+          onClose={createTenantMutation.isPending ? undefined : () => setTenantDraft(null)}
+        >
+          <TenantCreateFormFields
+            draft={tenantDraft}
+            onChange={(patch) => setTenantDraft({ ...tenantDraft, ...patch })}
+          />
+          {tenantDraftError && <Alert kind="warn">{tenantDraftError}</Alert>}
+          {tenantCreateProblem && (
+            <Alert kind="warn">
+              <div>{tenantCreateProblem.title}</div>
+              <div className="muted">{tenantCreateProblem.desc}</div>
+            </Alert>
+          )}
+          <ModalActs>
+            <Button variant="sm" disabled={createTenantMutation.isPending} onClick={() => setTenantDraft(null)}>
+              取消
+            </Button>
+            <Button
+              variant="pri"
+              disabled={createTenantMutation.isPending}
+              onClick={() => {
+                if (createTenantMutation.isPending) return;
+                const message = validateTenantDraft(tenantDraft);
+                if (message !== null) {
+                  setTenantDraftError(message);
+                  return;
+                }
+                setTenantDraftError(null);
+                setTenantCreateProblem(null);
+                createTenantMutation.mutate(tenantDraftPayload(tenantDraft));
+              }}
+            >
+              {createTenantMutation.isPending ? '提交中…' : '确认开户'}
+            </Button>
+          </ModalActs>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+export const DEVELOPER_CUSTOMERS_PAGE_PATH = '/developer/customers';
+
+/**
+ * 独立路由外壳：不套 `.app`（那是「侧栏 248px + 正文」的两列 grid，无侧栏页面会把正文挤进
+ * 第一列并被 overflow hidden 截断）。复用 AppShell 的无侧栏部分：`.main > .scroll > .page`，
+ * 竖向可滚动、横向由 `.tw` 负责，不引入任何业务页布局。
+ */
+export function CustomerDirectoryStandalonePage(props: CustomerDirectoryPageProps) {
+  return (
+    <div className="main">
+      <div className="scroll">
+        <main className="page">
+          <CustomerDirectoryPage {...props} />
+        </main>
+      </div>
+    </div>
+  );
+}

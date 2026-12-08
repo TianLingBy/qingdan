@@ -23,6 +23,11 @@ interface Actor {
 interface Grants {
   can_create: boolean;
   can_update: boolean;
+  can_read_customer_accounts: boolean;
+  can_create_customer_accounts: boolean;
+  can_update_customer_accounts: boolean;
+  can_create_tenants: boolean;
+  can_update_tenants: boolean;
 }
 interface AccountRow {
   id: string;
@@ -39,7 +44,23 @@ export function developerScopes(row: Grants): ScopeMatrix {
   const actions: Action[] = ['read'];
   if (row.can_create) actions.push('create');
   if (row.can_update) actions.push('update');
-  return [{ domain: 'api_integration', actions }];
+  const scopes: ScopeMatrix = [{ domain: 'api_integration', actions }];
+  // 独立域：只认数据库授予列，不从员工预设/全域授权或 api_integration 派生。
+  if (row.can_read_customer_accounts) scopes.push({ domain: 'developer_customer_accounts', actions: ['read'] });
+  if (row.can_create_customer_accounts) {
+    const entry = scopes.find((e) => e.domain === 'developer_customer_accounts');
+    if (entry) entry.actions.push('create');
+    else scopes.push({ domain: 'developer_customer_accounts', actions: ['create'] });
+  }
+  if (row.can_update_customer_accounts) {
+    const entry = scopes.find((e) => e.domain === 'developer_customer_accounts');
+    if (entry) entry.actions.push('update');
+    else scopes.push({ domain: 'developer_customer_accounts', actions: ['update'] });
+  }
+  // 整户域独立列：不从员工管理 create/update 派生，反之亦然。
+  if (row.can_create_tenants) scopes.push({ domain: 'developer_tenants', actions: ['create'] });
+  if (row.can_update_tenants) scopes.push({ domain: 'developer_tenants', actions: ['update'] });
+  return scopes;
 }
 
 function entity(row: AccountRow) {
@@ -87,7 +108,7 @@ export async function auditDeveloper(tx: SqlClient, e: DeveloperAudit) {
 
 async function authorize(tx: SqlClient, actor: Actor, action: Action) {
   const { rows } = await tx.query<Grants>(
-    `SELECT a.can_create,a.can_update FROM admin_account a JOIN admin_session s ON s.account_id=a.id
+    `SELECT a.can_create,a.can_update,a.can_read_customer_accounts,a.can_create_customer_accounts,a.can_update_customer_accounts,a.can_create_tenants,a.can_update_tenants FROM admin_account a JOIN admin_session s ON s.account_id=a.id
       WHERE a.id=$1 AND s.id=$2 AND a.status='active' AND s.revoked_at IS NULL AND s.expires_at>now()
       FOR SHARE OF a,s`,
     [actor.accountId, actor.sessionId],

@@ -14,7 +14,15 @@ import { auditDeveloper, developerScopes } from './accounts.js';
 const AUTH = 'api_integration.admin_auth';
 export const ADMIN_SESSION_COOKIE_NAME = 'qingdan_admin_session';
 const DAY_SECONDS = 86400;
-type Scope = 'api_integration.read' | 'api_integration.create' | 'api_integration.update';
+type Scope =
+  | 'api_integration.read'
+  | 'api_integration.create'
+  | 'api_integration.update'
+  | 'developer_customer_accounts.read'
+  | 'developer_customer_accounts.create'
+  | 'developer_customer_accounts.update'
+  | 'developer_tenants.create'
+  | 'developer_tenants.update';
 interface Context {
   database: Database | null;
   request: FastifyRequest;
@@ -28,6 +36,11 @@ interface Account {
   name: string;
   can_create: boolean;
   can_update: boolean;
+  can_read_customer_accounts: boolean;
+  can_create_customer_accounts: boolean;
+  can_update_customer_accounts: boolean;
+  can_create_tenants: boolean;
+  can_update_tenants: boolean;
 }
 function identity(row: Account) {
   const scopes = developerScopes(row).flatMap(({ domain, actions }) =>
@@ -208,7 +221,7 @@ export async function resolveAdminSession(database: Database | null, request: Fa
   const {
     rows: [row],
   } = await db.query<Account & { session_id: string }>(
-    `SELECT a.id,a.name,a.can_create,a.can_update,s.id AS session_id FROM admin_session s
+    `SELECT a.id,a.name,a.can_create,a.can_update,a.can_read_customer_accounts,a.can_create_customer_accounts,a.can_update_customer_accounts,a.can_create_tenants,a.can_update_tenants,s.id AS session_id FROM admin_session s
      JOIN admin_account a ON a.id=s.account_id WHERE s.token_hash=$1 AND a.status='active'
      AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()`,
     [hashSessionToken(token)],

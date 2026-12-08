@@ -50,7 +50,7 @@ function headerValue(request: FastifyRequest, name: string): string | undefined 
 
 function objectIdOf(request: FastifyRequest): string | null {
   const params = request.params as Record<string, unknown> | undefined;
-  const value = params?.employeeId ?? params?.id;
+  const value = params?.tenantId ?? params?.employeeId ?? params?.id;
   return typeof value === 'string' ? value : null;
 }
 

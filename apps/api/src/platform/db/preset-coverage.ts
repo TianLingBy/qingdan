@@ -1,4 +1,4 @@
-import { ROUTES, type Action, type DomainKey } from '@qingdan/contracts';
+import { BUSINESS_DOMAIN_KEYS, ROUTES, type Action, type DomainKey } from '@qingdan/contracts';
 
 /**
  * 出厂预设的权限覆盖护栏（#414）。
@@ -147,7 +147,11 @@ export const NOT_A_DOMAIN: readonly { scope: `${DomainKey}.${Action}`; reason: s
 /** 员工业务端点的授权组合。独立开发者名册不使用员工预设；同名业务动作仍照常覆盖。 */
 export function contractScopes(): readonly `${DomainKey}.${Action}`[] {
   const set = new Set<string>();
+  const business = new Set<string>(BUSINESS_DOMAIN_KEYS);
   for (const route of ROUTES) {
+    // 口径 = 「业务域」∩「非开发者模块」：开发者专属域不进入员工预设；
+    // 开发者控制台的历史端点即使复用了业务域名（api_integration），也不由员工预设覆盖。
+    if (!business.has(route.domain)) continue;
     if (route.module === 'developer') continue;
     set.add(`${route.domain}.${route.action}`);
   }

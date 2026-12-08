@@ -1,6 +1,12 @@
+import { AppError } from '@qingdan/contracts';
 import { createHash, randomBytes } from 'node:crypto';
 import { v7 as uuidv7 } from 'uuid';
 import type { Database, SqlClient } from '../db/client.js';
+import {
+  assertIssuableAccount,
+  loadIssuableAccount,
+  lockCustomerAccountScope,
+} from './issuance-guard.js';
 import { withTenant } from './tenant-context.js';
 
 /**
@@ -64,31 +70,48 @@ function expiryFrom(now: Date, ttlDays: number): Date {
   return new Date(now.getTime() + ttlDays * DAY_MS);
 }
 
-/** 新建会话；调用方拿到的 `token` 是唯一一次明文。 */
-export async function createSession(db: Database, input: CreateSessionInput): Promise<CreatedSession> {
+/**
+ * 在调用方事务里插入一条会话（不取锁、不复检）。
+ * 供登录路径使用：登录必须在同一把租户锁事务内完成「消费验证码 → 复检状态 → 插会话」。
+ * 其他调用方请用 `createSession`，它会自己取锁并复检。
+ */
+export async function insertSession(
+  tx: SqlClient,
+  input: CreateSessionInput,
+): Promise<CreatedSession> {
   const now = input.now ?? new Date();
   const expiresAt = expiryFrom(now, input.ttlDays);
   const token = randomBytes(32).toString('hex');
   const sessionId = uuidv7();
 
-  await withTenant(db, input.tenantId, async (tx) => {
-    await tx.query(
-      `INSERT INTO session (id, tenant_id, employee_id, token_hash, issued_at, expires_at, ip, user_agent)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [
-        sessionId,
-        input.tenantId,
-        input.employeeId,
-        hashSessionToken(token),
-        now,
-        expiresAt,
-        input.ip ?? null,
-        input.userAgent ?? null,
-      ],
-    );
-  });
+  await tx.query(
+    `INSERT INTO session (id, tenant_id, employee_id, token_hash, issued_at, expires_at, ip, user_agent)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      sessionId,
+      input.tenantId,
+      input.employeeId,
+      hashSessionToken(token),
+      now,
+      expiresAt,
+      input.ip ?? null,
+      input.userAgent ?? null,
+    ],
+  );
 
   return { token, sessionId, expiresAt };
+}
+
+/** 新建会话；调用方拿到的 `token` 是唯一一次明文。 */
+export async function createSession(db: Database, input: CreateSessionInput): Promise<CreatedSession> {
+  return withTenant(db, input.tenantId, async (tx) => {
+    // #600 B1：与整户/个人停用共用同一把租户级锁，并在持锁后复检状态再落库。
+    // 停用先提交 → 这里读到停用/停户直接拒绝；签发先提交 → 停用事务随后会撤销这一行。
+    await lockCustomerAccountScope(tx, input.tenantId);
+    const account = await loadIssuableAccount(tx, input.tenantId, input.employeeId);
+    assertIssuableAccount(account);
+    return insertSession(tx, input);
+  });
 }
 
 /**

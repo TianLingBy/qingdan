@@ -145,6 +145,21 @@ describe('platform 岗位（权限模板）端点（PGlite + seed 演示租户�
     expect(badPreset.statusCode).toBe(422);
   });
 
+  it('create：开发者专属域不是租户岗位模板可授权的域 → 422，且不落库', async () => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/positions',
+      headers: { cookie: ownerCookie, origin: PUBLIC_BASE_URL, 'x-request-id': 'req-position-dev-domain' },
+      payload: {
+        name: '开发者域岗',
+        actions: [{ domain: 'developer_customer_accounts', actions: ['read'] }],
+      },
+    });
+    expect(response.statusCode).toBe(422);
+    const rows = await test.database.query<{ id: string }>('SELECT id FROM position WHERE name=$1', ['开发者域岗']);
+    expect(rows.rows).toHaveLength(0);
+  });
+
   it('create：非老板（销售无 permission.create）→ 403；AI（Bearer Token）→ 403 AI_ACTION_FORBIDDEN', async () => {
     const bySales = await app.inject({
       method: 'POST',

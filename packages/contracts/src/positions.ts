@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { defineRoute, type RouteDef } from './registry.js';
 import { PageQuerySchema, pageSchema } from './pagination.js';
-import { ACTION_KEYS, DOMAIN_KEYS } from './domains.js';
+import { ACTION_KEYS, BUSINESS_DOMAIN_KEYS } from './domains.js';
 
 /**
  * 岗位（权限模板）契约（M1 契约，2026-11-05）。
@@ -49,7 +49,7 @@ const TEMPLATE_ACTION_KEYS = ACTION_KEYS.filter((action) => action !== 'view_pri
 /** 权限模板的一行：某功能域下勾选的动作集合。 */
 export const PositionActionEntrySchema = z
   .object({
-    domain: z.enum(DOMAIN_KEYS as [string, ...string[]]),
+    domain: z.enum(BUSINESS_DOMAIN_KEYS as [string, ...string[]]),
     actions: z.array(z.enum(TEMPLATE_ACTION_KEYS as [string, ...string[]])).min(1),
   })
   .strict();
