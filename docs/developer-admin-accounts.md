@@ -14,3 +14,9 @@
 - 短信入口：`POST /api/v1/developer/auth/code`，返回已受理不等于已送达。登录、查询当前身份、退出分别用 `POST login`、`GET me`、`POST logout`（同一路径前缀）。不要从员工的 `/auth/me` 推断开发者身份。前端原型仍用 mock；要联调需切换为上述真实接口，并按目录的 409 响应判断重号或版本冲突。
 - 构建后由授权运维人员执行 `node apps/api/dist/modules/developer/accounts-ops.js`，提供单独的 `ADMIN_OPS_DATABASE_URL`，通过标准输入传入一条 JSON。首次开通的字段是 `op: bootstrap`、`name`、`phone`；修改授权的字段是 `op: grant`、`id`、`action: create 或 update`、`granted: true 或 false`。没有公开注册或授予管理权限的 HTTP 端点，不要把运维连接传给应用容器。
 - 生产接入仍需真实短信发送渠道与独立上线批准；本文不是上线记录。
+
+## 验证码记录清理（留存）
+
+- `admin_login_code` 满 24 小时（含恰好 24 小时，按数据库时钟比较 `created_at`）整行物理删除，已登记与未知号码一致；只删该表，不动会话、管理员名册和员工登录验证码。清理入口 `purgeAdminLoginCodes` 不接受截止时间，迁移内 `admin_login_code_purge()` 固定 24 小时谓词，仅授 `qingdan_app` 执行权，没有 HTTP 接口。
+- 真实服务进程启动成功且配置了数据库时先补清一次，之后每小时一次；同一进程不重叠，失败只记不含手机号/IP/验证码的错误并在下一周期重试；关闭时先停新任务并等待在途清理，再关数据库。
+- 健康运行时记录留存约 24～25 小时；进程停机、数据库不可用或连续清理失败会延长留存（延迟随停机时长增长），恢复后由启动补清或下一小时任务追上，不会因此漏删。
