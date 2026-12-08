@@ -1,0 +1,49 @@
+import { z } from 'zod';
+import { PageQuerySchema, pageSchema } from './pagination.js';
+import { defineRoute } from './registry.js';
+
+const phone = z.string().regex(/^1\d{10}$/);
+const status = z.enum(['active', 'disabled']);
+export const AdminSendCodeInputSchema = z.object({ phone }).strict();
+export const AdminLoginInputSchema = z.object({ phone, code: z.string().regex(/^\d{6}$/) }).strict();
+export const AdminAccountCreateInputSchema = z.object({ name: z.string().trim().min(1).max(20), phone }).strict();
+export const AdminAccountStatusInputSchema = z.object({ status }).strict();
+export const AdminAccountSchema = z.object({
+  id: z.string().uuid(), name: z.string(), phone: z.string().regex(/^\d{3}\*{4}\d{4}$/),
+  status, createdAt: z.string().datetime(), version: z.number().int().positive(),
+});
+export const AdminAccountPageSchema = pageSchema(AdminAccountSchema);
+export const AdminIdentitySchema = z.object({
+  id: z.string().uuid(), name: z.string(),
+  scopes: z.array(z.enum(['api_integration.read', 'api_integration.create', 'api_integration.update'])),
+});
+
+const consoleRoute = { module: 'developer', domain: 'api_integration', ai: { policy: 'forbid' } } as const;
+const auth = '/api/v1/developer/auth';
+const directory = '/api/v1/admin-accounts';
+export const ADMIN_ACCOUNT_ROUTES = [
+  defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_auth.code', method: 'POST',
+    path: auth + '/code', action: 'read', publicAccess: true, audit: { kind: 'write' },
+    summary: '发送开发者后台短信验证码（仅独立名册）', request: { body: AdminSendCodeInputSchema },
+    response: { status: 200, schema: z.object({ sent: z.literal(true) }) } }),
+  defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_auth.login', method: 'POST',
+    path: auth + '/login', action: 'read', publicAccess: true, audit: { kind: 'write' },
+    summary: '短信登录开发者后台（只签发独立 Cookie）', request: { body: AdminLoginInputSchema },
+    response: { status: 200, schema: AdminIdentitySchema } }),
+  defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_auth.me', method: 'GET',
+    path: auth + '/me', action: 'read', summary: '当前开发者会话身份',
+    response: { status: 200, schema: AdminIdentitySchema } }),
+  defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_auth.logout', method: 'POST',
+    path: auth + '/logout', action: 'read', audit: {kind: 'write'}, summary: '注销当前开发者后台会话',
+    response: { status: 200, schema: z.object({ ok: z.literal(true) }) } }),
+  defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_account.list', method: 'GET',
+    path: directory, action: 'read', audit: { kind: 'sensitive-read' }, summary: '平台开发者管理员名册（分页、手机号掩码）',
+    request: { query: PageQuerySchema }, response: { status: 200, schema: AdminAccountPageSchema } }),
+  defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_account.create', method: 'POST',
+    path: directory, action: 'create', audit: { kind: 'write' }, summary: '创建默认只读的开发者管理员账号',
+    request: { body: AdminAccountCreateInputSchema }, response: { status: 201, schema: AdminAccountSchema } }),
+  defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_account.update', method: 'PATCH',
+    path: directory + '/{id}', action: 'update', audit: { kind: 'write' }, requiresIfMatch: true,
+    summary: '启用或停用开发者管理员账号', request: { body: AdminAccountStatusInputSchema },
+    response: { status: 200, schema: AdminAccountSchema } }),
+];

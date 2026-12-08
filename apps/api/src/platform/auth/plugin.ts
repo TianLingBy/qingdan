@@ -1,6 +1,7 @@
 import { AppError, HEADERS } from '@qingdan/contracts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AppConfig } from '../config.js';
+import type { Database } from '../db/client.js';
 import { setSessionCookie } from './cookie.js';
 import { parseCookieHeader, resolvePrincipal, type Principal } from './principal.js';
 import { SESSION_COOKIE_NAME } from './session-store.js';
@@ -22,6 +23,8 @@ declare module 'fastify' {
   interface FastifyRequest {
     /** 认证成功后的请求主体；未认证 / 公开路由为 null。 */
     principal: Principal | null;
+    /** 平台开发者会话不是租户员工 Principal，不带 tenant 或 company。 */
+    adminSession: AdminSessionIdentity | null;
   }
 }
 
@@ -115,14 +118,43 @@ export function assertCookieRequestSameOrigin(input: SameOriginInput): void {
 
 export interface AuthPluginOptions {
   readonly config: Pick<AppConfig, 'sessionTtlDays' | 'publicBaseUrl' | 'nodeEnv'>;
+  readonly resolveAdminSession: (database: Database, request: FastifyRequest) => Promise<AdminSessionIdentity>;
+}
+
+export interface AdminSessionIdentity {
+  id: string;
+  name: string;
+  scopes: readonly string[];
+  sessionId: string;
+}
+
+function assertSameOrigin(request: FastifyRequest, publicBaseUrl: string): void {
+  assertCookieRequestSameOrigin({
+    origin: headerValue(request, 'origin'), referer: headerValue(request, 'referer'),
+    host: headerValue(request, 'host'), protocol: request.protocol, publicBaseUrl,
+  });
 }
 
 const DAY_SECONDS = 24 * 60 * 60;
 
 export function registerAuthPlugin(app: FastifyInstance, options: AuthPluginOptions): void {
   app.decorateRequest('principal', null);
+  app.decorateRequest('adminSession', null);
 
   app.addHook('onRequest', async (request, reply) => {
+    const policy = request.routeOptions.config as { module?: string; publicAccess?: boolean };
+    if (policy.module === 'developer') {
+      // 禁止从独立 Cookie 回退到员工会话或 bearer，即便二者的 scope 名字相同。
+      if (request.headers.authorization !== undefined) throw new AppError('UNAUTHENTICATED');
+      if (!policy.publicAccess) {
+        if (!app.database) throw new AppError('NOT_IMPLEMENTED', '开发者认证数据库未配置');
+        request.adminSession = await options.resolveAdminSession(app.database, request);
+        request.actorType = 'platform';
+      }
+      // 登录建立 Cookie，自身也必须防跨站登录。
+      if (isUnsafeMethod(request.method)) assertSameOrigin(request, options.config.publicBaseUrl);
+      return;
+    }
     if (isPublicRequest(request)) return;
 
     // M0 骨架允许不配数据库启动（端点统一 501）；没有库时无从认证，保持未认证。
@@ -151,13 +183,7 @@ export function registerAuthPlugin(app: FastifyInstance, options: AuthPluginOpti
     }
 
     if (principal.credentialType === 'session' && isUnsafeMethod(request.method)) {
-      assertCookieRequestSameOrigin({
-        origin: headerValue(request, 'origin'),
-        referer: headerValue(request, 'referer'),
-        host: headerValue(request, 'host'),
-        protocol: request.protocol,
-        publicBaseUrl: options.config.publicBaseUrl,
-      });
+      assertSameOrigin(request, options.config.publicBaseUrl);
     }
 
     // 滑动续期实际写入时同步续浏览器 Cookie：属性与登录一致，值仍是同一个会话令牌。

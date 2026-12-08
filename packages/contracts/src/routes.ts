@@ -3,6 +3,7 @@ import { DOMAIN_KEYS, ACTION_KEYS } from './domains.js';
 import { defineRoute, type RouteDef } from './registry.js';
 import { ApiTokenCreatedSchema, ApiTokenSchema, EmployeeSummarySchema } from './entities.js';
 import { AuditLogSchema } from './audit.js';
+import { ADMIN_ACCOUNT_ROUTES } from './admin-accounts.js';
 import { ScopeMatrixSchema } from './authz.js';
 import { WorkbenchEntryListSchema } from './workbench.js';
 import { PageQuerySchema, pageSchema } from './pagination.js';
@@ -299,6 +300,7 @@ export const ROUTES: readonly RouteDef[] = [
   ...SETTINGS_ROUTES,
   // —— report 模块：利润报表 2 条（D43 / #97，Issue #164）——
   ...PROFIT_REPORT_ROUTES,
+  ...ADMIN_ACCOUNT_ROUTES,
 ];
 
 export const ROUTE_PARAM = IdParam;

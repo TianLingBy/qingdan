@@ -62,6 +62,12 @@ export function registerErrorHandling(app: FastifyInstance): void {
       return;
     }
 
+    // 员工与开发者并发占号共用数据库唯一约束，不能向任一方披露另一方身份。
+    if (error.code === '23505' && 'constraint' in error && error.constraint === 'developer_phone_claim_pkey') {
+      reply.status(409).send(new AppError('STATE_CONFLICT', '手机号已被占用').toBody(requestId));
+      return;
+    }
+
     if (error.validation) {
       reply
         .status(422)
