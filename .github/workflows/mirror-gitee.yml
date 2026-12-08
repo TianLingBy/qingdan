@@ -1,0 +1,69 @@
+name: mirror-gitee
+
+# GitHub 为主仓，Gitee 仅作只读镜像备份。
+# 每次合入 main 后自动快进同步到 Gitee；不修改 origin，不强制覆盖。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 是否强制覆盖 Gitee 的 main（仅在 Gitee 端意外偏离时使用）
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-gitee-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: mirror main to Gitee
+    if: github.repository == 'TianLingBy/qingdan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 检出完整历史
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: 校验 Gitee Secrets 已配置
+        env:
+          GITEE_USERNAME: ${{ secrets.GITEE_USERNAME }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          if [ -z "$GITEE_USERNAME" ] || [ -z "$GITEE_TOKEN" ]; then
+            echo "::error::未配置仓库 Secrets：请在 Settings -> Secrets and variables -> Actions 添加 GITEE_USERNAME 与 GITEE_TOKEN。"
+            exit 1
+          fi
+
+      - name: 推送 main 到 Gitee
+        env:
+          GITEE_USERNAME: ${{ secrets.GITEE_USERNAME }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          FORCE_PUSH: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+        run: |
+          set -euo pipefail
+          # 通过 GIT_ASKPASS 传递凭据，避免令牌出现在命令行或 git 配置里。
+          askpass=$(mktemp)
+          trap 'rm -f "$askpass"' EXIT
+          chmod 700 "$askpass"
+          printf '%s\n' '#!/usr/bin/env sh' \
+            'case "$1" in' \
+            '  *Username*|*username*) printf "%s\n" "$GITEE_USERNAME" ;;' \
+            '  *) printf "%s\n" "$GITEE_TOKEN" ;;' \
+            'esac' > "$askpass"
+
+          export GIT_ASKPASS="$askpass"
+          export GIT_TERMINAL_PROMPT=0
+
+          if [ "$FORCE_PUSH" = "true" ]; then
+            git push --force "https://gitee.com/itslabgithubex/lightorder.git" HEAD:refs/heads/main
+          else
+            git push "https://gitee.com/itslabgithubex/lightorder.git" HEAD:refs/heads/main
+          fi
