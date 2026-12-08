@@ -37,6 +37,9 @@ jobs:
         shell: bash
         run: pnpm --filter "@qingdan/api..." build
 
+      - name: 普通开发者凭证不能读写客户业务或导出（#605）
+        run: pnpm exec vitest run tests/developer-read-605.test.ts
+
       - name: 跑全量测试
         shell: pwsh
         run: pwsh -NoProfile -File ./tests/run.ps1
