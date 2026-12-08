@@ -155,8 +155,14 @@ export function DedupeConsolePage() {
   });
 
   const rows = list.data?.items ?? [];
+  /**
+   * `enabled: activeCompanyId !== ''` 的 query 永远是 `isPending`——
+   * `/auth/me` 报错或没有可见公司时，四态会一直判成 loading，
+   * 用户看到「正在加载疑似重复档案…」而不是「身份读取失败 / 没有可见公司」。
+   * 所以「没公司」不算 pending，交给 empty / error 分支。
+   */
   const listState = resolveListState({
-    isPending: list.isPending,
+    isPending: list.isPending && activeCompanyId !== '',
     hasError: list.error !== null,
     isEmpty: rows.length === 0,
   });

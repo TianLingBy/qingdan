@@ -42,6 +42,7 @@ import {
   type DocPillTone,
 } from '../../components/OrderDetailUI';
 import { allows, type ScopeAction } from '../../lib/access';
+import { useOptionalActiveCompany } from '../../layouts/company-switcher';
 import { resolveListState, type ListState } from '../../lib/list-state';
 import { useCompanyLabel } from '../../lib/company-directory';
 import { detailIdFromLocation } from '../../lib/detail-route';
@@ -1365,6 +1366,8 @@ export function DetailPanel({
 // ============================ 页面 ============================
 
 export function SalesOrdersPage() {
+  // 顶栏公司切换器是全局筛选：选中哪家，列表就只看哪家（空串 = 全部公司）。
+  const activeCompanyId = useOptionalActiveCompany()?.companyId ?? '';
   /** 列表「经手」列要姓名不要 id 前缀；与详情共用同一册姓名簿（5 分钟缓存，不额外拉）。 */
   const employeeLabel = useEmployeeLabel();
   const queryClient = useQueryClient();
@@ -1477,8 +1480,9 @@ export function SalesOrdersPage() {
       sort,
       order,
       scope: scopeFilter || undefined,
+      companyId: activeCompanyId || undefined,
     }),
-    [status, keyword, page, pageSize, sort, order, scopeFilter],
+    [status, keyword, page, pageSize, sort, order, scopeFilter, activeCompanyId],
   );
 
   const list = useQuery({

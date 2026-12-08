@@ -26,6 +26,7 @@ import { Icon } from '../../components/icons/Icon';
 import { PageAction, PageHeader } from '../../components/PageHeader';
 import { DetailHead, DetailMetaDot, DetailTrack, DocMeta, DocPill } from '../../components/OrderDetailUI';
 import { allows, type ScopeAction } from '../../lib/access';
+import { useOptionalActiveCompany } from '../../layouts/company-switcher';
 import { formatShanghaiDateTime } from '../../lib/date';
 import { MASKED_AMOUNT, formatMoney, formatMoneyCompact, formatQty } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
@@ -275,6 +276,8 @@ export function DetailPanel({
 /* ------------------------------ 页面 ------------------------------ */
 
 export function SettlementsPage() {
+  // 顶栏公司切换器是全局筛选：选中哪家，列表就只看哪家（空串 = 全部公司）。
+  const activeCompanyId = useOptionalActiveCompany()?.companyId ?? '';
   const queryClient = useQueryClient();
   /** 列表「负责人」列 = 提成归属人（`commissionOwnerId`），id 要换成姓名。 */
   const employeeLabel = useEmployeeLabel();
@@ -311,8 +314,9 @@ export function SettlementsPage() {
       status: status || undefined,
       keyword: keyword.trim() || undefined,
       cursor: cursors[pageIndex] ?? null,
+      companyId: activeCompanyId || undefined,
     }),
-    [status, keyword, cursors, pageIndex],
+    [status, keyword, cursors, pageIndex, activeCompanyId],
   );
 
   const list = useQuery({

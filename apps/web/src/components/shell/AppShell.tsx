@@ -217,7 +217,7 @@ export function AppShell({
           >
             <Icon name="search" />
             <span>搜索页面、单号、命令…</span>
-            <span className="kbd">Ctrl K</span>
+            
           </button>
           <button type="button" className="view-btn" title="数据态：已连接后端">
             <i aria-hidden />
