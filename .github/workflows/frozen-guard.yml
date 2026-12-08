@@ -48,6 +48,24 @@ jobs:
           hit=""
           for path in "${FROZEN[@]}"; do
             while IFS= read -r file; do
+              # #600 收尾：仅 #606 → main 的 12 个已批准文件，逐路径比对已审查版本。
+              if [[ "$PR_NUMBER" == 606 && "$BASE_REF" == main ]]; then
+                case "$file" in
+                  apps/api/migrations/20261208001200_primary_owner_binding.sql|\
+                  apps/api/migrations/20261208001300_rename_names.sql|\
+                  apps/api/src/modules/developer/accounts-ops.test.ts|\
+                  apps/api/src/modules/developer/accounts-ops.ts|\
+                  apps/api/src/modules/developer/customer-rename.test.ts|\
+                  apps/api/src/modules/developer/customer-rename.ts|\
+                  apps/api/src/modules/developer/primary-owner.test.ts|\
+                  apps/api/src/modules/developer/routes.ts|\
+                  apps/api/src/platform/db/schema-guard.test.ts|\
+                  apps/api/src/platform/db/schema-guard.ts|\
+                  docs/api/openapi.yaml|\
+                  packages/contracts/src/developer-customers.ts)
+                    if git diff --quiet ad20aaafb7cb4dc702e3fc54cf8907fcc824effe HEAD -- "$file"; then continue; fi ;;
+                esac
+              fi
               # #600：仅允许 #603 → main 中下列 63 个文件的已审查版本。
               if [[ "$PR_NUMBER" == 603 && "$BASE_REF" == main ]]; then
                 case "$file" in
