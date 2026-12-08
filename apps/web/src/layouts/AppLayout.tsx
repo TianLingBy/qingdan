@@ -5,7 +5,7 @@ import { AppShell } from '../components/shell/AppShell';
 import { SkyBackground } from '../components/SkyBackground';
 import { visibleRoutes } from '../lib/access';
 import { authApi, authKeys } from '../pages/auth/auth-api';
-import { ROUTE_TABLE, SETTINGS_ROUTE } from '../router/routes';
+import { DEVELOPER_ROUTE, ROUTE_TABLE, SETTINGS_ROUTE } from '../router/routes';
 import { clearSessionCache } from '../router/session-guard';
 import {
   ActiveCompanyProvider,
@@ -27,7 +27,7 @@ import {
  */
 
 function breadcrumbFor(path: string, meName: string): string[] {
-  const all = [...ROUTE_TABLE, SETTINGS_ROUTE];
+  const all = [...ROUTE_TABLE, SETTINGS_ROUTE, DEVELOPER_ROUTE];
   const route = all.find((r) => path === r.path || path.startsWith(`${r.path}/`));
   return route ? [route.domain, route.title] : ['轻单', meName];
 }
