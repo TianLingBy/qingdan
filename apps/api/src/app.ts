@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import { registerModules } from './modules/index.js';
+import { resolveAdminSession } from './modules/developer/auth.js';
 import { registerAuthPlugin } from './platform/auth/plugin.js';
 import { loadConfig, type AppConfig } from './platform/config.js';
 import type { Database } from './platform/db/client.js';
@@ -72,7 +73,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   registerRequestId(app, options.requestIdFactory ? { factory: options.requestIdFactory } : {});
   registerAuditContext(app);
-  registerAuthPlugin(app, { config });
+  registerAuthPlugin(app, { config, resolveAdminSession });
   registerSecurityHeaders(app);
   registerErrorHandling(app);
   const smsSender: SmsSender =
