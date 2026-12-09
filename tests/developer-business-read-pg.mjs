@@ -43,6 +43,7 @@ const call = (client, op, options = {}) => {
 };
 
 const accountId = randomUUID();
+const secondAccountId = randomUUID(); // 并发争抢主账号的落败方
 const sessionId = randomUUID();
 const tenantA = randomUUID();
 const tenantB = randomUUID();
@@ -52,7 +53,14 @@ const companyB1 = randomUUID();
 const handlerA = randomUUID();
 const handlerB = randomUUID();
 // 请求号随机，避免同一专库重复跑时审计断言互相撞车。
-const req = { lock: randomUUID(), afterRevoke: randomUUID(), afterRegrant: randomUUID(), auditFail: `audit-fail-${randomUUID()}` };
+const req = {
+  a2: randomUUID(),
+  b1: randomUUID(),
+  lock: randomUUID(),
+  afterRevoke: randomUUID(),
+  afterRegrant: randomUUID(),
+  auditFail: `audit-fail-${randomUUID()}`,
+};
 let auditTriggerInstalled = false;
 
 try {
@@ -167,7 +175,56 @@ try {
   );
 
   // ---- owner 指定唯一主账号 + 逐公司授权；writer 先选户再选一家获准公司 -------
-  await opsQ('INSERT INTO developer_read_primary(account_id) VALUES ($1)', [accountId]);
+  // 单例前提：专库里不得残留别的主账号，否则下面的并发证据没有意义。
+  assert.equal((await opsQ('SELECT count(*)::int AS n FROM developer_read_primary')).rows[0].n, 0);
+  await opsQ(
+    `INSERT INTO admin_account(id,name,phone,can_create,can_update)
+     VALUES ($1,'只读开发者2',$2,false,false)`,
+    [secondAccountId, phone()],
+  );
+
+  // 两个真实 PG 连接并发指定主账号：ops 事务 #1 插入后不提交；revoker 的插入
+  // 必须被 #1 挡住（pg_blocking_pids 观测），#1 提交后以单例唯一约束失败。
+  const primaryPid = (await ops.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+  const competitorPid = (await revoker.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+  // 兜底：即使 #1 因故不收束，竞争插入最多等 10s 就报 55P03，不会悬挂。
+  await revoker.query("SET lock_timeout = '10s'");
+  let primaryTxnOpen = false;
+  let competitor = null;
+  try {
+    await ops.query('BEGIN');
+    primaryTxnOpen = true;
+    await opsQ('INSERT INTO developer_read_primary(account_id) VALUES ($1)', [accountId]);
+    // 故意不 await；把结果统一收成 { error }，避免未处理的 rejection。
+    competitor = revoker
+      .query('INSERT INTO developer_read_primary(account_id) VALUES ($1)', [secondAccountId])
+      .then(
+        (result) => ({ result }),
+        (error) => ({ error }),
+      );
+
+    let blockers = [];
+    const primaryDeadline = Date.now() + 5000;
+    while (!blockers.includes(primaryPid)) {
+      if (Date.now() > primaryDeadline) assert.fail('第二个主账号插入未在 5s 内等待事务 #1');
+      await new Promise((resolve) => setTimeout(resolve, 10)); // 仅作有界轮询间隔，不作时序证据
+      blockers = (await writer.query('SELECT pg_blocking_pids($1) AS b', [competitorPid])).rows[0].b;
+    }
+
+    await ops.query('COMMIT');
+    primaryTxnOpen = false;
+    const { error: competingError } = await competitor;
+    assert.ok(competingError, '第二个主账号插入必须失败');
+    assert.equal(competingError.code, '23505');
+    assert.equal(competingError.constraint, 'developer_read_primary_singleton_key');
+    assert.deepEqual((await opsQ('SELECT account_id FROM developer_read_primary')).rows, [{ account_id: accountId }]);
+  } finally {
+    // 失败路径：先回滚 #1 释放锁，再等竞争语句收束（成功/失败/锁超时都算收束）。
+    if (primaryTxnOpen) await ops.query('ROLLBACK').catch(() => undefined);
+    if (competitor) await competitor;
+    await revoker.query('RESET lock_timeout');
+  }
+
   await opsQ('INSERT INTO developer_read_grant(account_id,tenant_id,company_id) VALUES ($1,$2,$3)', [
     accountId,
     tenantA,
@@ -212,10 +269,21 @@ try {
   assert.deepEqual(batchDetail.data, { id: batchIds.b1, number: 'PCA1-1', availableQty: '8', remainingQty: '8' });
 
   // 未授权公司 / 他户：必须拒绝，不能退化成空列表或 NOT_FOUND 静默失败。
-  assert.deepEqual(await call(writer, 'sales-list', { ...base, company: companyA2, limit: 10 }), {
-    ok: false,
-    code: 'FORBIDDEN',
-  });
+  assert.deepEqual(
+    await call(writer, 'sales-list', { ...base, company: companyA2, limit: 10, requestId: req.a2 }),
+    { ok: false, code: 'FORBIDDEN' },
+  );
+  // A1 选择不能跨户使用：请求 B 户 B1 必须拒绝，且审计要记下被请求的 B/B1。
+  assert.deepEqual(
+    await call(writer, 'sales-list', {
+      tenant: tenantB,
+      company: companyB1,
+      selection,
+      limit: 10,
+      requestId: req.b1,
+    }),
+    { ok: false, code: 'FORBIDDEN' },
+  );
   // 已选公司内但属于同户另一公司的单据：详情统一 NOT_FOUND（不越界）。
   assert.deepEqual(await call(writer, 'sales-detail', { ...base, id: orderIds.s3 }), {
     ok: false,
@@ -290,26 +358,87 @@ try {
   });
 
   // 审计按真实开发者 / 目标可追溯：成功与拒绝各一行，不含搜索词与业务正文。
+  // 目标户/公司取请求实际指向的 tenant/company：A1 成功、A2 拒绝、B1 拒绝都不能记成选择里的 A1。
+  const auditRequests = [req.a2, req.b1, req.lock, req.afterRevoke, req.afterRegrant];
   const audits = (
     await opsQ(
-      `SELECT request_id,result,error_code,action,actor_id,changes
+      `SELECT request_id,result,error_code,action,actor_type,actor_id,credential_id,changes
          FROM audit_log WHERE request_id=ANY($1::text[])`,
-      [[req.lock, req.afterRevoke, req.afterRegrant]],
+      [auditRequests],
     )
   ).rows;
-  const auditSummary = audits.map((row) => [row.request_id, row.result, row.error_code]);
-  assert.deepEqual(
-    auditSummary.sort((a, b) => a[0].localeCompare(b[0])),
+  assert.equal(audits.length, auditRequests.length, '每个请求恰好一条审计');
+  const expectedAudits = new Map([
     [
-      [req.afterRegrant, 'fail', 'FORBIDDEN'],
-      [req.afterRevoke, 'fail', 'FORBIDDEN'],
-      [req.lock, 'success', null],
-    ].sort((a, b) => a[0].localeCompare(b[0])),
-  );
+      req.a2,
+      {
+        result: 'fail',
+        error_code: 'FORBIDDEN',
+        action: 'developer_business.sales.list',
+        actor_type: 'platform',
+        actor_id: `platform:${accountId}`,
+        credential_id: sessionId,
+        changes: { tenantId: tenantA, companyId: companyA2 },
+      },
+    ],
+    [
+      req.b1,
+      {
+        result: 'fail',
+        error_code: 'FORBIDDEN',
+        action: 'developer_business.sales.list',
+        actor_type: 'platform',
+        actor_id: `platform:${accountId}`,
+        credential_id: sessionId,
+        changes: { tenantId: tenantB, companyId: companyB1 },
+      },
+    ],
+    [
+      req.lock,
+      {
+        result: 'success',
+        error_code: null,
+        action: 'developer_business.sales.list',
+        actor_type: 'platform',
+        actor_id: `platform:${accountId}`,
+        credential_id: sessionId,
+        changes: { tenantId: tenantA, companyId: companyA1 },
+      },
+    ],
+    [
+      req.afterRevoke,
+      {
+        result: 'fail',
+        error_code: 'FORBIDDEN',
+        action: 'developer_business.sales.list',
+        actor_type: 'platform',
+        actor_id: `platform:${accountId}`,
+        credential_id: sessionId,
+        changes: { tenantId: tenantA, companyId: companyA1 },
+      },
+    ],
+    [
+      req.afterRegrant,
+      {
+        result: 'fail',
+        error_code: 'FORBIDDEN',
+        action: 'developer_business.sales.list',
+        actor_type: 'platform',
+        actor_id: `platform:${accountId}`,
+        credential_id: sessionId,
+        changes: { tenantId: tenantA, companyId: companyA1 },
+      },
+    ],
+  ]);
+  const auditByRequest = new Map();
   for (const row of audits) {
-    assert.equal(row.action, 'developer_business.sales.list');
-    assert.equal(row.actor_id, `platform:${accountId}`);
-    assert.deepEqual(Object.keys(row.changes).sort(), ['companyId', 'tenantId']);
+    assert.ok(!auditByRequest.has(row.request_id), `重复审计：${row.request_id}`);
+    auditByRequest.set(row.request_id, row);
+  }
+  assert.deepEqual([...auditByRequest.keys()].sort(), [...auditRequests].sort());
+  for (const [requestId, expected] of expectedAudits) {
+    const { request_id, ...actual } = auditByRequest.get(requestId);
+    assert.deepEqual(actual, expected, `审计不符：${requestId}`);
   }
 
   // ---- 审计失败：成功读取不得返回结果，且整个事务回滚 -------------------------
@@ -423,7 +552,11 @@ try {
   );
 } finally {
   await writerTxn.query('ROLLBACK').catch(() => undefined);
-  await opsQ('DELETE FROM developer_read_primary WHERE account_id=$1',[accountId]).catch(() => undefined);
+  // 两个账号都清：竞争插入在异常路径下可能落地，残留会让下次运行的单例前提失败。
+  await opsQ('ROLLBACK').catch(() => undefined);
+  await opsQ('DELETE FROM developer_read_primary WHERE account_id=ANY($1::uuid[])', [
+    [accountId, secondAccountId],
+  ]).catch(() => undefined);
   if (auditTriggerInstalled) {
     await opsQ('DROP TRIGGER IF EXISTS developer_read_ci_audit_fail ON audit_log').catch(() => undefined);
   }
