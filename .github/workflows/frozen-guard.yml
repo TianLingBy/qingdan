@@ -46,53 +46,8 @@ jobs:
           git fetch --no-tags --quiet origin "$BASE_REF"
           changed=$(git diff --no-renames --name-only "origin/$BASE_REF...HEAD")
           hit=""
-
-          # #612：临时放行 PR #612 的 25 个冻结文件，按目标 blob 精确匹配（候选 head 91bb0f3...）。
-          # 基线必须精确等于 e84501f...，且候选 head 必须是 HEAD 的祖先（PR merge commit 也满足）。
-          # 未知冻结路径、缺失/不同 blob、PR/base/基线/候选祖先不符都继续失败。
-          pr612_base=""
-          pr612_head_is_ancestor=""
-          if [[ "$PR_NUMBER" == 612 && "$BASE_REF" == main ]]; then
-            pr612_base=$(git merge-base "origin/$BASE_REF" HEAD 2>/dev/null || true)
-            if git merge-base --is-ancestor 91bb0f3b1c3daa25bed61fa4758ee6b50c68a508 HEAD 2>/dev/null; then
-              pr612_head_is_ancestor=1
-            fi
-          fi
           for path in "${FROZEN[@]}"; do
             while IFS= read -r file; do
-              # #612 -> main：仅放行 PR 描述中 25 个冻结文件的精确目标 blob（基线 e84501f...）。
-              if [[ "$PR_NUMBER" == 612 && "$BASE_REF" == main && "$pr612_base" == e84501f7321cab57a68ee54c679ce698982e83b7 && "$pr612_head_is_ancestor" == 1 ]]; then
-                want=""
-                case "$file" in
-                  apps/api/migrations/20261209000100_developer_read_context.sql) want=fc22cbfc60e0baed6d92d62dc3794114f980784a ;;
-                  apps/api/migrations/20261209000200_developer_business_read.sql) want=526c3395660360d1a26c091191e84e25d4a6c56a ;;
-                  apps/api/migrations/20261209000300_developer_read_dispatch.sql) want=79964d81b82199f357c37a7b26eb457ee50aa3ce ;;
-                  apps/api/src/app-request-log.test.ts) want=f89f6c28207981f191fd5f21dbaf79fafb967510 ;;
-                  apps/api/src/app.ts) want=c7bf4c106474971dfcdbdce429b946b7560b98a3 ;;
-                  apps/api/src/modules/developer/accounts-ops.test.ts) want=95751e895aff9f985687baef5afffd05343739e5 ;;
-                  apps/api/src/modules/developer/accounts-ops.ts) want=6d2250622521625c9c11febfd3b2436a6f38cfe3 ;;
-                  apps/api/src/modules/developer/business-read-acl.test.ts) want=7ef8efddebca37c2ce3fd6ca892907bc0a69c730 ;;
-                  apps/api/src/modules/developer/business-read.ts) want=caf529d48d46761b2496bce0fc306754e317b536 ;;
-                  apps/api/src/modules/developer/routes.ts) want=7fdd83fb68843e4189041e378b650cdd4d4ec879 ;;
-                  apps/api/src/platform/db/preset-coverage.test.ts) want=f3df3229ad1864674a793ef8efd70b4ff3c309a9 ;;
-                  apps/api/src/platform/db/schema-guard.ts) want=21aa7d445814832963cd2057760aa631b20ee7eb ;;
-                  apps/api/src/platform/http/business-not-found.test.ts) want=84452ccd05c82b68a226147d4f7a04cb957c249a ;;
-                  apps/api/src/platform/http/errors.ts) want=5128d0d16d7da396a810dc00aabf34cdd6c2ad89 ;;
-                  apps/api/src/platform/http/request-log.test.ts) want=07fdd924e254c90f9cd078371f69246e51c7fc96 ;;
-                  apps/api/src/platform/http/request-log.ts) want=58a4722652ceb9811153aa722681cbcfad24c5b0 ;;
-                  docs/api/openapi.yaml) want=b620eaf068da5f4b9edf185cdbb10a487d9c8ad9 ;;
-                  packages/contracts/src/authz.ts) want=f0ea65b7ef1c798966e6ede6dffe935e2a6a7bb3 ;;
-                  packages/contracts/src/developer-business-read.test.ts) want=bc848ea5121b38ca8f55f33d946d2598d09365da ;;
-                  packages/contracts/src/developer-business-read.ts) want=11a8c474bd0632217c3bfa9e8eb29635a135b4bc ;;
-                  packages/contracts/src/domains.ts) want=3e83da71426b0d4a9f0f193f15d17edbf10a6114 ;;
-                  packages/contracts/src/index.ts) want=ede87a9f2babc9858946ee07689ee5ebd3c4dea8 ;;
-                  packages/contracts/src/openapi.test.ts) want=f3d7fc68099a796b636e17fb9555a35853e4d6d4 ;;
-                  packages/contracts/src/routes.ts) want=f8297160a9c84cd96a6ec8c504b7a9d3c88a1124 ;;
-                  packages/contracts/src/todos.test.ts) want=570e88b9d9fe10b4fc7e0c50e27e1c93e00cbe3e ;;
-                esac
-                actual=$(git rev-parse "HEAD:$file" 2>/dev/null || true)
-                if [[ -n "$want" && "$actual" == "$want" ]]; then continue; fi
-              fi
               # #600 收尾：仅 #606 → main 的 12 个已批准文件，逐路径比对已审查版本。
               if [[ "$PR_NUMBER" == 606 && "$BASE_REF" == main ]]; then
                 case "$file" in
