@@ -1,5 +1,6 @@
 import { AppError } from '@qingdan/contracts';
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { loggableRequestUrl } from './request-log.js';
 import { requestIdFor } from './request-id.js';
 
 /**
@@ -48,9 +49,10 @@ export function isD15Violation(error: unknown): boolean {
 
 export function registerErrorHandling(app: FastifyInstance): void {
   app.setNotFoundHandler((request: FastifyRequest, reply: FastifyReply) => {
-    const body = new AppError('NOT_FOUND', `路由不存在：${request.method} ${request.url}`).toBody(
-      requestIdFor(request),
-    );
+    const body = new AppError(
+      'NOT_FOUND',
+      `路由不存在：${request.method} ${loggableRequestUrl(request.method, request.url)}`,
+    ).toBody(requestIdFor(request));
     reply.status(404).send(body);
   });
 

@@ -156,8 +156,10 @@ describe('出厂预设的权限覆盖（#414 护栏）', () => {
       can_update_tenants: true,
     }).flatMap((entry) => entry.actions.map((action) => `${entry.domain}.${action}`));
     expect([...new Set(consoleRoutes.map((route) => `${route.domain}.${route.action}`))].sort()).toEqual(
-      [...new Set(grants)].sort(),
+      [...new Set([...grants, 'developer_business.read'])].sort(),
     );
+    // #605 只由数据库单独指定的唯一账号获得；即使普通名册各列全真也不派生。
+    expect(grants).not.toContain('developer_business.read');
 
     // 只给旧两项（api_integration read/create/update）时，不能派生出任何开发者专属域。
     const legacy = developerScopes({

@@ -8,6 +8,8 @@ import type { DeveloperCustomersApi } from '../../api/developer-customers';
 import {
   CustomerDirectoryPage,
   CustomerDirectoryStandalonePage,
+  DEVELOPER_BUSINESS_PAGE_PATH,
+  DEVELOPER_CUSTOMERS_PAGE_PATH,
   EMPTY_TENANT_DRAFT,
   TENANT_SUMMARY_ROOT,
   TenantCreateFormFields,
@@ -208,6 +210,43 @@ describe('轻单客户账号目录页面', () => {
     expect(loginHtml).toContain('需要登录开发者后台');
     expect(loginHtml).toContain('去开发者登录');
     expect(html).not.toContain('去开发者登录');
+  });
+
+  it('公共页头：业务只读只是站内链接，无名册 read 与 403 安全态都可见且不显示业务数据', () => {
+    // 独立登录成功后的落点固定，不改；业务只读是页头里的另一个站内入口。
+    expect(DEVELOPER_CUSTOMERS_PAGE_PATH).toBe('/developer/customers');
+    expect(DEVELOPER_BUSINESS_PAGE_PATH).toBe('/developer/business');
+
+    // 只被指定为业务只读、没有名册 read：页头照给入口，链接本身不推断授权。
+    const noDirectoryRead = { id: 'a9', name: '开发乙', scopes: ['developer_business.read'] };
+    const link = /<a [^>]*href="\/developer\/business"[^>]*>业务只读<\/a>/;
+    const html = render(T1, noDirectoryRead);
+    expect(html).toMatch(link);
+    // 只是链接：不在这里渲染任何业务列表/详情字段。
+    expect(html).not.toContain('销售单');
+    expect(html).not.toContain('采购单');
+    expect(html).not.toContain('库存批次');
+    expect(html).not.toContain('/api/v1/developer/business');
+
+    // 名册 403 安全态：旧语义不变（仍是“未获查看权限”），页头入口仍可见。
+    const client = createQueryClient();
+    const key = customerDirectoryKeys.customers('');
+    client.setQueryData(key, { pages: [DIRECTORY], pageParams: [undefined] });
+    const query = client.getQueryCache().find({ queryKey: key })!;
+    (query as unknown as { setState: (state: unknown) => void }).setState({
+      status: 'error',
+      error: new ApiError({ status: 403, code: 'FORBIDDEN', message: '未授予该开发者操作权限' }),
+    });
+    const forbidden = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <CustomerDirectoryPage api={neverCalled} />
+      </QueryClientProvider>,
+    );
+    expect(forbidden).toContain('未获查看权限');
+    expect(forbidden).toMatch(link);
+    // 403 下不展示、也不预取业务数据；名册旧内容同样不回来。
+    expect(forbidden).not.toContain('甲老板');
+    expect(forbidden).not.toContain('189****1001');
   });
 
   it('目录加载更多入口按 nextCursor 出现；合并去重不重复', () => {

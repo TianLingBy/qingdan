@@ -4,7 +4,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { hashSessionToken } from '../../platform/auth/session-store.js';
 import { createTestDatabase, type TestDatabase } from '../../testing/pglite.js';
 import { requireAdminScope } from './auth.js';
-import { changeAdminGrant, changeScopeGrant, OPERATOR_SCOPE_COLUMNS, parseOperatorCommand } from './accounts-ops.js';
+import {
+  changeAdminGrant,
+  changeBusinessCompanyGrant,
+  changeScopeGrant,
+  designateReadPrimary,
+  OPERATOR_SCOPE_COLUMNS,
+  parseOperatorCommand,
+} from './accounts-ops.js';
 
 /**
  * #600 收尾：运维 CLI 的五项独立域授权。
@@ -48,6 +55,45 @@ async function accountWithScopes(scopes: readonly string[]): Promise<string> {
   return id;
 }
 
+async function tenantWithCompany(): Promise<{ tenantId: string; companyId: string }> {
+  const tenantId = randomUUID();
+  const companyId = randomUUID();
+  await test.database.query("INSERT INTO tenant(id,name,status,version) VALUES ($1,'合成只读客户','启用',1)", [
+    tenantId,
+  ]);
+  await test.database.query("INSERT INTO company(id,tenant_id,name,code) VALUES ($1,$2,'合成只读公司','0001')", [
+    companyId,
+    tenantId,
+  ]);
+  return { tenantId, companyId };
+}
+
+async function grantGenerations(accountId: string): Promise<string[]> {
+  return (
+    await test.database.query<{ generation: string }>(
+      'SELECT generation FROM developer_read_grant WHERE account_id=$1 ORDER BY company_id',
+      [accountId],
+    )
+  ).rows.map((row) => row.generation);
+}
+
+/** 直接调用读入口的 assert：验证选择仍绑定当前有效的主账号/公司/授权 generation。 */
+async function assertSelection(
+  accountId: string,
+  sessionId: string,
+  tenantId: string,
+  companyId: string,
+  selectionId: string,
+) {
+  return test.database.query("SELECT developer_read_context($1,$2,'assert',$3,$4,$5)", [
+    accountId,
+    sessionId,
+    tenantId,
+    companyId,
+    selectionId,
+  ]);
+}
+
 beforeAll(async () => {
   test = await createTestDatabase();
 });
@@ -82,6 +128,32 @@ describe('运维命令解析（固定 schema，不做任意字段拼接）', () 
     ).toThrow(/运维命令不合法/);
     expect(() => parseOperatorCommand('{not json')).toThrow(/合法 JSON/);
     expect(() => parseOperatorCommand('x'.repeat(3000))).toThrow(/超长/);
+  });
+
+  it('#612 两个命令只接受固定字段', () => {
+    const tenantId = randomUUID();
+    const companyId = randomUUID();
+    expect(parseOperatorCommand(JSON.stringify({ op: 'designate-read-primary', id }))).toEqual({
+      op: 'designate-read-primary',
+      id,
+    });
+    expect(
+      parseOperatorCommand(
+        JSON.stringify({ op: 'business-company-grant', id, tenantId, companyId, granted: true }),
+      ),
+    ).toEqual({ op: 'business-company-grant', id, tenantId, companyId, granted: true });
+    // 多余字段、缺 granted、非 UUID、非布尔值都拒绝。
+    expect(() =>
+      parseOperatorCommand(JSON.stringify({ op: 'designate-read-primary', id, name: '某人' })),
+    ).toThrow(/运维命令不合法/);
+    expect(() =>
+      parseOperatorCommand(JSON.stringify({ op: 'business-company-grant', id, tenantId, companyId })),
+    ).toThrow(/运维命令不合法/);
+    expect(() =>
+      parseOperatorCommand(
+        JSON.stringify({ op: 'business-company-grant', id: 'not-a-uuid', tenantId, companyId, granted: true }),
+      ),
+    ).toThrow(/运维命令不合法/);
   });
 });
 
@@ -226,5 +298,125 @@ describe('审计与低权限身份', () => {
       )
     ).rows[0];
     expect(row).toEqual({ v: false });
+  });
+});
+
+describe('#612 唯一主账号与逐公司授权', () => {
+  it('只允许首次明确指定 active 账号；同一人重复幂等，另一人拒绝且绝不覆盖', async () => {
+    await test.database.query('DELETE FROM developer_read_primary');
+    await expect(designateReadPrimary(test.database, randomUUID())).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+
+    const disabled = await accountWithScopes([]);
+    await test.database.query("UPDATE admin_account SET status='disabled' WHERE id=$1", [disabled]);
+    await expect(designateReadPrimary(test.database, disabled)).rejects.toMatchObject({
+      code: 'STATE_CONFLICT',
+    });
+
+    const id = await accountWithScopes([]);
+    await expect(designateReadPrimary(test.database, id)).resolves.toBe(id);
+    const primaryRows = async () =>
+      (await test.database.query<{ account_id: string }>('SELECT account_id FROM developer_read_primary')).rows;
+    expect(await primaryRows()).toEqual([{ account_id: id }]);
+
+    // 同一人重复指定是幂等 no-op，不产生第二行。
+    await expect(designateReadPrimary(test.database, id)).resolves.toBe(id);
+    expect(await primaryRows()).toEqual([{ account_id: id }]);
+
+    // 已有另一人时拒绝，原主账号保持不变（不是转移）。
+    const other = await accountWithScopes([]);
+    await expect(designateReadPrimary(test.database, other)).rejects.toMatchObject({
+      code: 'STATE_CONFLICT',
+    });
+    expect(await primaryRows()).toEqual([{ account_id: id }]);
+
+    const audit = (
+      await test.database.query<{ object_type: string; changes: string }>(
+        `SELECT object_type,changes::text AS changes FROM audit_log
+          WHERE action='api_integration.admin_account.designate_read_primary' AND object_id=$1
+          ORDER BY created_at DESC,id DESC LIMIT 1`,
+        [id],
+      )
+    ).rows[0];
+    expect(audit).toMatchObject({ object_type: 'admin_account' });
+    expect(audit!.changes).toContain(id);
+    expect(audit!.changes).not.toMatch(/139\d{8}/);
+  });
+
+  it('只给主账号与同户公司授权；撤销删行，重授换 generation 且旧选择不复活', async () => {
+    await test.database.query('DELETE FROM developer_read_primary');
+    const primary = await accountWithScopes([]);
+    const outsider = await accountWithScopes([]);
+    const { tenantId, companyId } = await tenantWithCompany();
+    const { companyId: foreignCompanyId } = await tenantWithCompany();
+
+    // 尚未指定主账号、或不是主账号，都不能先攒授权。
+    await expect(
+      changeBusinessCompanyGrant(test.database, outsider, tenantId, companyId, true),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(
+      changeBusinessCompanyGrant(test.database, primary, tenantId, companyId, true),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await designateReadPrimary(test.database, primary);
+
+    // 同户校验：他户公司即使存在也拒绝，且不落授权行。
+    await expect(
+      changeBusinessCompanyGrant(test.database, primary, tenantId, foreignCompanyId, true),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await grantGenerations(primary)).toHaveLength(0);
+
+    await changeBusinessCompanyGrant(test.database, primary, tenantId, companyId, true);
+    const [first] = await grantGenerations(primary);
+    expect(first).toBeTruthy();
+
+    // 本次选择绑定第一次授权的 generation，撤销前可 assert。
+    const sessionId = randomUUID();
+    await test.database.query(
+      "INSERT INTO admin_session(id,account_id,token_hash,expires_at) VALUES ($1,$2,$3,now()+interval '1 day')",
+      [sessionId, primary, randomBytes(32).toString('hex')],
+    );
+    const selectionId = randomUUID();
+    await test.database.query(
+      `INSERT INTO developer_read_selection(session_id,account_id,tenant_id,company_id,selection_id,grant_generation)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [sessionId, primary, tenantId, companyId, selectionId, first],
+    );
+    await expect(assertSelection(primary, sessionId, tenantId, companyId, selectionId)).resolves.toBeDefined();
+
+    // 重复 granted:true 对同一已授权公司是幂等 no-op：不换 generation，已选会话不被无故失效。
+    await changeBusinessCompanyGrant(test.database, primary, tenantId, companyId, true);
+    expect(await grantGenerations(primary)).toEqual([first]);
+    await expect(assertSelection(primary, sessionId, tenantId, companyId, selectionId)).resolves.toBeDefined();
+
+    // 撤销即删行，旧选择立即失效。
+    await changeBusinessCompanyGrant(test.database, primary, tenantId, companyId, false);
+    expect(await grantGenerations(primary)).toHaveLength(0);
+    await expect(assertSelection(primary, sessionId, tenantId, companyId, selectionId)).rejects.toMatchObject({
+      code: '42501',
+    });
+
+    // 重授不复活旧选择：新 generation 与旧选择记录不一致。
+    await changeBusinessCompanyGrant(test.database, primary, tenantId, companyId, true);
+    const [second] = await grantGenerations(primary);
+    expect(second).toBeTruthy();
+    expect(second).not.toBe(first);
+    await expect(assertSelection(primary, sessionId, tenantId, companyId, selectionId)).rejects.toMatchObject({
+      code: '42501',
+    });
+
+    const audit = (
+      await test.database.query<{ object_type: string; changes: string }>(
+        `SELECT object_type,changes::text AS changes FROM audit_log
+          WHERE action='api_integration.admin_account.grant_business_company' AND object_id=$1
+          ORDER BY created_at DESC,id DESC LIMIT 1`,
+        [primary],
+      )
+    ).rows[0];
+    expect(audit).toMatchObject({ object_type: 'developer_read_grant' });
+    expect(audit!.changes).toContain(companyId);
+    expect(audit!.changes).toContain(tenantId);
+    expect(audit!.changes).not.toContain('generation');
+    expect(audit!.changes).not.toMatch(/139\d{8}/);
   });
 });

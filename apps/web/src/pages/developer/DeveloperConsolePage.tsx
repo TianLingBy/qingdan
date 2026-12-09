@@ -153,6 +153,14 @@ export function DeveloperConsolePage() {
           进入真实客户目录
         </Button>{' '}
         <Button
+          variant="pri"
+          onClick={() => {
+            if (typeof window !== 'undefined') window.location.assign('/developer/business');
+          }}
+        >
+          进入业务只读
+        </Button>{' '}
+        <Button
           variant="sm"
           onClick={() => {
             if (typeof window !== 'undefined') window.location.assign('/developer/login');

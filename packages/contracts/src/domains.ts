@@ -1,5 +1,6 @@
 /**
- * 功能域词表（D44 的 20 个功能域 + D52 追加的操作日志/API 与集成 + #101 在线支付 + 订阅计费 + D89 工作台 = 25 个）。
+ * 功能域词表（D44 的 20 个功能域 + D52 追加的操作日志/API 与集成 + #101 在线支付 + 订阅计费 +
+ * D89 工作台 + 开发者专属域 = 28 个）。
  *
  * 这是 scope、审计 action、权限覆盖、tag、MCP 工具名共用的唯一键空间：
  * 任何模块不得自造 domain key，新增功能域必须同时改这里与 docs/decisions.md。
@@ -33,6 +34,7 @@ export const DOMAINS = {
   workbench: '工作台',
   developer_customer_accounts: '轻单客户账号（跨租户查看/个人管理）',
   developer_tenants: '轻单客户租户（开户/整户状态）',
+  developer_business: '开发者业务只读（唯一主账号按已选公司读销售 / 采购 / 库存批次）',
 } as const;
 
 export type DomainKey = keyof typeof DOMAINS;
@@ -46,6 +48,7 @@ export const DOMAIN_KEYS = Object.keys(DOMAINS) as DomainKey[];
 export const DEVELOPER_ONLY_DOMAIN_KEYS = [
   'developer_customer_accounts',
   'developer_tenants',
+  'developer_business',
 ] as const satisfies readonly DomainKey[];
 
 export function isDeveloperOnlyDomain(domain: DomainKey): boolean {

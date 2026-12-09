@@ -110,6 +110,9 @@ export const REQUIRED_MIGRATIONS: readonly string[] = [
   '20261208001200_primary_owner_binding.sql',
   // #600 C2：客户/员工改名固定函数与首位 owner 解析修正；缺函数时改名 500。
   '20261208001300_rename_names.sql',
+  '20261209000100_developer_read_context.sql',
+  '20261209000200_developer_business_read.sql',
+  '20261209000300_developer_read_dispatch.sql',
 ];
 
 export class SchemaOutOfDateError extends Error {

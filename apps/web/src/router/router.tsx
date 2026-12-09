@@ -305,6 +305,24 @@ const customerDirectoryRoute = createRoute({
   ),
 });
 
+/**
+ * #605 / #612 开发者主账号业务只读：独立开发者会话，不挂 `_app` 员工会话；
+ * 401 由页面给开发者登录入口，403 清空旧数据并明示无权。
+ */
+const DeveloperBusinessReadPage = lazyRouteComponent(
+  () => import('../pages/developer/DeveloperBusinessReadPage'),
+  'DeveloperBusinessReadPage',
+);
+const developerBusinessRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/developer/business',
+  component: () => (
+    <Suspense fallback={<PageLoading />}>
+      <DeveloperBusinessReadPage />
+    </Suspense>
+  ),
+});
+
 /** 开发者独立登录：与员工登录分离，登录成功直接进入真实客户目录。 */
 const DeveloperLoginPage = lazyRouteComponent(
   () => import('../pages/developer/DeveloperLoginPage'),
@@ -326,6 +344,7 @@ const routeTree = rootRoute.addChildren([
   uiKitRoute,
   developerLoginRoute,
   customerDirectoryRoute,
+  developerBusinessRoute,
   appLayoutRoute.addChildren([...regularPageRoutes, settingsRoute, developerRoute]),
   v30InventoryLayoutRoute.addChildren(inventoryPageRoutes),
 ]);
