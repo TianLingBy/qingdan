@@ -142,8 +142,15 @@ export function useCompanyDirectory(): CompanyDirectoryView {
 
 /* ------------------------------ 下拉组件 ------------------------------ */
 
-const SELECT_CLASS =
-  'max-w-[9.5rem] rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 text-xs text-slate-600';
+/**
+ * 顶栏公司下拉的样式：直接用稿子的 `.sel`（`border: 1px solid var(--line)` / `background: var(--surface)`）。
+ *
+ * 原来是 Tailwind 调色板死色（slate 系列的边框 / 底色 / 文字）——暗色模式下这三处不会跟着令牌变，
+ * 顶栏会一直是亮的（INC-2026-11-29-01 同一类问题）。
+ * 宽度仍用内联 style，因为稿子的公司切换器在侧栏（`.co`），没有这个顶栏下拉。
+ */
+const SELECT_CLASS = 'sel';
+const SELECT_STYLE = { maxWidth: '9.5rem' } as const;
 
 export interface CompanySwitcherProps {
   /** 授权公司集合（来自 `/auth/me` 的 `companyIds`），不是整册公司目录。 */
@@ -166,7 +173,8 @@ export function CompanySwitcher({ companyIds, directory, allCompaniesLabel }: Co
 
   if (directory.failed) {
     return (
-      <select aria-label="公司切换" disabled title="公司列表读取失败" className={SELECT_CLASS}>
+      <select aria-label="公司切换" disabled title="公司列表读取失败" className={SELECT_CLASS}
+      style={SELECT_STYLE}>
         <option>公司列表读取失败</option>
       </select>
     );
@@ -174,7 +182,8 @@ export function CompanySwitcher({ companyIds, directory, allCompaniesLabel }: Co
 
   if (companyIds.length === 0) {
     return (
-      <select aria-label="公司切换" disabled className={SELECT_CLASS}>
+      <select aria-label="公司切换" disabled className={SELECT_CLASS}
+      style={SELECT_STYLE}>
         <option>{allCompaniesLabel}</option>
       </select>
     );
@@ -187,6 +196,7 @@ export function CompanySwitcher({ companyIds, directory, allCompaniesLabel }: Co
       onChange={(event) => setCompanyId(event.target.value)}
       title="页面级筛选：仅展示授权公司，选择不会改变权限范围"
       className={SELECT_CLASS}
+      style={SELECT_STYLE}
     >
       <option value="">{allCompaniesLabel}</option>
       {companyIds.map((id) => (
