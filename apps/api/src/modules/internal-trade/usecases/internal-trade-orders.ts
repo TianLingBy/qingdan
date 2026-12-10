@@ -802,6 +802,7 @@ export async function receiveInternalTradeOrder(
       fromCompanyId: state.fromCompanyId,
       toCompanyId: state.toCompanyId,
       transfers: perBatch,
+      orderId: id,
     });
     const draft = await settlementDraftPort().createDraft(tx, {
       tenantId: principal.tenantId,

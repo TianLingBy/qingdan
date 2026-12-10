@@ -421,6 +421,81 @@ describe('inventory HTTP 只读切片（PGlite + 0008）', () => {
     } satisfies Partial<InventoryBatchDetail>);
   });
 
+  it('批次详情拆批来源（P1-02）：存量批次 null，拆批批次返回原批与真实 N 单 id', async () => {
+    const SPLIT_BATCH_ID = '01900000-0000-7000-8000-000000000271';
+    const SPLIT_ORDER_ID = '01900000-0000-7000-8000-000000000272';
+
+    // 存量（非拆批）批次：两列必须为 null，兼容既有客户端。
+    const legacy = await app.inject({
+      method: 'GET',
+      url: `/api/v1/inventory/batches/${BATCH_2_ID}`,
+      headers: readHeaders(ownerCookie, 'req-inventory-detail-legacy-split'),
+    });
+    expect(legacy.statusCode).toBe(200);
+    expect(legacy.json()).toMatchObject({
+      id: BATCH_2_ID,
+      splitFromBatchId: null,
+      splitOrderId: null,
+    } satisfies Partial<InventoryBatchDetail>);
+
+    // split_order_id 在生产迁移里有外键：先落一张真实 N 单，不能用悬空 id。
+    await test.database.query(
+      `INSERT INTO internal_trade_order
+         (id, tenant_id, company_id, from_company_id, to_company_id, order_no,
+          handler_id, status, internal_price)
+       VALUES ($1, $2, $3, $3, $4, 'HTTP-N-SPLIT-0001', $5, '已完成', '18.75')`,
+      [
+        SPLIT_ORDER_ID,
+        DEMO_IDS.tenantId,
+        DEMO_IDS.companyId,
+        COMPANY_2_ID,
+        DEMO_IDS.ownerEmployeeId,
+      ],
+    );
+
+    try {
+      // 拆批批次：由 BATCH_1_ID 拆出，生成它的 N 单 id = SPLIT_ORDER_ID。
+      // 本用例只验详情契约，不走完整 N 收货；批次留在发出公司，才能被详情读路径的
+      // 公司过滤与 product.company_id = batch.company_id JOIN 读到。
+      await test.database.query(
+        `INSERT INTO inventory_batch
+           (id, tenant_id, company_id, product_id, batch_no, locked_unit_cost,
+            inbound_qty, referenced_qty, in_transit_qty, pending_execution_qty, custodian_id,
+            split_from_batch_id, split_order_id)
+         VALUES ($1, $2, $3, $4, 'HTTP-SPLIT-0001', '18.750000', '10', '0', '0', '0', $5, $6, $7)`,
+        [
+          SPLIT_BATCH_ID,
+          DEMO_IDS.tenantId,
+          DEMO_IDS.companyId,
+          PRODUCT_1_ID,
+          DEMO_IDS.ownerEmployeeId,
+          BATCH_1_ID,
+          SPLIT_ORDER_ID,
+        ],
+      );
+
+      const split = await app.inject({
+        method: 'GET',
+        url: `/api/v1/inventory/batches/${SPLIT_BATCH_ID}`,
+        headers: readHeaders(ownerCookie, 'req-inventory-detail-split'),
+      });
+      expect(split.statusCode).toBe(200);
+      expect(split.json()).toMatchObject({
+        id: SPLIT_BATCH_ID,
+        batchNo: 'HTTP-SPLIT-0001',
+        splitFromBatchId: BATCH_1_ID,
+        splitOrderId: SPLIT_ORDER_ID,
+      } satisfies Partial<InventoryBatchDetail>);
+    } finally {
+      await test.database.query(`DELETE FROM inventory_batch WHERE id = $1::uuid`, [
+        SPLIT_BATCH_ID,
+      ]);
+      await test.database.query(`DELETE FROM internal_trade_order WHERE id = $1::uuid`, [
+        SPLIT_ORDER_ID,
+      ]);
+    }
+  });
+
   it('批次筛选、分页与参数错误', async () => {
     const byName = await listBatchesRequest(
       ownerCookie,
