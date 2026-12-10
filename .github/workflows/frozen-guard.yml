@@ -33,6 +33,8 @@ jobs:
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           # 与 docs/BACKEND-FROZEN.md 第一节的表格一一对应。
@@ -44,10 +46,69 @@ jobs:
             docs/api/openapi.yaml
           )
           git fetch --no-tags --quiet origin "$BASE_REF"
+          # #616 一次性放行：循环外只判定一次，只有两种形态，不扩大授权。
+          #   A. 事件 head 就是原批准 head 72098f0…；
+          #   B. 恰好两个父节点的纯合并提交：第一父必须是原批准 head，第二父必须是
+          #      事件 pull_request.base.sha；事件 head 相比原批准 head 除
+          #      .github/workflows/frozen-guard.yml 外全树没有变化，且该守卫文件
+          #      内容与事件 base 完全相等。
+          # 两种形态之外（任意后续 commit、额外父节点、改了别的路径、守卫内容不符）
+          # 都保持 released=0，循环内不会给 #616 任何豁免。
+          released=0
+          approved=72098f03d3cf592ad20c0efa96988cf5b38a2c2f
+          guard_file=.github/workflows/frozen-guard.yml
+          if [[ "$PR_NUMBER" == 616 && "$BASE_REF" == main ]]; then
+            if [[ "$HEAD_SHA" == "$approved" ]]; then
+              released=1
+            else
+              read -r _merge parent1 parent2 extra <<< "$(git rev-list --parents -n 1 "$HEAD_SHA")"
+              if [[ -z "${extra:-}" && "$parent1" == "$approved" && "$parent2" == "$BASE_SHA" ]] \
+                && [[ -z "$(git diff --no-renames --name-only "$approved" "$HEAD_SHA" | grep -v -x -F -- "$guard_file" || true)" ]] \
+                && [[ "$(git rev-parse "$HEAD_SHA:$guard_file")" == "$(git rev-parse "$BASE_SHA:$guard_file")" ]]; then
+                released=1
+              fi
+            fi
+          fi
           changed=$(git diff --no-renames --name-only "origin/$BASE_REF...HEAD")
           hit=""
           for path in "${FROZEN[@]}"; do
             while IFS= read -r file; do
+              # #616：仅当循环外的一次性校验置 released=1（原批准 head，或只同步了
+              # 守卫文件的纯合并提交）时，才逐路径按清单字面 blob 校验。
+              if [[ "$released" == 1 ]]; then
+                blob=""
+                case "$file" in
+                  apps/api/migrations/20261210000200_inventory_batch_split.sql)
+                    blob=728f0e1be95ac04a5c63b724f916a39988dc8616 ;;
+                  apps/api/src/modules/internal-trade/usecases/internal-trade-orders.test.ts)
+                    blob=b124987f3ad12cfb013917e043e3f6015c3d34a6 ;;
+                  apps/api/src/modules/internal-trade/usecases/internal-trade-orders.ts)
+                    blob=877a8e60820afa1660cce335cd60d908ef8527bf ;;
+                  apps/api/src/modules/inventory/inventory-http.test.ts)
+                    blob=a184075439e50d9e0f8e064d17e106cbc55ef915 ;;
+                  apps/api/src/modules/inventory/repo.ts)
+                    blob=4a18e221e69bcac59b737967ba261c2a479bfc26 ;;
+                  apps/api/src/modules/inventory/services/stock-flow-create-batch.test.ts)
+                    blob=b952bad0471c70619627cd8a75a904b20277edc1 ;;
+                  apps/api/src/modules/inventory/services/stock-flow.ts)
+                    blob=c90747000686f4482ad11a4990624f020fb91f92 ;;
+                  apps/api/src/platform/db/e2e-business-flow.integration.ts)
+                    blob=55fa5e04c167f34eb31f1db29789e0d627ecf00c ;;
+                  apps/api/src/platform/db/schema-guard.ts)
+                    blob=2b6e26fb55a5394e5e5f8a47e3bb39534b66d610 ;;
+                  apps/api/src/platform/services/registry.ts)
+                    blob=1ef138b4c8a3559e01d7469e99361479788b592c ;;
+                  docs/api/openapi.yaml)
+                    blob=aa70072c1382abb7be103f12ad492d6be91165fb ;;
+                  packages/contracts/src/inventory.test.ts)
+                    blob=02c35437b17ce364da6851eaad581d802267746e ;;
+                  packages/contracts/src/inventory.ts)
+                    blob=17b8127adea451371afd2272c20fe0e592c1b62c ;;
+                esac
+                if [[ -n "$blob" && "$(git rev-parse "HEAD:$file")" == "$blob" ]]; then
+                  continue
+                fi
+              fi
               # #600 收尾：仅 #606 → main 的 12 个已批准文件，逐路径比对已审查版本。
               if [[ "$PR_NUMBER" == 606 && "$BASE_REF" == main ]]; then
                 case "$file" in
