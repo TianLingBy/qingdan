@@ -94,6 +94,16 @@ export const InventoryBatchDetailSchema = InventoryBatchSchema.extend({
   productName: z.string(),
   productNo: z.string().nullable(),
   pendingOccupancies: z.array(PendingOccupancySchema),
+  /**
+   * 拆批来源批次（P1-02）：本批由内部交易部分收货从该批次拆出（新批次，收货公司持有），
+   * 未拆批的存量批次恒为 null。批次号由收货公司重新取号，据此可追溯原批。
+   */
+  splitFromBatchId: z.string().uuid().nullable(),
+  /**
+   * 拆批来源单据（P1-02）：生成本批的那张内部交易单 id；未拆批的存量批次恒为 null。
+   * 与 `splitFromBatchId` 成对出现，用于把新批回溯到「哪张 N 单、哪次部分收货」。
+   */
+  splitOrderId: z.string().uuid().nullable(),
 });
 export type InventoryBatchDetail = z.infer<typeof InventoryBatchDetailSchema>;
 

@@ -515,7 +515,13 @@ export interface StockBatchTransfer {
   readonly qty?: string;
 }
 
-/** N 单到货确认使用的库存批次转司端口（D22 / D31 / #196）。 */
+/**
+ * N 单到货确认使用的库存批次转司端口（D22 / D31 / #196 / P1-02）。
+ *
+ * P1-02 起，收货按数量拆批：余量留在原批（保留原批号），接收公司为收货数量
+ * 新建可追溯批次。`orderId` 是产生本次拆批的 N 单，实现方把它写到新批的
+ * `split_order_id`；整批转司（如非拆批历史路径）可不传。
+ */
 export interface StockBatchTransferPort {
   transferBatches(
     tx: SqlClient,
@@ -524,6 +530,8 @@ export interface StockBatchTransferPort {
       readonly fromCompanyId: string;
       readonly toCompanyId: string;
       readonly transfers: readonly StockBatchTransfer[];
+      /** 产生本次拆批的 N 单 id（P1-02）；实际 N 收货必须传当前单 id。 */
+      readonly orderId?: string;
     },
   ): Promise<void>;
 }

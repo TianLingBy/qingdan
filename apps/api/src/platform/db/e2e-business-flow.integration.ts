@@ -16,7 +16,7 @@ import { DEMO_IDS, seed } from './seed.js';
  * - B：建加工单 → 完成（材料扣减、成品入库、待执行占用释放 #286 / D94）；
  * - R：客户退货完成回补批次，红冲靠收款负数行（D24 / D40）；
  * - S：供应商退货完成扣减批次，金额按批次锁价（不读商品单价）；
- * - N：内部交易发货进「在途」→ 到货确认转移批次归属，不写库存流水（#208）。
+ * - N：内部交易发货进「在途」→ 到货确认按数量拆批给接收公司，不写库存流水（D112 / #208）。
  *
  * 库存仍有一份来自直接造数（E 单要能引用到已有批次），A/B/R/S/N 各自的库存变化全部走真实 HTTP 链路。
  */
@@ -658,9 +658,9 @@ async function main(): Promise<void> {
     });
 
     // ---------------------------------------------------------------------
-    // N 内部交易：发货进「在途」→ 到货确认转移批次归属，不写库存流水（#208 口径 3）
+    // N 内部交易：发货进「在途」→ 到货确认按数量拆批，不写库存流水（D112 / #208 口径 3）
     // ---------------------------------------------------------------------
-    await check('N 内部交易：发货进「在途」→ 到货确认转移批次归属，且不新增库存流水', async () => {
+    await check('N 内部交易：发货进「在途」→ 到货确认按数量拆批且不新增库存流水', async () => {
       const flowBefore = await database.query<{ total: string }>(
         `SELECT count(*)::text AS total FROM inventory_flow WHERE batch_id = $1::uuid`,
         [BATCH_B_ID],
@@ -693,8 +693,13 @@ async function main(): Promise<void> {
       assert(inTransit.status === '在途', `N 单发货后状态期望「在途」（D68②），实际「${inTransit.status}」`);
 
       // 在途只占 in_transit_qty：可用量减少，入库量不变。
-      const occupied = await database.query<{ in_transit_qty: string; available_qty: string }>(
-        `SELECT trim_scale(in_transit_qty) AS in_transit_qty, trim_scale(available_qty) AS available_qty
+      const occupied = await database.query<{
+        batch_no: string;
+        in_transit_qty: string;
+        available_qty: string;
+      }>(
+        `SELECT batch_no, trim_scale(in_transit_qty) AS in_transit_qty,
+                trim_scale(available_qty) AS available_qty
            FROM inventory_batch WHERE id = $1::uuid`,
         [BATCH_B_ID],
       );
@@ -713,15 +718,76 @@ async function main(): Promise<void> {
         `N 单到货后状态期望「已完成」，实际「${(received.json() as { status: string }).status}」`,
       );
 
-      // 到货确认 = 批次转司：批次归属公司从发出公司变为接收公司（inventory_batch.company_id）。
-      const moved = await database.query<{ company_id: string; in_transit_qty: string; inbound_qty: string }>(
-        `SELECT company_id, trim_scale(in_transit_qty) AS in_transit_qty, trim_scale(inbound_qty) AS inbound_qty
+      // D112：到货确认不再改原批归属，而是「原批减本单在途+入库、接收公司得新批」。
+      const source = await database.query<{
+        company_id: string;
+        batch_no: string;
+        in_transit_qty: string;
+        inbound_qty: string;
+        available_qty: string;
+      }>(
+        `SELECT company_id, batch_no, trim_scale(in_transit_qty) AS in_transit_qty,
+                trim_scale(inbound_qty) AS inbound_qty, trim_scale(available_qty) AS available_qty
            FROM inventory_batch WHERE id = $1::uuid`,
         [BATCH_B_ID],
       );
-      assert(moved.rows[0]!.company_id === COMPANY_B_ID, `批次归属公司期望转到接收公司，实际 ${moved.rows[0]!.company_id}`);
-      assert(moved.rows[0]!.in_transit_qty === '0', `到货后在途量期望归零，实际 ${moved.rows[0]!.in_transit_qty}`);
-      assert(moved.rows[0]!.inbound_qty === '97.5', `到货后入库量不应变化（仍 97.5），实际 ${moved.rows[0]!.inbound_qty}`);
+      assert(
+        source.rows[0]!.company_id === DEMO_IDS.companyId,
+        `原批归属公司应仍是发出公司，实际 ${source.rows[0]!.company_id}`,
+      );
+      assert(
+        source.rows[0]!.batch_no === occupied.rows[0]!.batch_no,
+        `原批号必须保留 ${occupied.rows[0]!.batch_no}，实际 ${source.rows[0]!.batch_no}`,
+      );
+      assert(source.rows[0]!.in_transit_qty === '0', `到货后原批在途量期望归零，实际 ${source.rows[0]!.in_transit_qty}`);
+      assert(
+        source.rows[0]!.inbound_qty === '96.5',
+        `到货后原批入库量期望扣掉本单 1（96.5），实际 ${source.rows[0]!.inbound_qty}`,
+      );
+      assert(
+        source.rows[0]!.available_qty === '96.5',
+        `原批可用余量应保持 96.5，实际 ${source.rows[0]!.available_qty}`,
+      );
+
+      // 接收公司的新批：唯一新批号、数量 1、成本/商品沿用原批，并能回溯原批与 N 单。
+      const split = await database.query<{
+        id: string;
+        company_id: string;
+        product_id: string;
+        batch_no: string;
+        locked_unit_cost: string;
+        inbound_qty: string;
+        available_qty: string;
+        split_from_batch_id: string;
+        split_order_id: string;
+      }>(
+        `SELECT id::text AS id, company_id, product_id::text AS product_id, batch_no,
+                trim_scale(locked_unit_cost) AS locked_unit_cost,
+                trim_scale(inbound_qty) AS inbound_qty, trim_scale(available_qty) AS available_qty,
+                split_from_batch_id::text AS split_from_batch_id, split_order_id::text AS split_order_id
+           FROM inventory_batch
+          WHERE tenant_id = $1 AND company_id = $2::uuid AND split_order_id = $3::uuid`,
+        [DEMO_IDS.tenantId, COMPANY_B_ID, trade.id],
+      );
+      assert(split.rows.length === 1, `接收公司拆批批次期望 1 条，实际 ${split.rows.length}`);
+      const splitBatch = split.rows[0]!;
+      assert(splitBatch.product_id === PRODUCT_ID, `新批商品期望沿用原商品，实际 ${splitBatch.product_id}`);
+      assert(splitBatch.locked_unit_cost === '20', `新批锁定成本期望 20，实际 ${splitBatch.locked_unit_cost}`);
+      assert(splitBatch.inbound_qty === '1', `新批入库量期望 1，实际 ${splitBatch.inbound_qty}`);
+      assert(splitBatch.available_qty === '1', `新批可用量期望 1，实际 ${splitBatch.available_qty}`);
+      assert(
+        splitBatch.split_from_batch_id === BATCH_B_ID,
+        `新批 split_from_batch_id 期望原批，实际 ${splitBatch.split_from_batch_id}`,
+      );
+      assert(
+        splitBatch.split_order_id === trade.id,
+        `新批 split_order_id 期望 N 单，实际 ${splitBatch.split_order_id}`,
+      );
+      assert(
+        splitBatch.batch_no !== source.rows[0]!.batch_no,
+        `新批号不能复用原批号 ${source.rows[0]!.batch_no}`,
+      );
+      assert(/^PB-0002-\d{8}-\d{4}$/.test(splitBatch.batch_no), `新批号格式不符：${splitBatch.batch_no}`);
 
       // #208 口径 3：N 单是所有权/保管权转移，不是物理出入库，记流水会污染出入库统计。
       const flowAfter = await database.query<{ total: string }>(
@@ -732,6 +798,11 @@ async function main(): Promise<void> {
         flowAfter.rows[0]!.total === flowBefore.rows[0]!.total,
         `N 单不应新增库存流水：前 ${flowBefore.rows[0]!.total} 条，后 ${flowAfter.rows[0]!.total} 条`,
       );
+      const splitFlow = await database.query<{ total: string }>(
+        `SELECT count(*)::text AS total FROM inventory_flow WHERE batch_id = $1::uuid`,
+        [splitBatch.id],
+      );
+      assert(splitFlow.rows[0]!.total === '0', `拆批新批也不应新增库存流水，实际 ${splitFlow.rows[0]!.total} 条`);
     });
   } finally {
     await app.close().catch(() => undefined);
@@ -745,7 +816,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   console.log(
-    'OK e2e-business-flow：真 PostgreSQL 业务流（登录→E单→出库扣库存→签收→C草稿→确认结算 / A采购入库摊费用 / B加工释放占用 / R退货负数行 / S按批次锁价退货 / N转司不写流水）通过。',
+    'OK e2e-business-flow：真 PostgreSQL 业务流（登录→E单→出库扣库存→签收→C草稿→确认结算 / A采购入库摊费用 / B加工释放占用 / R退货负数行 / S按批次锁价退货 / N拆批收货不写流水）通过。',
   );
 }
 

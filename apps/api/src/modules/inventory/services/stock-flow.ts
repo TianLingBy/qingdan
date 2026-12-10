@@ -26,10 +26,37 @@ export interface StockBatchTransferInput {
   readonly fromCompanyId: string;
   readonly toCompanyId: string;
   readonly transfers: readonly StockBatchTransfer[];
+  /**
+   * 产生本次拆批的 N 单 id（P1-02）。实际 N 收货必须传；不传时新批的
+   * split_from_batch_id / split_order_id 都落 NULL（迁移要求两列同空）。
+   */
+  readonly orderId?: string;
 }
 
 const NON_NEGATIVE_TRANSFER_QTY_RE = /^\d{1,12}(\.\d{1,6})?$/;
 
+interface TransferSourceBatchRow {
+  id: string;
+  batch_no: string;
+  product_id: string;
+  locked_unit_cost: string | number | null;
+  inbound_qty: string | number;
+  in_transit_qty: string | number;
+  pending_execution_qty: string | number;
+  custodian_id: string | null;
+  held_by_processor_id: string | null;
+}
+
+/**
+ * 内部交易收货拆批（D112 / P1-02）。
+ *
+ * 接收数量从原批的在途量和入库量同时扣减：原批号、归属公司和可用余量保持不变，
+ * 接收公司得到一条数量等于本单收货量的新批次，批号按接收公司重新取号。新批通过
+ * `split_from_batch_id` 指回原批、`split_order_id` 指回产生它的 N 单，因此同一原批
+ * 上的多张在途单可以分别收货、分别追溯。
+ *
+ * 必须由调用方在业务事务内调用；任一步失败由事务整体回滚，不会留下半批。
+ */
 export async function transferBatches(
   tx: SqlClient,
   input: StockBatchTransferInput,
@@ -40,6 +67,7 @@ export async function transferBatches(
   if (input.transfers.length === 0) {
     throw new AppError('VALIDATION_FAILED', '至少需要一条批次转司明细');
   }
+  if (input.orderId !== undefined) assertUuid(input.orderId, 'orderId');
   for (const transfer of input.transfers) {
     if (transfer.qty !== undefined && (!NON_NEGATIVE_TRANSFER_QTY_RE.test(transfer.qty) || transfer.qty === '0')) {
       throw new AppError('VALIDATION_FAILED', '转司数量必须是正 decimal 字符串', {
@@ -60,16 +88,16 @@ export async function transferBatches(
     throw new AppError('NOT_FOUND', '接收公司不存在', { companyId: input.toCompanyId });
   }
 
-  const locked = await tx.query<{
-    id: string;
-    batch_no: string;
-    in_transit_qty: string | number;
-    pending_execution_qty: string | number;
-  }>(
+  const locked = await tx.query<TransferSourceBatchRow>(
     `SELECT id::text AS id,
             batch_no,
+            product_id::text AS product_id,
+            locked_unit_cost,
+            trim_scale(inbound_qty) AS inbound_qty,
             trim_scale(in_transit_qty) AS in_transit_qty,
-            trim_scale(pending_execution_qty) AS pending_execution_qty
+            trim_scale(pending_execution_qty) AS pending_execution_qty,
+            custodian_id::text AS custodian_id,
+            held_by_processor_id::text AS held_by_processor_id
        FROM inventory_batch
       WHERE tenant_id = $1
         AND company_id = $2::uuid
@@ -84,14 +112,15 @@ export async function transferBatches(
   }
 
   const lockedById = new Map(locked.rows.map((row) => [row.id, row]));
-  const availableById = new Map(locked.rows.map((row) => [row.id, row.in_transit_qty]));
-  const resolvedTransfers = input.transfers.map((transfer) => ({
-    batchId: transfer.batchId,
-    qty: transfer.qty ?? String(availableById.get(transfer.batchId)),
-  }));
+  const resolvedTransfers = input.transfers.map((transfer) => {
+    const current = lockedById.get(transfer.batchId)!;
+    return {
+      batchId: transfer.batchId,
+      qty: transfer.qty ?? String(current.in_transit_qty),
+    };
+  });
   for (const transfer of resolvedTransfers) {
     const current = lockedById.get(transfer.batchId)!;
-    const available = availableById.get(transfer.batchId);
     if (current.pending_execution_qty !== 0 && current.pending_execution_qty !== '0') {
       throw new AppError('STATE_CONFLICT', '库存批次尚有待执行占用，不能转司', {
         reason: 'HAS_PENDING_OCCUPANCY',
@@ -100,47 +129,41 @@ export async function transferBatches(
         pendingExecutionQty: String(current.pending_execution_qty),
       });
     }
-    const guard = await tx.query<{ enough: boolean; exact: boolean }>(
-      `SELECT $1::amount <= $2::amount AS enough,
-              $1::amount = $2::amount AS exact`,
-      [transfer.qty, available],
+    const guard = await tx.query<{ positive: boolean; enough: boolean }>(
+      `SELECT $1::amount > 0 AS positive,
+              $1::amount <= $2::amount AS enough`,
+      [transfer.qty, current.in_transit_qty],
     );
+    if (!guard.rows[0]?.positive) {
+      throw new AppError('VALIDATION_FAILED', '转司数量必须大于 0', {
+        batchId: transfer.batchId,
+        qty: transfer.qty,
+      });
+    }
     if (!guard.rows[0]?.enough) {
       throw new AppError('VERSION_CONFLICT', '库存批次在途量不足，拒绝转司', {
         batchId: transfer.batchId,
         requestedQty: transfer.qty,
-        inTransitQty: String(available),
-      });
-    }
-    if (!guard.rows[0]?.exact) {
-      throw new AppError('STATE_CONFLICT', '库存批次尚有其他在途占用，不能整批转司', {
-        reason: 'PARTIAL_IN_TRANSIT_TRANSFER',
-        batchId: transfer.batchId,
-        batchNo: current.batch_no,
-        requestedQty: transfer.qty,
-        inTransitQty: String(available),
+        inTransitQty: String(current.in_transit_qty),
       });
     }
   }
 
   for (const transfer of resolvedTransfers) {
+    const current = lockedById.get(transfer.batchId)!;
+    // 原批只减「本单收货量」：在途与入库同减，可用余量不变，批号与归属不动。
     const updated = await tx.query<{ id: string }>(
       `UPDATE inventory_batch
           SET in_transit_qty = in_transit_qty - $1::amount,
-              company_id = $2::uuid,
+              inbound_qty = inbound_qty - $1::amount,
               version = version + 1
-        WHERE id = $3::uuid
-          AND tenant_id = $4
-          AND company_id = $5::uuid
+        WHERE id = $2::uuid
+          AND tenant_id = $3
+          AND company_id = $4::uuid
           AND in_transit_qty >= $1::amount
+          AND inbound_qty >= $1::amount
         RETURNING id`,
-      [
-        transfer.qty,
-        input.toCompanyId,
-        transfer.batchId,
-        input.tenantId,
-        input.fromCompanyId,
-      ],
+      [transfer.qty, transfer.batchId, input.tenantId, input.fromCompanyId],
     );
     if (updated.rows.length === 0) {
       throw new AppError('VERSION_CONFLICT', '库存批次在途量不足，拒绝转司', {
@@ -148,6 +171,32 @@ export async function transferBatches(
         requestedQty: transfer.qty,
       });
     }
+
+    const newBatchId = uuidv7();
+    const newBatchNo = await takeBatchNo(tx, input.toCompanyId, new Date());
+    const splitFromBatchId = input.orderId === undefined ? null : current.id;
+    const splitOrderId = input.orderId ?? null;
+    await tx.query(
+      `INSERT INTO inventory_batch
+         (id, tenant_id, company_id, product_id, batch_no, locked_unit_cost,
+          inbound_qty, custodian_id, held_by_processor_id,
+          split_from_batch_id, split_order_id)
+       VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5, $6::amount,
+               $7::amount, $8::uuid, $9::uuid, $10::uuid, $11::uuid)`,
+      [
+        newBatchId,
+        input.tenantId,
+        input.toCompanyId,
+        current.product_id,
+        newBatchNo,
+        current.locked_unit_cost,
+        transfer.qty,
+        current.custodian_id,
+        current.held_by_processor_id,
+        splitFromBatchId,
+        splitOrderId,
+      ],
+    );
   }
 }
 

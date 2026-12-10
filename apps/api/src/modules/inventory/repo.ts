@@ -89,6 +89,12 @@ interface InventoryBatchRow {
   updated_at: Date | string;
 }
 
+/** 批次详情行：在列表行上补拆批来源两列（P1-02）。 */
+interface InventoryBatchDetailRow extends InventoryBatchRow {
+  split_from_batch_id: string | null;
+  split_order_id: string | null;
+}
+
 interface InventoryFlowRow {
   id: string;
   tenant_id: string;
@@ -120,6 +126,15 @@ const BATCH_COLUMNS = `b.id,
   b.version,
   b.created_at,
   b.updated_at`;
+
+/**
+ * 批次详情的列：只在详情 GET 多取拆批来源两列（P1-02）。
+ * 刻意不并进 BATCH_COLUMNS——列表 / 导出不需要这两列，避免把「详情才有的新列」
+ * 扩散到所有读路径。
+ */
+const BATCH_DETAIL_COLUMNS = `${BATCH_COLUMNS},
+  b.split_from_batch_id,
+  b.split_order_id`;
 
 /** 批次列表的 FROM/JOIN 片段：分页子查询与 COUNT 子查询共用，避免两处漂移。 */
 const BATCH_FROM = `inventory_batch b
@@ -185,13 +200,16 @@ function mapBatch(row: InventoryBatchRow): InventoryBatch {
   };
 }
 
-function mapDetail(row: InventoryBatchRow): InventoryBatchDetail {
+function mapDetail(row: InventoryBatchDetailRow): InventoryBatchDetail {
   return {
     ...mapBatch(row),
     productName: row.product_name,
     productNo: row.product_no,
     // D67⑤：一期不建占用明细表；来源单据表尚未落地，当前返回空数组。
     pendingOccupancies: [],
+    // P1-02：拆批来源——新批次据此回溯原批与生成它的 N 单；存量批次两列恒为 null。
+    splitFromBatchId: row.split_from_batch_id,
+    splitOrderId: row.split_order_id,
   };
 }
 
@@ -329,8 +347,8 @@ export async function getInventoryBatch(
   ctx: InventoryRepoContext,
   id: string,
 ): Promise<InventoryBatchDetail | null> {
-  const result = await ctx.tx.query<InventoryBatchRow>(
-    `SELECT ${BATCH_COLUMNS}
+  const result = await ctx.tx.query<InventoryBatchDetailRow>(
+    `SELECT ${BATCH_DETAIL_COLUMNS}
        FROM inventory_batch b
        JOIN product p
          ON p.id = b.product_id

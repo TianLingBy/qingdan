@@ -113,6 +113,9 @@ export const REQUIRED_MIGRATIONS: readonly string[] = [
   '20261209000100_developer_read_context.sql',
   '20261209000200_developer_business_read.sql',
   '20261209000300_developer_read_dispatch.sql',
+  // P1-02：拆批收货依赖 inventory_batch.split_from_batch_id / split_order_id，
+  // 到货确认写拆批批次、追溯查询都依赖这两列；缺列时业务路径直接 500，必须启动期拦住。
+  '20261210000200_inventory_batch_split.sql',
 ];
 
 export class SchemaOutOfDateError extends Error {

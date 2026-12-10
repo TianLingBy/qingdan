@@ -5,7 +5,7 @@ import {
   type ScopeMatrix,
 } from '@qingdan/contracts';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Principal } from '../../../platform/auth/principal.js';
 import { downstreamReferencePort, registerServices } from '../../../platform/services/registry.js';
 import { inventoryServices } from '../../inventory/services/ports.js';
@@ -241,6 +241,24 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     await test.database.close();
   });
 
+  // D112 拆批后，每次 N 收货都会新增批次并扣原批数量；这里统一清掉拆批批次、
+  // 把三只共享原批复位。否则后面用例看到的是前面用例的累计收货量。
+  afterEach(async () => {
+    await test.database.query(
+      `DELETE FROM inventory_batch
+        WHERE tenant_id = $1 AND split_from_batch_id IS NOT NULL`,
+      [DEMO_IDS.tenantId],
+    );
+    await test.database.query(
+      `UPDATE inventory_batch
+          SET inbound_qty = 1000, in_transit_qty = 0, pending_execution_qty = 0,
+              company_id = $1::uuid
+        WHERE tenant_id = $2
+          AND batch_no IN ('N-UNIT-A', 'N-UNIT-B', 'N-UNIT-C')`,
+      [DEMO_IDS.companyId, DEMO_IDS.tenantId],
+    );
+  });
+
   it('开单：N 单号、SQL 金额 / 在途量聚合、公司回显与审计落库', async () => {
     const created = await createOne();
 
@@ -337,17 +355,68 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     expect(received.status).toBe('已完成');
     expect(received.inTransitQty).toBe('0');
     expect(state.headers.ETag).toBe('"3"');
-    const batches = await test.database.query<{ company_id: string; in_transit_qty: string }>(
-      `SELECT company_id, trim_scale(in_transit_qty) AS in_transit_qty
+    const batches = await test.database.query<{
+      company_id: string;
+      batch_no: string;
+      inbound_qty: string;
+      in_transit_qty: string;
+      available_qty: string;
+    }>(
+      `SELECT company_id, batch_no, trim_scale(inbound_qty) AS inbound_qty,
+              trim_scale(in_transit_qty) AS in_transit_qty,
+              trim_scale(available_qty) AS available_qty
          FROM inventory_batch
         WHERE id IN ($1::uuid, $2::uuid)
         ORDER BY id`,
       [BATCH_A_ID, BATCH_B_ID],
     );
+    // 原批保留批号与归属，只各扣 1 件；在途/入库同减，可用余量仍是 999。
     expect(batches.rows).toEqual([
-      { company_id: TO_COMPANY_ID, in_transit_qty: '0' },
-      { company_id: TO_COMPANY_ID, in_transit_qty: '0' },
+      {
+        company_id: DEMO_IDS.companyId,
+        batch_no: 'N-UNIT-A',
+        inbound_qty: '999',
+        in_transit_qty: '0',
+        available_qty: '999',
+      },
+      {
+        company_id: DEMO_IDS.companyId,
+        batch_no: 'N-UNIT-B',
+        inbound_qty: '999',
+        in_transit_qty: '0',
+        available_qty: '999',
+      },
     ]);
+
+    const splits = await test.database.query<{
+      company_id: string;
+      inbound_qty: string;
+      split_from_batch_id: string;
+      split_order_id: string;
+    }>(
+      `SELECT company_id, trim_scale(inbound_qty) AS inbound_qty,
+              split_from_batch_id::text AS split_from_batch_id,
+              split_order_id::text AS split_order_id
+         FROM inventory_batch
+        WHERE tenant_id = $1 AND split_order_id = $2::uuid
+        ORDER BY split_from_batch_id`,
+      [DEMO_IDS.tenantId, created.id],
+    );
+    expect(splits.rows).toEqual([
+      {
+        company_id: TO_COMPANY_ID,
+        inbound_qty: '1',
+        split_from_batch_id: BATCH_A_ID,
+        split_order_id: created.id,
+      },
+      {
+        company_id: TO_COMPANY_ID,
+        inbound_qty: '1',
+        split_from_batch_id: BATCH_B_ID,
+        split_order_id: created.id,
+      },
+    ]);
+
     const draft = await test.database.query<{ source_doc_type: string; total_sale_amount: string; total_cost_amount: string }>(
       `SELECT source_doc_type, trim_scale(total_sale_amount) AS total_sale_amount,
               trim_scale(total_cost_amount) AS total_cost_amount
@@ -355,10 +424,6 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
       [created.id],
     );
     expect(draft.rows[0]).toEqual({ source_doc_type: 'N', total_sale_amount: '30', total_cost_amount: '30' });
-    await test.database.query(
-      `UPDATE inventory_batch SET company_id = $1::uuid WHERE id IN ($2::uuid, $3::uuid)`,
-      [DEMO_IDS.companyId, BATCH_A_ID, BATCH_B_ID],
-    );
   });
 
   it('D15 / D22 / D52：跨公司批次、不可见接收公司、同公司、AI 开单均拒绝', async () => {
@@ -863,7 +928,7 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     );
   });
 
-  it('连通：发货后到货确认成功，批次转司、在途量归零、单据已完成', async () => {
+  it('连通：发货后到货确认成功，原批保留归属、接收公司得拆批、单据已完成', async () => {
     const created = await createOne();
     const { ctx, state } = writeCtx({}, {
       params: { id: created.id },
@@ -884,22 +949,29 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     expect(received.inTransitQty).toBe('0');
     expect(receiveState.headers.ETag).toBe('"3"');
 
-    const batches = await test.database.query<{ company_id: string; in_transit_qty: string }>(
-      `SELECT company_id, trim_scale(in_transit_qty) AS in_transit_qty
+    const batches = await test.database.query<{
+      company_id: string;
+      inbound_qty: string;
+      in_transit_qty: string;
+    }>(
+      `SELECT company_id, trim_scale(inbound_qty) AS inbound_qty,
+              trim_scale(in_transit_qty) AS in_transit_qty
          FROM inventory_batch
         WHERE id IN ($1::uuid, $2::uuid)
         ORDER BY id`,
       [BATCH_A_ID, BATCH_B_ID],
     );
     expect(batches.rows).toEqual([
-      { company_id: TO_COMPANY_ID, in_transit_qty: '0' },
-      { company_id: TO_COMPANY_ID, in_transit_qty: '0' },
+      { company_id: DEMO_IDS.companyId, inbound_qty: '999', in_transit_qty: '0' },
+      { company_id: DEMO_IDS.companyId, inbound_qty: '999', in_transit_qty: '0' },
     ]);
 
-    await test.database.query(
-      `UPDATE inventory_batch SET company_id = $1::uuid WHERE id IN ($2::uuid, $3::uuid)`,
-      [DEMO_IDS.companyId, BATCH_A_ID, BATCH_B_ID],
+    const splitCount = await test.database.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM inventory_batch
+        WHERE tenant_id = $1 AND split_order_id = $2::uuid`,
+      [DEMO_IDS.tenantId, created.id],
     );
+    expect(splitCount.rows[0]?.count).toBe(2);
   });
 
   it('撤销发货：dispatch → revoke 成功，回进行中、在途量归零、available_qty 回升、审计 reason 落库', async () => {
@@ -1340,9 +1412,433 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     expect(afterSettled.referenced).toBe(true);
     expect(afterSettled.settled).toBe(true);
 
-    await test.database.query(
-      `UPDATE inventory_batch SET company_id = $1::uuid WHERE id = $2::uuid`,
-      [DEMO_IDS.companyId, BATCH_A_ID],
+    // D112 拆批后 BATCH_A 仍是发出公司的原批；清掉本单拆出的新批并复原原批，
+    // 避免这条历史用例把后续 N 单的批次基线改掉。
+    const split = await test.database.query<{ id: string; inbound_qty: string }>(
+      `SELECT id::text AS id, trim_scale(inbound_qty) AS inbound_qty
+         FROM inventory_batch
+        WHERE tenant_id = $1 AND split_order_id = $2::uuid`,
+      [DEMO_IDS.tenantId, created.id],
     );
+    if (split.rows[0]) {
+      await test.database.query(`DELETE FROM inventory_batch WHERE id = $1::uuid`, [
+        split.rows[0].id,
+      ]);
+      await test.database.query(
+        `UPDATE inventory_batch
+            SET inbound_qty = inbound_qty + $1::amount, in_transit_qty = 0,
+                company_id = $2::uuid
+          WHERE id = $3::uuid`,
+        [split.rows[0].inbound_qty, DEMO_IDS.companyId, BATCH_A_ID],
+      );
+    } else {
+      await test.database.query(
+        `UPDATE inventory_batch SET company_id = $1::uuid WHERE id = $2::uuid`,
+        [DEMO_IDS.companyId, BATCH_A_ID],
+      );
+    }
+  });
+
+  it('P1-02 部分发货：只拆本单数量，原批号/归属/可用余量不变，新批可追溯原批与 N 单', async () => {
+    const original = await test.database.query<{ batch_no: string }>(
+      `SELECT batch_no FROM inventory_batch WHERE id = $1::uuid`,
+      [BATCH_A_ID],
+    );
+    const created = await createOne({
+      lines: [
+        {
+          productId: PRODUCT_ID,
+          batchIds: [BATCH_A_ID],
+          qty: '10',
+          unitPrice: '15',
+          amount: '150',
+        },
+      ],
+    });
+
+    try {
+      await dispatchInternalTradeOrder(
+        writeCtx({}, {
+          params: { id: created.id },
+          body: { confirm: true },
+          headers: { 'if-match': '"1"' },
+        }).ctx,
+      );
+
+      const afterDispatch = await test.database.query<{
+        company_id: string;
+        inbound_qty: string;
+        in_transit_qty: string;
+        available_qty: string;
+      }>(
+        `SELECT company_id, trim_scale(inbound_qty) AS inbound_qty,
+                trim_scale(in_transit_qty) AS in_transit_qty,
+                trim_scale(available_qty) AS available_qty
+           FROM inventory_batch
+          WHERE id = $1::uuid`,
+        [BATCH_A_ID],
+      );
+      expect(afterDispatch.rows[0]).toEqual({
+        company_id: DEMO_IDS.companyId,
+        inbound_qty: '1000',
+        in_transit_qty: '10',
+        available_qty: '990',
+      });
+
+      const received = await receiveInternalTradeOrder(
+        writeCtx({}, {
+          params: { id: created.id },
+          body: { confirm: true },
+          headers: { 'if-match': '"2"' },
+        }).ctx,
+      );
+      expect(received.status).toBe('已完成');
+
+      // 原批：批号与归属不动，只减本单 10 件；在途与入库同减，所以可用余量仍是 990。
+      const from = await test.database.query<{
+        company_id: string;
+        batch_no: string;
+        inbound_qty: string;
+        in_transit_qty: string;
+        available_qty: string;
+        split_from_batch_id: string | null;
+        split_order_id: string | null;
+      }>(
+        `SELECT company_id, batch_no,
+                trim_scale(inbound_qty) AS inbound_qty,
+                trim_scale(in_transit_qty) AS in_transit_qty,
+                trim_scale(available_qty) AS available_qty,
+                split_from_batch_id::text AS split_from_batch_id,
+                split_order_id::text AS split_order_id
+           FROM inventory_batch
+          WHERE id = $1::uuid`,
+        [BATCH_A_ID],
+      );
+      expect(from.rows[0]).toEqual({
+        company_id: DEMO_IDS.companyId,
+        batch_no: original.rows[0]!.batch_no,
+        inbound_qty: '990',
+        in_transit_qty: '0',
+        available_qty: '990',
+        split_from_batch_id: null,
+        split_order_id: null,
+      });
+
+      // 接收公司：新批号、数量 10、归属接收公司，并能按 N 单反查。
+      const to = await test.database.query<{
+        id: string;
+        company_id: string;
+        product_id: string;
+        batch_no: string;
+        inbound_qty: string;
+        available_qty: string;
+        split_from_batch_id: string;
+        split_order_id: string;
+      }>(
+        `SELECT id::text AS id, company_id, product_id::text AS product_id, batch_no,
+                trim_scale(inbound_qty) AS inbound_qty,
+                trim_scale(available_qty) AS available_qty,
+                split_from_batch_id::text AS split_from_batch_id,
+                split_order_id::text AS split_order_id
+           FROM inventory_batch
+          WHERE tenant_id = $1 AND split_order_id = $2::uuid`,
+        [DEMO_IDS.tenantId, created.id],
+      );
+      expect(to.rows).toHaveLength(1);
+      const newBatch = to.rows[0]!;
+      expect(newBatch).toMatchObject({
+        company_id: TO_COMPANY_ID,
+        product_id: PRODUCT_ID,
+        inbound_qty: '10',
+        available_qty: '10',
+        split_from_batch_id: BATCH_A_ID,
+        split_order_id: created.id,
+      });
+      expect(newBatch.batch_no).toMatch(/^PB-0002-\d{8}-\d{4}$/);
+      expect(newBatch.batch_no).not.toBe(original.rows[0]!.batch_no);
+
+      const byOrigin = await test.database.query<{ id: string }>(
+        `SELECT id::text AS id FROM inventory_batch
+          WHERE tenant_id = $1 AND split_from_batch_id = $2::uuid`,
+        [DEMO_IDS.tenantId, BATCH_A_ID],
+      );
+      expect(byOrigin.rows.map((row) => row.id)).toContain(newBatch.id);
+    } finally {
+      await test.database.query(
+        `DELETE FROM inventory_batch WHERE tenant_id = $1 AND split_order_id = $2::uuid`,
+        [DEMO_IDS.tenantId, created.id],
+      );
+      await test.database.query(
+        `UPDATE inventory_batch
+            SET inbound_qty = 1000, in_transit_qty = 0, company_id = $2::uuid
+          WHERE id = $1::uuid`,
+        [BATCH_A_ID, DEMO_IDS.companyId],
+      );
+    }
+  });
+
+  it('P1-02 同批两张在途单先后收货：各自只拆本单数量，批号唯一且按单可查', async () => {
+    const original = await test.database.query<{ batch_no: string }>(
+      `SELECT batch_no FROM inventory_batch WHERE id = $1::uuid`,
+      [BATCH_A_ID],
+    );
+    const first = await createOne({
+      lines: [
+        {
+          productId: PRODUCT_ID,
+          batchIds: [BATCH_A_ID],
+          qty: '10',
+          unitPrice: '15',
+          amount: '150',
+        },
+      ],
+    });
+    const second = await createOne({
+      lines: [
+        {
+          productId: PRODUCT_ID,
+          batchIds: [BATCH_A_ID],
+          qty: '5',
+          unitPrice: '15',
+          amount: '75',
+        },
+      ],
+    });
+
+    try {
+      await dispatchInternalTradeOrder(
+        writeCtx({}, {
+          params: { id: first.id },
+          body: { confirm: true },
+          headers: { 'if-match': '"1"' },
+        }).ctx,
+      );
+      await dispatchInternalTradeOrder(
+        writeCtx({}, {
+          params: { id: second.id },
+          body: { confirm: true },
+          headers: { 'if-match': '"1"' },
+        }).ctx,
+      );
+
+      const afterDispatch = await test.database.query<{ in_transit_qty: string }>(
+        `SELECT trim_scale(in_transit_qty) AS in_transit_qty
+           FROM inventory_batch
+          WHERE id = $1::uuid`,
+        [BATCH_A_ID],
+      );
+      expect(afterDispatch.rows[0]?.in_transit_qty).toBe('15');
+
+      // 先收第一张：只拆 10，剩 5 在途仍属发出公司。
+      const firstReceive = await receiveInternalTradeOrder(
+        writeCtx({}, {
+          params: { id: first.id },
+          body: { confirm: true },
+          headers: { 'if-match': '"2"' },
+        }).ctx,
+      );
+      expect(firstReceive.status).toBe('已完成');
+      const afterFirst = await test.database.query<{
+        company_id: string;
+        batch_no: string;
+        inbound_qty: string;
+        in_transit_qty: string;
+        available_qty: string;
+      }>(
+        `SELECT company_id, batch_no,
+                trim_scale(inbound_qty) AS inbound_qty,
+                trim_scale(in_transit_qty) AS in_transit_qty,
+                trim_scale(available_qty) AS available_qty
+           FROM inventory_batch
+          WHERE id = $1::uuid`,
+        [BATCH_A_ID],
+      );
+      expect(afterFirst.rows[0]).toEqual({
+        company_id: DEMO_IDS.companyId,
+        batch_no: original.rows[0]!.batch_no,
+        inbound_qty: '990',
+        in_transit_qty: '5',
+        available_qty: '985',
+      });
+
+      // 再收第二张：剩 5 也拆走，在途归零，原公司入库量 985、可用余量仍 985。
+      const secondReceive = await receiveInternalTradeOrder(
+        writeCtx({}, {
+          params: { id: second.id },
+          body: { confirm: true },
+          headers: { 'if-match': '"2"' },
+        }).ctx,
+      );
+      expect(secondReceive.status).toBe('已完成');
+      const afterSecond = await test.database.query<{
+        company_id: string;
+        batch_no: string;
+        inbound_qty: string;
+        in_transit_qty: string;
+        available_qty: string;
+      }>(
+        `SELECT company_id, batch_no,
+                trim_scale(inbound_qty) AS inbound_qty,
+                trim_scale(in_transit_qty) AS in_transit_qty,
+                trim_scale(available_qty) AS available_qty
+           FROM inventory_batch
+          WHERE id = $1::uuid`,
+        [BATCH_A_ID],
+      );
+      expect(afterSecond.rows[0]).toEqual({
+        company_id: DEMO_IDS.companyId,
+        batch_no: original.rows[0]!.batch_no,
+        inbound_qty: '985',
+        in_transit_qty: '0',
+        available_qty: '985',
+      });
+
+      const toBatches = await test.database.query<{
+        batch_no: string;
+        inbound_qty: string;
+        available_qty: string;
+        split_order_id: string;
+      }>(
+        `SELECT batch_no,
+                trim_scale(inbound_qty) AS inbound_qty,
+                trim_scale(available_qty) AS available_qty,
+                split_order_id::text AS split_order_id
+           FROM inventory_batch
+          WHERE tenant_id = $1 AND split_from_batch_id = $2::uuid
+          ORDER BY inbound_qty`,
+        [DEMO_IDS.tenantId, BATCH_A_ID],
+      );
+      expect(toBatches.rows).toEqual([
+        {
+          batch_no: expect.stringMatching(/^PB-0002-\d{8}-\d{4}$/),
+          inbound_qty: '5',
+          available_qty: '5',
+          split_order_id: second.id,
+        },
+        {
+          batch_no: expect.stringMatching(/^PB-0002-\d{8}-\d{4}$/),
+          inbound_qty: '10',
+          available_qty: '10',
+          split_order_id: first.id,
+        },
+      ]);
+      expect(new Set(toBatches.rows.map((row) => row.batch_no)).size).toBe(2);
+
+      for (const [orderId, qty] of [
+        [first.id, '10'],
+        [second.id, '5'],
+      ] as const) {
+        const byOrder = await test.database.query<{ inbound_qty: string }>(
+          `SELECT trim_scale(inbound_qty) AS inbound_qty
+             FROM inventory_batch
+            WHERE tenant_id = $1 AND split_order_id = $2::uuid`,
+          [DEMO_IDS.tenantId, orderId],
+        );
+        expect(byOrder.rows).toEqual([{ inbound_qty: qty }]);
+      }
+    } finally {
+      await test.database.query(
+        `DELETE FROM inventory_batch
+          WHERE tenant_id = $1 AND split_order_id = ANY($2::uuid[])`,
+        [DEMO_IDS.tenantId, [first.id, second.id]],
+      );
+      await test.database.query(
+        `UPDATE inventory_batch
+            SET inbound_qty = 1000, in_transit_qty = 0, company_id = $2::uuid
+          WHERE id = $1::uuid`,
+        [BATCH_A_ID, DEMO_IDS.companyId],
+      );
+    }
+  });
+
+  it('P1-02 收货失败（在途不足）时整单回滚：订单仍在途、不产生拆批批次', async () => {
+    const before = await test.database.query<{
+      company_id: string;
+      inbound_qty: string;
+      in_transit_qty: string;
+    }>(
+      `SELECT company_id, trim_scale(inbound_qty) AS inbound_qty,
+              trim_scale(in_transit_qty) AS in_transit_qty
+         FROM inventory_batch WHERE id = $1::uuid`,
+      [BATCH_B_ID],
+    );
+    const created = await createOne({
+      lines: [
+        {
+          productId: PRODUCT_ID,
+          batchIds: [BATCH_B_ID],
+          qty: '10',
+          unitPrice: '15',
+          amount: '150',
+        },
+      ],
+    });
+
+    try {
+      await dispatchInternalTradeOrder(
+        writeCtx({}, {
+          params: { id: created.id },
+          body: { confirm: true },
+          headers: { 'if-match': '"1"' },
+        }).ctx,
+      );
+      // 人为把在途量压到本单数量以下，让 transferBatches 在扣减阶段失败。
+      await test.database.query(
+        `UPDATE inventory_batch SET in_transit_qty = $1::amount WHERE id = $2::uuid`,
+        [before.rows[0]!.in_transit_qty, BATCH_B_ID],
+      );
+
+      await expect(
+        receiveInternalTradeOrder(
+          writeCtx({}, {
+            params: { id: created.id },
+            body: { confirm: true },
+            headers: { 'if-match': '"2"' },
+          }).ctx,
+        ),
+      ).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
+
+      const after = await test.database.query<{
+        company_id: string;
+        inbound_qty: string;
+        in_transit_qty: string;
+      }>(
+        `SELECT company_id, trim_scale(inbound_qty) AS inbound_qty,
+                trim_scale(in_transit_qty) AS in_transit_qty
+           FROM inventory_batch WHERE id = $1::uuid`,
+        [BATCH_B_ID],
+      );
+      expect(after.rows[0]).toEqual(before.rows[0]);
+
+      const splitCount = await test.database.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM inventory_batch
+          WHERE tenant_id = $1 AND split_order_id = $2::uuid`,
+        [DEMO_IDS.tenantId, created.id],
+      );
+      expect(splitCount.rows[0]?.count).toBe(0);
+
+      const order = await test.database.query<{ status: string; version: number }>(
+        `SELECT status, version FROM internal_trade_order WHERE id = $1::uuid`,
+        [created.id],
+      );
+      expect(order.rows[0]).toEqual({ status: '在途', version: 2 });
+    } finally {
+      await test.database.query(
+        `DELETE FROM inventory_batch
+          WHERE tenant_id = $1 AND split_order_id = $2::uuid`,
+        [DEMO_IDS.tenantId, created.id],
+      );
+      await test.database.query(
+        `UPDATE inventory_batch
+            SET inbound_qty = $1::amount, in_transit_qty = $2::amount, company_id = $3::uuid
+          WHERE id = $4::uuid`,
+        [
+          before.rows[0]!.inbound_qty,
+          before.rows[0]!.in_transit_qty,
+          before.rows[0]!.company_id,
+          BATCH_B_ID,
+        ],
+      );
+    }
   });
 });

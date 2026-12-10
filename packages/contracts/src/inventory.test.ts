@@ -45,6 +45,8 @@ const DETAIL = {
   productName: '白橡木板',
   productNo: 'P-001',
   pendingOccupancies: [{ sourceDocType: 'E', sourceDocId: 'e-1', qty: '5' }],
+  splitFromBatchId: null,
+  splitOrderId: null,
 } as const;
 
 const FLOW = {
@@ -205,6 +207,38 @@ describe('库存契约（inventory）', () => {
       InventoryBatchDetailSchema.safeParse({
         ...DETAIL,
         pendingOccupancies: [{ sourceDocType: 'E', sourceDocId: 'e-1', qty: 1 }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('InventoryBatchDetail 暴露拆批来源（P1-02）：存量 null，拆批时成对给出原批与 N 单', () => {
+    const shape = InventoryBatchDetailSchema.shape as unknown as Record<
+      string,
+      { isNullable: () => boolean }
+    >;
+    // 存量批次两列恒为 null，契约必须允许 null（不破坏既有客户端）。
+    expect(shape.splitFromBatchId?.isNullable()).toBe(true);
+    expect(shape.splitOrderId?.isNullable()).toBe(true);
+    expect(InventoryBatchDetailSchema.safeParse(DETAIL).success).toBe(true);
+
+    const sourceBatchId = '00000000-0000-4000-8000-000000000011';
+    const sourceOrderId = '00000000-0000-4000-8000-000000000022';
+    expect(
+      InventoryBatchDetailSchema.safeParse({
+        ...DETAIL,
+        splitFromBatchId: sourceBatchId,
+        splitOrderId: sourceOrderId,
+      }).success,
+    ).toBe(true);
+    // 拆批来源必须是 uuid，缺一不可成对。
+    expect(
+      InventoryBatchDetailSchema.safeParse({ ...DETAIL, splitFromBatchId: 'not-a-uuid' }).success,
+    ).toBe(false);
+    expect(
+      InventoryBatchDetailSchema.safeParse({
+        ...DETAIL,
+        splitFromBatchId: sourceBatchId,
+        splitOrderId: 'not-a-uuid',
       }).success,
     ).toBe(false);
   });
