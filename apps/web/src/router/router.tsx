@@ -37,7 +37,7 @@ function NotFound() {
   return (
     <section className="mx-auto max-w-3xl">
       <h1 className="text-2xl font-semibold tracking-tight">页面不存在</h1>
-      <p className="mt-2 text-sm text-slate-500">请从左侧导航进入；当前为骨架阶段，仅 22 页已登记的页面。</p>
+      <p className="mt-2 text-sm muted">请从左侧导航进入；当前为骨架阶段，仅 22 页已登记的页面。</p>
     </section>
   );
 }
@@ -52,11 +52,11 @@ function RootError({ error }: { error: unknown }) {
   return (
     <section className="mx-auto max-w-xl p-8">
       <h1 className="text-xl font-semibold tracking-tight">页面加载失败</h1>
-      <p className="mt-2 text-sm text-slate-600">{message}</p>
+      <p className="mt-2 text-sm muted">{message}</p>
       <button
         type="button"
         onClick={() => window.location.reload()}
-        className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white"
+        className="btn pri mt-4"
       >
         重新加载
       </button>
@@ -213,7 +213,7 @@ const implementedPageMap: Partial<Record<RouteEntry['id'], ComponentType>> = IMP
 /** 懒加载页面的挂载态：只占内容区，侧边导航保持可点。 */
 function PageLoading() {
   return (
-    <p className="p-8 text-sm text-slate-500" role="status">
+    <p className="p-8 text-sm muted" role="status">
       页面加载中…
     </p>
   );

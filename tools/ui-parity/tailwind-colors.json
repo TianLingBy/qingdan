@@ -6,7 +6,7 @@
     "apps/web/src/pages/workbench/WorkbenchPage.tsx"
   ],
   "baseline": {
-    "apps/web/src/components/ListStates.tsx": 2,
+    "apps/web/src/components/ListStates.tsx": 0,
     "apps/web/src/layouts/company-switcher.tsx": 0,
     "apps/web/src/pages/api-integration/ApiIntegrationPage.tsx": 40,
     "apps/web/src/pages/companies/CompaniesPage.tsx": 4,
@@ -24,6 +24,6 @@
     "apps/web/src/pages/settings/SessionsBlock.tsx": 14,
     "apps/web/src/pages/settings/SettingsPage.tsx": 19,
     "apps/web/src/pages/settlements/CommissionRatesPanel.tsx": 52,
-    "apps/web/src/router/router.tsx": 5
+    "apps/web/src/router/router.tsx": 0
   }
 }
