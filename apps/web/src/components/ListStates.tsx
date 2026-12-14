@@ -12,7 +12,7 @@ import { Icon, type IconName } from './icons/Icon';
  * - `ListEmpty`   → `div.st-center.st-wrap`：图标 + 标题 + 说明 + 一个主行动；
  * - `ListError`   → `div.st-center.st-wrap.st-error`：稿子固定文案 + 「重试」。
  *
- * 为什么不再自己写 Tailwind 骨架：`text-slate-400` / `bg-slate-100` 这类死色在暗色主题下
+ * 为什么不再自己写 Tailwind 骨架：调色板死色（灰色系的文字与底纹）在暗色主题下
  * 是「亮底浅字」，正是 INC-2026-11-29-01 的根因（第 4 道机器关拦的就是它）。
  *
  * 错误细节（错误码 / 请求号）不上屏占版面 —— 稿子里这块是固定文案；细节挂到容器的
