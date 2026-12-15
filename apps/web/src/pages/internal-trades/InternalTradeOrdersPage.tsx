@@ -36,6 +36,7 @@ import {
 } from '../../components/OrderDetailUI';
 import { allows, type ScopeAction } from '../../lib/access';
 import { detailIdFromLocation } from '../../lib/detail-route';
+import { formatShanghaiDate, formatShanghaiDateTimeMinute } from '../../lib/date';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState, type ListState } from '../../lib/list-state';
 import {
@@ -90,35 +91,8 @@ function errorText(error: unknown): string {
   return describeWriteError(error);
 }
 
-function formatDateTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-    date.getDate(),
-  ).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(
-    date.getMinutes(),
-  ).padStart(2, '0')}`;
-}
-
-/**
- * 列表用的日期：`2026-11-22`（到天）。
- *
- * 稿子的「日期」列只有年月日；原来这一列是 `11-19 08:57`，和稿子对不上。
- * 需要精确时间的场合（详情页头）仍用上面的 `formatDateTime`。
- */
-function formatDateOnly(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    timeZone: 'Asia/Shanghai',
-  })
-    .format(date)
-    // `zh-CN` 给 `2026/11/22`，稿子写 `2026-11-22`：差一个分隔符，肉眼很显眼。
-    .replace(/\//g, '-');
-}
+// 日期与时间统一走 `lib/date.ts` 的东八区口径：列表 `YYYY-MM-DD`、详情 `YYYY-MM-DD HH:mm`，
+// 同一个 createdAt 在列表与详情不会因为浏览器时区不同而差一天（与采购 / 销售 / 加工一致）。
 
 /**
  * 列表「商品」文案：首行商品名（超长截断、悬停看全名），多商品时补「等 N 种」。
@@ -510,7 +484,7 @@ export function DetailPanel({
             <DetailMetaDot />
             <span>经手人 {employeeLabel(order.handlerId)}</span>
             <DetailMetaDot />
-            <span>开单 {formatDateTime(order.createdAt)}</span>
+            <span>开单 {formatShanghaiDateTimeMinute(order.createdAt)}</span>
           </>
         }
         onClose={onClose}
@@ -1438,7 +1412,7 @@ export function InternalTradeOrdersPage() {
                     <StatusBadge status={order.status} />
                   </td>
                   <td>{order.handlerId ? employeeLabel(order.handlerId) : '—'}</td>
-                  <td className="mono muted">{formatDateOnly(order.createdAt)}</td>
+                  <td className="mono muted">{formatShanghaiDate(order.createdAt)}</td>
                 </tr>
               ))}
               {/*

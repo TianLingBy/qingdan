@@ -10,7 +10,7 @@ import type { RouteEntry } from '../../router/routes';
  *     避免代码改了、图上的话还停在上一版（#141 验收第 1 条：不画未落地的流程）。
  *
  * 三条自我约束：
- *   1. `done` 只写**已在 contracts 注册表里存在**的 operationId，测试会断言；
+ *   1. `done` 写**已在 contracts 注册表里存在且已挂载**的核心操作（不要求穷举全部端点），测试会断言；
  *   2. `pendingOperationIds` 只写「签名已登记、handler 还没接」的 operationId
  *      （当前是 B 单完成），同样断言存在，防止把不存在的接口名写进图里；
  *   3. `gaps` / `limits` 分开：`gaps` 是还没做的，`limits` 是**有意不做**的
@@ -91,7 +91,7 @@ const PURCHASE: FlowDocStep = {
   domains: ['purchase'],
   tone: 'sky',
   summary: '向供应商采购原料：商品明细 + 费用行，费用不得为负（D83），完成时按明细金额占比摊入批次成本。单据本身不引用批次。',
-  stock: '完成时按明细生成批次并按费用占比锁定批次价（D5），批次随即进入可用量。',
+  stock: '完成时按明细生成批次并按费用占比锁定批次价（D5），批次随即进入可用量；发货 / 到货走库存流水（D94）。',
   done: [
     'purchase.order.list.read',
     'purchase.order.create',
@@ -99,6 +99,10 @@ const PURCHASE: FlowDocStep = {
     'purchase.order.update',
     'purchase.order.cancel',
     'purchase.order.complete',
+    'purchase.order.ship',
+    'purchase.order.ship.revoke',
+    'purchase.order.receive',
+    'purchase.order.export',
   ],
   gaps: [],
 };
@@ -121,6 +125,9 @@ const PROCESSING: FlowDocStep = {
     'processing.order.cancel',
     'processing.order.print',
     'processing.order.complete',
+    'processing.order.ship',
+    'processing.order.ship.revoke',
+    'processing.order.receive',
   ],
   gaps: [],
 };
@@ -135,13 +142,14 @@ const SALES: FlowDocStep = {
   tone: 'emerald',
   summary:
     '选批次出售：成本下限取批次锁价，低于下限只如实展示、不在前端拦（D20）；收款记录内嵌本页（D24）。',
-  stock: '出库（完成）时按行内批次均分扣减可用量，并在同一事务生成 C 单草稿（D72 / D85）。',
+  stock: '出库时按行内批次均分扣减可用量，并同事务生成 C 单草稿（D72 / D85）；跳过在途直接签收时补做出库，已发货再签收不重复扣。',
   done: [
     'sales.order.list.read',
     'sales.order.create',
     'sales.order.detail.read',
     'sales.order.update',
     'sales.order.ship',
+    'sales.order.complete',
     'sales.order.cancel',
     'sales.order.print',
     'sales.order.export',
@@ -213,7 +221,7 @@ const INTERNAL_TRADE: FlowDocStep = {
   domains: ['internal_trade'],
   tone: 'indigo',
   summary: '集团内公司间调货：发出公司与接收公司双边记录，成本按约定归集。',
-  stock: '不动本公司库存；发出 / 接收后在途批次按 D22 / D31 记占用，签收后转司。',
+  stock: '发出记在途占用；收货时原批在途与入库同减（可用余量不变），并为接收公司新建拆批批次（D22 / D31 / D112）。',
   done: [
     'internal_trade.order.list.read',
     'internal_trade.order.create',
@@ -221,6 +229,7 @@ const INTERNAL_TRADE: FlowDocStep = {
     'internal_trade.order.update',
     'internal_trade.order.cancel',
     'internal_trade.order.dispatch',
+    'internal_trade.order.dispatch_revoke',
     'internal_trade.order.receive',
   ],
   gaps: [],
@@ -235,8 +244,8 @@ const CUSTOMER_RETURN: FlowDocStep = {
   routeId: 'reversals',
   domains: ['customer_return'],
   tone: 'rose',
-  summary: '客户退货退款：只追加金额记录，不改历史行（D40）；录入走后端岗位校验（D47）。',
-  stock: '不动库存，只退钱。',
+  summary: '客户退货：只追加金额记录，不改历史行（D40）；「退货退款」完成时按批次回补库存，纯退款不动库存。',
+  stock: '仅「退货退款」按行回补批次数量；纯退款不动库存。',
   done: [
     'customer_return.list.read',
     'customer_return.create',
@@ -255,8 +264,8 @@ const SUPPLIER_RETURN: FlowDocStep = {
   routeId: 'reversals',
   domains: ['supplier_return'],
   tone: 'orange',
-  summary: '退回供应商并收回货款：只做退钱，没有抵下次货款、换货补发（F4c）。',
-  stock: '不动库存，只退钱。',
+  summary: '退回供应商并收回货款：完成时按批次扣减库存并释放占用；不支持抵下次货款、换货补发（F4c）。',
+  stock: '完成时扣减批次数量（释放占用并写库存流水），不新增采购入库。',
   done: [
     'supplier_return.list.read',
     'supplier_return.create',
@@ -277,13 +286,14 @@ const STOCKTAKE: FlowDocStep = {
   domains: ['stocktake_page', 'stocktake'],
   tone: 'teal',
   summary: '盘盈 / 盘亏单录入，审批后调批次数量；已批准 / 已驳回都是终态（D71）。',
-  stock: '调整批次入库量并追加冲正流水，历史行不改不删；与 E 单完成共用同一个库存写入服务（D67 / D70）。',
+  stock: '审批后按盘盈 / 盘亏差额调整批次数量并追加冲正流水，历史行不改不删；与 E 单出库共用同一个库存写入服务（D67 / D70）。',
   done: [
     'stocktake.list.read',
     'stocktake.increase.create',
     'stocktake.decrease.create',
     'stocktake.detail.read',
     'stocktake.approve',
+    'stocktake.reject',
   ],
   gaps: [],
 };

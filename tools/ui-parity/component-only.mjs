@@ -190,7 +190,7 @@ function main() {
   }
 
   // 棘轮：存量记进 baseline，只许降；新文件默认额度 0（= 一次都不许手写零件）。
-  let baseline = {};
+  let baseline;
   try {
     baseline = JSON.parse(readFileSync(BASELINE, 'utf8')).files ?? {};
   } catch {

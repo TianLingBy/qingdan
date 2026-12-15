@@ -949,7 +949,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
                 <Card>
                   <CardHeader title="当前范围" hint="服务端已校验客户、获准公司与本次选择" />
                   <p>
-                    客户：<b>{selection.tenantName}</b>　公司：<b>{selection.companyName}</b>
+                    客户：<b>{selection.tenantName}</b> 公司：<b>{selection.companyName}</b>
                   </p>
                   <div className="toolbar">
                     <Button variant="sm" disabled={selecting !== null} onClick={refreshCurrent}>
@@ -1049,7 +1049,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
                   ) : (
                     <>
                       <p>
-                        单号：<Mono>{detail.number}</Mono>　状态：
+                        单号：<Mono>{detail.number}</Mono> 状态：
                         <Status kind="idle">{detail.status}</Status>
                       </p>
                       <Table

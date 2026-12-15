@@ -50,7 +50,8 @@ ws.onmessage = (event) => {
   if (msg.id && pending.has(msg.id)) {
     const entry = pending.get(msg.id);
     pending.delete(msg.id);
-    msg.error ? entry.reject(new Error(JSON.stringify(msg.error))) : entry.resolve(msg.result);
+    if (msg.error) entry.reject(new Error(JSON.stringify(msg.error)));
+    else entry.resolve(msg.result);
   }
 };
 function send(method, params = {}) {

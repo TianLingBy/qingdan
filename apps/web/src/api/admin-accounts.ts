@@ -1,12 +1,15 @@
-import { createMockAdminAccountsApi } from './admin-accounts.mock';
+import { ApiClient, apiClient } from './client';
 
 /**
- * 管理员账号（开发者控制台）API —— **前端先行，后端尚无端点**（见 docs/design-admin-accounts.md）。
+ * 管理员账号（开发者控制台）API。
  *
- * 2026-12-08 用户拍板：先用 mock 把页面做出来，后端端点落地后只换本文件末尾的实现，
- * 页面与类型不动。接口形状按本仓惯例预留：列表分页、写操作带 `version`（将来走 If-Match）。
+ * 走真实契约端点（`packages/contracts/src/admin-accounts.ts`）：
+ * - `GET   /api/v1/admin-accounts`        列表（游标分页；手机号由服务端脱敏）
+ * - `POST  /api/v1/admin-accounts`        新建（新账号默认只读）
+ * - `PATCH /api/v1/admin-accounts/{id}`   启停（强 ETag：`If-Match: "<version>"`）
  *
- * ⚠️ 原型：当前数据只存在浏览器内存里，刷新即丢，**不能上生产**。
+ * 这三条使用**独立开发者会话**鉴权（`admin_session`），与员工会话互斥；
+ * 调用方必须先通过 `/developer/auth/me` 确认开发者身份。
  */
 
 export type AdminAccountStatus = 'active' | 'disabled';
@@ -14,6 +17,7 @@ export type AdminAccountStatus = 'active' | 'disabled';
 export interface AdminAccount {
   readonly id: string;
   readonly name: string;
+  /** 服务端返回的脱敏手机号（`138****0001`），不是明文。 */
   readonly phone: string;
   readonly status: AdminAccountStatus;
   readonly createdAt: string;
@@ -26,20 +30,49 @@ export interface AdminAccountCreateInput {
 }
 
 export interface AdminAccountPage {
-  readonly items: AdminAccount[];
+  readonly items: readonly AdminAccount[];
   readonly nextCursor: string | null;
 }
 
+export interface AdminAccountListQuery {
+  readonly cursor?: string | null;
+  readonly limit?: number;
+}
+
 export interface AdminAccountsApi {
-  list(): Promise<AdminAccountPage>;
+  list(query?: AdminAccountListQuery): Promise<AdminAccountPage>;
   create(input: AdminAccountCreateInput): Promise<AdminAccount>;
-  /** 启用 / 停用；`version` 对不上时抛 409（与后端 If-Match 语义一致）。 */
+  /** 启用 / 停用；`version` 拼进 If-Match，对不上时后端回 409。 */
   setStatus(id: string, status: AdminAccountStatus, version: number): Promise<AdminAccount>;
 }
 
 export const adminAccountKeys = {
   list: ['developer', 'admin-accounts'] as const,
+  /** 开发者的独立身份查询键：与员工 `authKeys.me` 分开，避免串用两套会话。 */
+  me: ['developer', 'auth', 'me'] as const,
 };
 
-// TODO(后端端点落地后)：换成基于 ApiClient 的真实实现。
-export const adminAccountsApi: AdminAccountsApi = createMockAdminAccountsApi();
+export function createAdminAccountsApi(client: ApiClient = apiClient): AdminAccountsApi {
+  return {
+    list(query: AdminAccountListQuery = {}) {
+      return client.get<AdminAccountPage>('/admin-accounts', {
+        query: {
+          cursor: query.cursor ?? undefined,
+          limit: query.limit,
+        },
+      });
+    },
+    create(input: AdminAccountCreateInput) {
+      return client.post<AdminAccount>('/admin-accounts', input);
+    },
+    setStatus(id: string, status: AdminAccountStatus, version: number) {
+      return client.patch<AdminAccount>(
+        `/admin-accounts/${encodeURIComponent(id)}`,
+        { status },
+        { headers: { 'If-Match': `"${version}"` } },
+      );
+    },
+  };
+}
+
+export const adminAccountsApi: AdminAccountsApi = createAdminAccountsApi();

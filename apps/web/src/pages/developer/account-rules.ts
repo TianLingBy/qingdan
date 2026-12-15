@@ -32,8 +32,9 @@ export function validateAccountForm(
 
   if (phone.length === 0) errors.phone = '请填写手机号';
   else if (!PHONE_PATTERN.test(phone)) errors.phone = '手机号应为 11 位数字';
-  else if (existing.some((row) => row.phone === phone)) errors.phone = '该手机号已有账号';
-
+  // 列表接口回的是脱敏手机号（138****0001），无法与输入直接比对；
+  // 只有拿到未脱敏号码（测试 / 历史数据）时才在前端提示，真实重复由后端 409 兜底。
+  else if (existing.some((row) => !row.phone.includes('*') && row.phone === phone)) errors.phone = '该手机号已有账号';
   return errors;
 }
 

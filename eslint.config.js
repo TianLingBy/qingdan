@@ -1,4 +1,4 @@
-﻿import js from '@eslint/js';
+import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 /**
@@ -31,9 +31,47 @@ export default tseslint.config(
     rules: { 'no-restricted-imports': crossModuleBan },
   },
   {
-    // tools/ 下是独立 Node 脚本（不参与 tsconfig），需要显式声明所用全局。
-    files: ['tools/**/*.mjs', 'tools/**/*.js'],
-    languageOptions: { globals: { console: 'readonly', process: 'readonly' } },
+    // tools/ 与 tests/ 下是独立 Node / 浏览器脚本（不参与 tsconfig），需要显式声明所用全局。
+    // 浏览器侧的名字来自 ui-parity 通过 page.evaluate 注入的函数体与无头浏览器探针。
+    files: ['tools/**/*.{js,mjs,cjs}', 'tests/**/*.{js,mjs,cjs}'],
+    languageOptions: {
+      globals: {
+        console: 'readonly',
+        process: 'readonly',
+        Buffer: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
+        setInterval: 'readonly',
+        clearInterval: 'readonly',
+        fetch: 'readonly',
+        URL: 'readonly',
+        URLSearchParams: 'readonly',
+        AbortController: 'readonly',
+        AbortSignal: 'readonly',
+        Headers: 'readonly',
+        Request: 'readonly',
+        Response: 'readonly',
+        Blob: 'readonly',
+        File: 'readonly',
+        FormData: 'readonly',
+        Event: 'readonly',
+        CustomEvent: 'readonly',
+        PageTransitionEvent: 'readonly',
+        WebSocket: 'readonly',
+        window: 'readonly',
+        document: 'readonly',
+        navigator: 'readonly',
+        location: 'readonly',
+        history: 'readonly',
+        localStorage: 'readonly',
+        getComputedStyle: 'readonly',
+        requestAnimationFrame: 'readonly',
+        Image: 'readonly',
+        HTMLElement: 'readonly',
+        innerWidth: 'readonly',
+        innerHeight: 'readonly',
+      },
+    },
   },
   {
     rules: {

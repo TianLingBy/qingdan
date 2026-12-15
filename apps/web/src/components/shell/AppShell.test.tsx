@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { resolveSidebarCompanyName } from '../../layouts/AppLayout';
+import { resolveCompanySwitchLabel } from '../../layouts/company-switcher';
 import { AccountMenu } from './AppShell';
 
 describe('AppShell 账号菜单与退出登录（F2）', () => {
@@ -32,7 +32,7 @@ describe('AppShell 账号菜单与退出登录（F2）', () => {
   });
 });
 
-describe('AppLayout 侧栏当前公司展示（F9）', () => {
+describe('侧栏公司切换文案（F9）', () => {
   const labels: Record<string, string> = {
     c1: '华南分公司（0001）',
     c2: '华东分公司（0002）',
@@ -40,11 +40,12 @@ describe('AppLayout 侧栏当前公司展示（F9）', () => {
   const labelOf = (id: string) => labels[id] ?? id;
 
   it('选中具体公司时显示对应公司，而不是写死 companyIds[0]', () => {
-    expect(resolveSidebarCompanyName(['c1', 'c2'], 'c2', labelOf)).toBe('华东分公司（0002）');
+    expect(resolveCompanySwitchLabel(['c1', 'c2'], 'c2', labelOf)).toBe('华东分公司（0002）');
   });
 
   it('未选具体公司（全部公司）且有多家公司时显示「全部公司」，只有一家时显示那一家', () => {
-    expect(resolveSidebarCompanyName(['c1', 'c2'], '', labelOf)).toBe('全部公司');
-    expect(resolveSidebarCompanyName(['c1'], '', labelOf)).toBe('华南分公司（0001）');
+    expect(resolveCompanySwitchLabel(['c1', 'c2'], '', labelOf)).toBe('全部公司');
+    expect(resolveCompanySwitchLabel(['c1', 'c2'], '', labelOf, '全部公司（2 家）')).toBe('全部公司（2 家）');
+    expect(resolveCompanySwitchLabel(['c1'], '', labelOf)).toBe('华南分公司（0001）');
   });
 });

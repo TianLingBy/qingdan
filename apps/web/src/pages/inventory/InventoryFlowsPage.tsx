@@ -219,8 +219,16 @@ export function sourceDocLabel(
     : `${type}-${shortId(sourceDocId)}`;
 }
 
+/**
+ * 与服务端 `csv.ts` 同规则的公式注入防护：
+ * Excel / WPS 会把以 `= + - @` 或制表 / 回车开头的单元格当公式执行，
+ * 经手人姓名、商品单位等都是用户可控文本，导出前必须先加单引号再做引号转义。
+ */
+const CSV_FORMULA_PREFIX = /^[=+\-@\t\r]/;
+
 function csvCell(value: string): string {
-  return `"${value.replaceAll('"', '""')}"`;
+  const safe = CSV_FORMULA_PREFIX.test(value) ? `'${value}` : value;
+  return `"${safe.replaceAll('"', '""')}"`;
 }
 
 export function inventoryFlowsCsv(

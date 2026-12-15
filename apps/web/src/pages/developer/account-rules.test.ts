@@ -1,7 +1,28 @@
-import { describe, expect, it } from 'vitest';
-import { createMockAdminAccountsApi } from '../../api/admin-accounts.mock';
-import { ApiError } from '../../api/client';
+import { describe, expect, it, vi } from 'vitest';
+import { createAdminAccountsApi } from '../../api/admin-accounts';
+import { ApiClient } from '../../api/client';
 import { hasErrors, maskPhone, normalizeAccountForm, validateAccountForm } from './account-rules';
+
+function jsonResponse(value: unknown, status = 200): Response {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { 'content-type': 'application/json', 'x-request-id': 'req-test' },
+  });
+}
+
+function makeApi() {
+  const fetchImpl = vi.fn(async (_url?: unknown, _init?: RequestInit) =>
+    jsonResponse({ items: [], nextCursor: null }),
+  );
+  const api = createAdminAccountsApi(
+    new ApiClient({
+      baseUrl: '/api/v1',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      newRequestId: () => 'req-test',
+    }),
+  );
+  return { api, fetchImpl };
+}
 
 describe('validateAccountForm', () => {
   it('合法输入没有错误', () => {
@@ -21,6 +42,12 @@ describe('validateAccountForm', () => {
     ).toBe('该手机号已有账号');
   });
 
+  it('服务端脱敏手机号不参与前端重复判断（交给后端 409 兜底）', () => {
+    expect(
+      validateAccountForm({ name: '张三', phone: '13800000001' }, [{ phone: '138****0001' }]).phone,
+    ).toBeUndefined();
+  });
+
   it('规整输入：姓名去空白，手机号去 +86 和空格', () => {
     expect(normalizeAccountForm({ name: ' 李四 ', phone: '+86 138-0000-0003' })).toEqual({
       name: '李四',
@@ -32,26 +59,27 @@ describe('validateAccountForm', () => {
     expect(hasErrors({})).toBe(false);
     expect(hasErrors({ name: 'x' })).toBe(true);
     expect(maskPhone('13800000001')).toBe('138****0001');
+    expect(maskPhone('138****0001')).toBe('138****0001');
   });
 });
 
-describe('admin-accounts mock', () => {
-  it('新建、停用，版本号递增', async () => {
-    const api = createMockAdminAccountsApi([]);
-    const created = await api.create({ name: '张三', phone: '13800000002' });
-    expect(created.status).toBe('active');
-    const disabled = await api.setStatus(created.id, 'disabled', created.version);
-    expect(disabled).toMatchObject({ status: 'disabled', version: created.version + 1 });
-    expect((await api.list()).items).toHaveLength(1);
-  });
+describe('admin-accounts 真接口（独立开发者会话）', () => {
+  it('列表 / 新建 / 启停打真实契约路径，启停带强 ETag', async () => {
+    const { api, fetchImpl } = makeApi();
 
-  it('手机号重复、版本号过期都回 409', async () => {
-    const api = createMockAdminAccountsApi([]);
-    const created = await api.create({ name: '张三', phone: '13800000002' });
-    await expect(api.create({ name: '李四', phone: '13800000002' })).rejects.toMatchObject({ status: 409 });
-    await api.setStatus(created.id, 'disabled', created.version);
-    const stale = api.setStatus(created.id, 'active', created.version);
-    await expect(stale).rejects.toBeInstanceOf(ApiError);
-    await expect(stale).rejects.toMatchObject({ status: 409 });
+    await api.list({ limit: 100 });
+    await api.create({ name: '张三', phone: '13800000002' });
+    await api.setStatus('a1', 'disabled', 3);
+
+    const calls = fetchImpl.mock.calls as unknown as [string, RequestInit][];
+    expect(calls[0]?.[0]).toBe('/api/v1/admin-accounts?limit=100');
+    expect(calls[0]?.[1]?.method).toBe('GET');
+    expect(calls[1]?.[0]).toBe('/api/v1/admin-accounts');
+    expect(calls[1]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(calls[1]?.[1]?.body))).toEqual({ name: '张三', phone: '13800000002' });
+    expect(calls[2]?.[0]).toBe('/api/v1/admin-accounts/a1');
+    expect(calls[2]?.[1]?.method).toBe('PATCH');
+    expect(new Headers(calls[2]?.[1]?.headers).get('If-Match')).toBe('"3"');
+    expect(JSON.parse(String(calls[2]?.[1]?.body))).toEqual({ status: 'disabled' });
   });
 });

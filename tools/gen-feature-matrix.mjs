@@ -124,7 +124,7 @@ const PAGE_HINT = [
   [/billing\/subscription/, '设置中心 → 订阅套餐（推测）'],
   [/employees\/me\/phone/, '设置中心 → 我的账号 → 换手机号（推测）']
 ];
-const hintOf = (core) => (PAGE_HINT.find(([re]) => re.test(core)) || [, '未定'])[1];
+const hintOf = (core) => (PAGE_HINT.find(([re]) => re.test(core)) || [null, '未定'])[1];
 
 const md = [];
 md.push('# 后端功能表（给前端）');

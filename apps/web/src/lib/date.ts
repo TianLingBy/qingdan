@@ -42,6 +42,14 @@ export function formatShanghaiDateTime(value: string | Date): string {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
 }
 
+/** 将 UTC ISO 或 Date 格式化为东八区 `YYYY-MM-DD HH:mm`（不带秒的详情时间）。 */
+export function formatShanghaiDateTimeMinute(value: string | Date): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return typeof value === 'string' ? value : '';
+  const parts = partsMap(shanghaiDateTimeFormatter, date);
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+}
+
 /** 将 UTC ISO 或 Date 格式化为东八区 `MM-DD HH:mm`（稿子表格的紧凑时间列）。 */
 export function formatShanghaiMonthDayTime(value: string | Date): string {
   const date = value instanceof Date ? value : new Date(value);

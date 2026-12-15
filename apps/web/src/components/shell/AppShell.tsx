@@ -19,7 +19,6 @@ export interface AppShellProps {
   readonly routes: readonly RouteSpec[];
   readonly currentPath: string;
   readonly breadcrumb: readonly string[];
-  readonly companyName: string;
   readonly meName: string;
   readonly meDesc: string;
   readonly meInitial: string;
@@ -113,7 +112,6 @@ export function AppShell({
   routes,
   currentPath,
   breadcrumb,
-  companyName,
   meName,
   meDesc,
   meInitial,
@@ -148,7 +146,6 @@ export function AppShell({
             <i>v3.0</i>
           </div>
           {companySwitcher}
-          <span className="sb-company" title={companyName}>{companyName}</span>
         </div>
         <SidebarNav routes={routes} currentPath={currentPath} onNavigate={() => setMenuOpen(false)} />
         <div className="sb-foot">

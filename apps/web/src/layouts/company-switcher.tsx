@@ -3,11 +3,16 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { ApiError } from '../api/client';
+import { CompanySwitch } from '../ui';
 import { platformAdminApi } from '../api/platform-admin';
 import {
   buildCompanyNameMap,
@@ -140,17 +145,77 @@ export function useCompanyDirectory(): CompanyDirectoryView {
   };
 }
 
-/* ------------------------------ 下拉组件 ------------------------------ */
+/* ------------------------------ 公司切换器 ------------------------------ */
 
 /**
- * 顶栏公司下拉的样式：直接用稿子的 `.sel`（`border: 1px solid var(--line)` / `background: var(--surface)`）。
+ * 侧栏公司切换器（照稿子 `.sb-head > .co` 实现）。
  *
- * 原来是 Tailwind 调色板死色（slate 系列的边框 / 底色 / 文字）——暗色模式下这三处不会跟着令牌变，
- * 顶栏会一直是亮的（INC-2026-11-29-01 同一类问题）。
- * 宽度仍用内联 style，因为稿子的公司切换器在侧栏（`.co`），没有这个顶栏下拉。
+ * 为什么不用原生 <select>：
+ * - 稿子左上角是一个整宽的 `.co` 盒子（建筑图标 + 公司名（码）+ 箭头）；
+ *   原来的 select + 盒外 `.sb-company` 文本会把「（0001）」挤到框外并换行；
+ * - 现在名称 / 公司码 / 「N 家」全部在盒内，超长省略号；菜单复用稿子 `.pop`，
+ *   与库存三页外壳（V30InventoryShell）同一套交互与观感。
  */
-const SELECT_CLASS = 'sel';
-const SELECT_STYLE = { maxWidth: '9.5rem' } as const;
+
+/** 当前应显示的公司文案：选中某公司 → 公司名（码）；单公司 → 该公司；多公司未选 → 全部公司（N 家）。 */
+export function resolveCompanySwitchLabel(
+  companyIds: readonly string[],
+  activeCompanyId: string,
+  labelOf: (id: string) => string,
+  allCompaniesLabel = '全部公司',
+): string {
+  const resolvedId = companyIds.includes(activeCompanyId) ? activeCompanyId : '';
+  if (resolvedId !== '') return labelOf(resolvedId);
+  if (companyIds.length === 1) return labelOf(companyIds[0]!);
+  return allCompaniesLabel;
+}
+
+export interface CompanySwitchMenuProps {
+  readonly companyIds: readonly string[];
+  readonly directory: CompanyDirectoryView;
+  readonly selectedId: string;
+  readonly onSelect: (id: string) => void;
+}
+
+/** 菜单内容（独立导出，SSR 单测可直接断言选项与选中态）。 */
+export function CompanySwitchMenu({ companyIds, directory, selectedId, onSelect }: CompanySwitchMenuProps) {
+  // 单公司时「全部公司」与那一家等价：选中态落在公司行，避免按钮显示公司名、
+  // 菜单却把「全部公司」打勾的口径错位。
+  const effectiveSelected =
+    selectedId === '' && companyIds.length === 1 ? companyIds[0]! : selectedId;
+
+  return (
+    <>
+      <button
+        type="button"
+        role="option"
+        aria-selected={effectiveSelected === ''}
+        className={effectiveSelected === '' ? 'on' : undefined}
+        onClick={() => onSelect('')}
+      >
+        <div>
+          <b>全部公司</b>
+          <small>{companyIds.length} 家可见公司</small>
+        </div>
+      </button>
+      {companyIds.map((id) => (
+        <button
+          key={id}
+          type="button"
+          role="option"
+          aria-selected={effectiveSelected === id}
+          className={effectiveSelected === id ? 'on' : undefined}
+          onClick={() => onSelect(id)}
+        >
+          <div>
+            <b>{directory.label(id)}</b>
+            <small>{effectiveSelected === id ? '当前选择' : '按该公司筛选'}</small>
+          </div>
+        </button>
+      ))}
+    </>
+  );
+}
 
 export interface CompanySwitcherProps {
   /** 授权公司集合（来自 `/auth/me` 的 `companyIds`），不是整册公司目录。 */
@@ -162,48 +227,115 @@ export interface CompanySwitcherProps {
 }
 
 /**
- * 顶栏公司下拉：选项 = 「全部公司」+ 每个授权公司，默认「全部公司」。
+ * 侧栏公司切换：选项 = 「全部公司」+ 每个授权公司，默认「全部公司」。
  * 选中只写 `useActiveCompany()`，不改任何权限；请求失败/无授权时禁用降级。
  */
 export function CompanySwitcher({ companyIds, directory, allCompaniesLabel }: CompanySwitcherProps) {
   const { companyId, setCompanyId } = useActiveCompany();
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState({ top: 104, left: 16, width: 216 });
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
 
   // 会话里可能残留上一个账号的选择：不在当前授权集合里就退回「全部公司」。
   const selectedId = companyIds.includes(companyId) ? companyId : '';
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && anchorRef.current?.contains(target)) return;
+      if (target && popRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [open]);
+
   if (directory.failed) {
     return (
-      <select aria-label="公司切换" disabled title="公司列表读取失败" className={SELECT_CLASS}
-      style={SELECT_STYLE}>
-        <option>公司列表读取失败</option>
-      </select>
+      <div ref={anchorRef}>
+        <CompanySwitch name="公司列表读取失败" disabled title="公司列表读取失败" />
+      </div>
     );
   }
 
   if (companyIds.length === 0) {
     return (
-      <select aria-label="公司切换" disabled className={SELECT_CLASS}
-      style={SELECT_STYLE}>
-        <option>{allCompaniesLabel}</option>
-      </select>
+      <div ref={anchorRef}>
+        <CompanySwitch name={allCompaniesLabel} disabled title="当前账号未授权任何公司" />
+      </div>
     );
   }
 
+  const label = resolveCompanySwitchLabel(
+    companyIds,
+    selectedId,
+    directory.label,
+    allCompaniesLabel,
+  );
+
+  const toggle = () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const rect = anchorRef.current?.querySelector('button')?.getBoundingClientRect();
+    if (rect) {
+      setPos({ top: rect.bottom + 6, left: rect.left, width: Math.max(216, rect.width) });
+    }
+    setOpen(true);
+  };
+
+  const choose = (id: string) => {
+    setCompanyId(id);
+    setOpen(false);
+  };
+
+  // 弹层位置用 CSS 变量注入（只透传 --*，不写死颜色/尺寸）；对象在 JSX 外构造以通过 component-only 关。
+  const popStyle = {
+    '--top': `${pos.top}px`,
+    '--left': `${pos.left}px`,
+    '--w': `${pos.width}px`,
+  } as CSSProperties;
+
   return (
-    <select
-      aria-label="公司切换"
-      value={selectedId}
-      onChange={(event) => setCompanyId(event.target.value)}
-      title="页面级筛选：仅展示授权公司，选择不会改变权限范围"
-      className={SELECT_CLASS}
-      style={SELECT_STYLE}
-    >
-      <option value="">{allCompaniesLabel}</option>
-      {companyIds.map((id) => (
-        <option key={id} value={id}>
-          {directory.label(id)}
-        </option>
-      ))}
-    </select>
+    <>
+      <div ref={anchorRef}>
+        <CompanySwitch
+          name={label}
+          expanded={open}
+          title={`切换公司（当前：${label}）`}
+          onClick={toggle}
+        />
+      </div>
+      {open && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={popRef}
+              className="pop co-pop"
+              role="listbox"
+              aria-label="切换公司"
+              style={popStyle}
+            >
+              <h6>切换公司</h6>
+              <CompanySwitchMenu
+                companyIds={companyIds}
+                directory={directory}
+                selectedId={selectedId}
+                onSelect={choose}
+              />
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
   );
 }

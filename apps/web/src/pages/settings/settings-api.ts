@@ -1,5 +1,7 @@
 import type {
   SettingsOverview,
+  SettingsPhoneChangeRequestResult,
+  SettingsPhoneChangeResult,
   SettingsSessionList,
   SettingsSessionRevokeResult,
 } from '@qingdan/contracts';
@@ -49,6 +51,19 @@ export function createSettingsApi(client: ApiClient = apiClient) {
      */
     revokeSession: (id: string) =>
       client.delete<SettingsSessionRevokeResult>(`/employees/me/sessions/${id}`),
+
+    /**
+     * 换手机号 · 申请：向后端提交新手机号，服务端向新号发 6 位验证码。
+     * 同号 60 秒一条、24 小时最多 10 条；AI 凭证禁止调用（这里只由页面人工触发）。
+     */
+    requestPhoneChange: (phone: string) =>
+      client.post<SettingsPhoneChangeRequestResult>('/employees/me/phone/request', { phone }),
+
+    /**
+     * 换手机号 · 确认：码一次性；成功后改手机号并吊销本人全部会话（需重新登录）。
+     */
+    confirmPhoneChange: (code: string) =>
+      client.post<SettingsPhoneChangeResult>('/employees/me/phone/confirm', { code }),
   };
 }
 

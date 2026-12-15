@@ -138,7 +138,7 @@ const patchName = (id, name, version) =>
         headers: { 'Content-Type': 'application/json', 'If-Match': `"${ifMatch}"` },
         body: JSON.stringify({ name: nextName }),
       });
-      let body = null;
+      let body;
       try {
         body = await res.json();
       } catch {

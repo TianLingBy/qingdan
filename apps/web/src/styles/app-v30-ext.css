@@ -1820,3 +1820,9 @@ a.node,
 .flowdoc-table td:last-child {
   white-space: nowrap;
 }
+
+/* 侧栏公司切换（CompanySwitcher）：整块 .co 盒子里放「公司名（码）」，
+   弹层沿用稿子 .pop，位置用 CSS 变量从按钮 rect 注入（固定定位，避开 .sb 的 overflow:hidden）。 */
+.co:disabled{opacity:.55;cursor:not-allowed}
+.co-pop{position:fixed;top:var(--top,104px);left:var(--left,16px);width:var(--w,216px);min-width:0;z-index:70}
+@media (max-width:900px){.co-pop{max-width:calc(100vw - 24px)}}
