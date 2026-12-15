@@ -107,7 +107,8 @@ describe('三种状态', () => {
     const html = view(undefined, { loading: true });
     expect(html).not.toContain('当前身份没有任何单据权限');
     expect(html).not.toContain('href="/sales-orders"');
-    expect(html).toContain('animate-pulse');
+    // 骨架改用稿子的 `.sk`（`animate-pulse` 是旧的自拼 Tailwind 骨架，全套 v3.0 已不用）
+    expect(html).toContain('class="sk"');
   });
 
   it('身份读取失败时给可重试提示，并说明入口可用性暂不可判', () => {

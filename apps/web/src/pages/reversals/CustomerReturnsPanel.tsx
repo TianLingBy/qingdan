@@ -60,6 +60,7 @@ import {
   ReversalListCard,
   TableSkeleton,
 } from './reversals-ui';
+import { Toolbar } from '../../ui';
 import { BatchPager } from '../../components/ListPager';
 import {
   DetailHead,
@@ -262,9 +263,9 @@ export function CustomerReturnsPanel({
         R 单本身不改 E 单。冲正单据只追加，不可改、不可删（D47）。
       </BasisNote>
 
-      {/* 筛选条走 v3.0 `.toolbar`：控件直接摆在一条线上，标签交给 `aria-label`，
+      {/* 筛选条走 v3.0 `.tools`：控件直接摆在一条线上，标签交给 `aria-label`，
           和销售 E / 采购 A 的筛选条同一套版式（下拉带无标签时不能省 aria-label）。 */}
-      <div className="toolbar">
+      <Toolbar>
         {companyIds.length > 1 ? (
           <select
             value={companyId}
@@ -309,7 +310,7 @@ export function CustomerReturnsPanel({
         >
           {formOpen ? '收起开单' : '登记客户退货'}
         </button>
-      </div>
+      </Toolbar>
 
       {formOpen ? (
         <section className="form-card">

@@ -3,6 +3,23 @@ import { useEffect, useState } from 'react';
 import { ACTIONS, DOCUMENT_TYPES, DOMAINS, type SettingsOverview } from '@qingdan/contracts';
 import { ApiError } from '../../api/client';
 import { applyAccent, applyTheme, readStoredAccent, readStoredMode, subscribeTheme, DEFAULT_ACCENT, type AccentKey, type ThemeMode } from '../../lib/theme';
+import {
+  Button,
+  Card,
+  CardHeader,
+  ChipGroup,
+  LoadingState,
+  Mono,
+  PageHeader,
+  Seg,
+  StateBlock,
+  StateCenter,
+  Status,
+  SubActions,
+  Table,
+  Tag,
+  type Column,
+} from '../../ui';
 import { SessionsBlock } from './SessionsBlock';
 import { settingsApi } from './settings-api';
 
@@ -17,12 +34,20 @@ import { settingsApi } from './settings-api';
  *   自己管四态（见 `SessionsBlock.tsx`）—— 它拉失败不该把整页五块正文一起打掉；
  * - 「我」的一切只作用于本人：路径写死不带任何员工 id，服务端从会话取身份。
  *
- * 四态用 v0.13 的 CSS 驱动写法（`data-state` + `st-block`），不写 `{!data && <Skeleton/>}`。
- * 理由见 `apps/web/src/styles/README.md:50-116`：条件渲染会让状态块频繁挂载卸载，
+ * 视觉口径（2026-12-15）：整页照稿子 `PG.settings` —— 页面 `section.page-body` 只有
+ * `.ph` 与 `#dyn` 两子节点；`#dyn` 里 `.st-block.st-filled` 内是 `sets-wrap > sets`，
+ * 卡片一律 `card + card-h`，行用 `.set`，强调色用 `.sw`，主题用 `Seg`。
+ * 六个业务块是内容差异（稿子的设置页只有外观 / 列表与导航 / 数据三张演示卡），
+ * 但外壳与行样式与稿子同源，不在页面里自拼 Tailwind。「恢复默认设置」按稿子
+ * 放进独立的「数据」卡，接在「外观」后面；外观卡只留主题与强调色两行。
+ *
+ * 四态常驻 DOM（`StateBlock` 带 data-state + st-block），不写 `{!data && <Skeleton/>}`。
+ * 理由是 `apps/web/src/styles/README.md:50-116`：条件渲染会让状态块频繁挂载卸载，
  * 且绕开设计稿给状态块的背景与间距。
  *
  * **不存在 empty 态**：请求成功时 `tenant` 与 `me` 一定有值（后端没有就抛
- * `UNAUTHENTICATED`）。所以这里没有「暂无数据」分支 —— 写了就是永远走不到的死代码。
+ * `UNAUTHENTICATED`）。所以 empty 分支只是给 `StateBlock` 一个与稿子同形的占位，
+ * 实际走不到。
  */
 
 /** 403 是一个正常的业务分支，不是异常：后端用 403 表达「没有 company.read」。 */
@@ -32,17 +57,23 @@ function isForbidden(error: unknown): boolean {
 
 /** 强调色四档：key 与 theme.ts 的 AccentKey、CSS 的 html[data-accent=…] 一一对应。 */
 const ACCENT_OPTIONS: readonly { readonly key: AccentKey; readonly hex: string; readonly label: string }[] = [
-  { key: 'orange', hex: '#dc4a26', label: '橙（默认）' },
-  { key: 'blue', hex: '#2f5bd8', label: '蓝' },
-  { key: 'green', hex: '#12805c', label: '绿' },
-  { key: 'violet', hex: '#6d4fd1', label: '紫' },
+  { key: 'orange', hex: '#dc4a26', label: '朱砂' },
+  { key: 'blue', hex: '#2f5bd8', label: '靛青' },
+  { key: 'green', hex: '#12805c', label: '松绿' },
+  { key: 'violet', hex: '#6d4fd1', label: '藤紫' },
+];
+
+const THEME_OPTIONS: readonly { readonly value: string; readonly label: string }[] = [
+  { value: 'system', label: '跟随系统' },
+  { value: 'light', label: '亮色' },
+  { value: 'dark', label: '暗色' },
 ];
 
 export function SettingsPage() {
   const query = useQuery({
     queryKey: ['settings', 'overview'],
     queryFn: settingsApi.overview,
-    // 设置中心没有时效性，来回切页不必反复拉
+    // 设置中心没有时效性，来回切页不必反复拉。
     staleTime: 60_000,
   });
 
@@ -52,112 +83,142 @@ export function SettingsPage() {
 
   useEffect(() => subscribeTheme(() => setThemeMode(readStoredMode())), []);
 
-  const themeOptions: ReadonlyArray<readonly [ThemeMode, string]> = [
-    ['system', '跟随系统'],
-    ['light', '亮色'],
-    ['dark', '暗色'],
-  ];
+  /** 外观偏好回默认：主题 + 强调色一起（副标题承诺的是「清除本机保存的外观偏好」）。 */
+  const resetAppearance = () => {
+    setThemeMode('system');
+    applyTheme('system');
+    applyAccent(DEFAULT_ACCENT);
+    setAccent(DEFAULT_ACCENT);
+  };
 
   return (
-    <section className="space-y-4">
-      <div className="ph">
-        <div>
-          <h1>设置中心</h1>
-          <p>管理「这份界面本身」。改动即时生效并保存在本机浏览器。</p>
-        </div>
-      </div>
+    <section className="page-body">
+      <PageHeader
+        title="设置中心"
+        subtitle="管理「这份界面本身」。改动即时生效并保存在本机浏览器。"
+      />
 
-      <div className="sets-wrap">
-        <div className="sets">
-          <div className="card">
-            <div className="card-h">
-              <h3>外观</h3>
-            </div>
-            <div className="set">
-              <div>
-                <b>主题</b>
-                <small>跟随系统，或固定亮 / 暗</small>
-              </div>
-              <div className="seg">
-                {themeOptions.map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className={themeMode === value ? 'on' : undefined}
-                    onClick={() => {
-                      setThemeMode(value);
-                      applyTheme(value);
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="set">
-              <div>
-                <b>强调色</b>
-                <small>用于选中态、徽标与焦点</small>
-              </div>
-              <div className="sw">
-                {ACCENT_OPTIONS.map((option) => (
-                  <button
-                    key={option.key}
-                    type="button"
-                    style={{ ['--c' as string]: option.hex }}
-                    title={option.label}
-                    aria-label={option.label}
-                    aria-pressed={accent === option.key}
-                    onClick={() => {
-                      applyAccent(option.key);
-                      setAccent(option.key);
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
-            <div className="set">
-              <div>
-                <b>恢复默认设置</b>
-                <small>清除本机保存的外观偏好</small>
-              </div>
-              <button
-                type="button"
-                className="btn danger"
-                onClick={() => {
-                  setThemeMode('system');
-                  applyTheme('system');
-                  // 外观偏好包含强调色，一并回默认（副标题承诺的是「清除本机保存的外观偏好」）
-                  applyAccent(DEFAULT_ACCENT);
-                  setAccent(DEFAULT_ACCENT);
+      <StateBlock
+        state={state}
+        filled={
+          <div className="sets-wrap">
+            <div className="sets">
+              <AppearanceCard
+                themeMode={themeMode}
+                accent={accent}
+                onTheme={(value) => {
+                  const mode = value as ThemeMode;
+                  setThemeMode(mode);
+                  applyTheme(mode);
                 }}
-              >
-                恢复默认
-              </button>
+                onAccent={(key) => {
+                  applyAccent(key);
+                  setAccent(key);
+                }}
+              />
+              {/* 「数据」跟外观一样是本机偏好，接在「外观」后面，不跟业务块混在一起
+                  （稿子的三张卡就是外观 / 列表与导航 / 数据 一组，`index.html:1844-1855`）。 */}
+              <DataCard onReset={resetAppearance} />
+              {query.data && <OverviewBlocks overview={query.data} />}
             </div>
           </div>
-        </div>
-      </div>
-
-      <div data-state={state} className="flex flex-col gap-5">
-        <div className="st-block st-filled">
-          {query.data && <OverviewBlocks overview={query.data} />}
-        </div>
-
-        <div className="st-block st-loading">
-          <SkeletonBlocks />
-        </div>
-
-        <div className="st-block st-error">
-          <SettingsErrorBlock error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
-        </div>
-      </div>
+        }
+        loading={<LoadingState />}
+        empty={<StateCenter title="没有可展示的设置" desc="当前身份没有可读取的设置项。" />}
+        error={
+          <SettingsErrorBlock
+            error={query.error}
+            onRetry={() => void query.refetch()}
+            retrying={query.isFetching}
+          />
+        }
+      />
     </section>
   );
 }
 
 /**
- * 错误态。**403 与其它错误必须分开**：
+ * 外观（本机偏好，不走接口）。稿子 `PG.settings` 的第一张卡。
+ *
+ * 为什么挂在 `filled` 里：稿子的设置页整列内容都在 `.st-block.st-filled` 内，
+ * 四态切换时整列一起让位给骨架 / 错误块。外观虽然只读 localStorage，但页面数据
+ * 没拿到时先让位置，才和稿子的四态语义一致。
+ */
+function AppearanceCard({
+  themeMode,
+  accent,
+  onTheme,
+  onAccent,
+}: {
+  readonly themeMode: ThemeMode;
+  readonly accent: AccentKey;
+  readonly onTheme: (value: string) => void;
+  readonly onAccent: (key: AccentKey) => void;
+}) {
+  return (
+    <Card>
+      <CardHeader title="外观" />
+
+      <div className="set">
+        <div>
+          <b>主题</b>
+          <small>跟随系统，或固定亮 / 暗</small>
+        </div>
+        <Seg options={THEME_OPTIONS} value={themeMode} onChange={onTheme} />
+      </div>
+
+      <div className="set">
+        <div>
+          <b>强调色</b>
+          <small>用于选中态、徽标与焦点</small>
+        </div>
+        <div className="sw">
+          {ACCENT_OPTIONS.map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              className={accent === option.key ? 'on' : undefined}
+              style={{ ['--c' as string]: option.hex }}
+              title={option.label}
+              aria-label={option.label}
+              aria-pressed={accent === option.key}
+              onClick={() => onAccent(option.key)}
+            />
+          ))}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * 数据（本机）卡。稿子 `PG.settings` 的第三张卡就是「数据」，第一行是
+ * 「恢复默认设置 / 清除本机保存的外观偏好」——所以这个按钮挂在数据卡里，
+ * 而不是塞在外观卡里当第三行（那样外观卡会比稿子多一行）。
+ *
+ * 稿子的「重置演示数据」「退出登录（演示）」没有对应实现，不画。
+ * 前者是设计稿的演示态功能，后者在顶栏用户菜单里（`AppShell`），
+ * 在设置页再放一个会变成两个登出入口。
+ */
+function DataCard({ onReset }: { readonly onReset: () => void }) {
+  return (
+    <Card>
+      <CardHeader title="数据" />
+      <div className="set">
+        <div>
+          <b>恢复默认设置</b>
+          <small>清除本机保存的外观偏好</small>
+        </div>
+        <Button variant="danger" onClick={onReset}>
+          恢复默认
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * 错误态：**403 与其它错误必须分开**。
  *
  * - 403 是「你不被允许看」，说清缺哪个权限点，**绝不能说成「你还没有加入公司」** ——
  *   那会让人以为数据丢了，去翻半天；
@@ -178,27 +239,33 @@ export function SettingsErrorBlock({
 }) {
   if (isForbidden(error)) {
     return (
-      <section className="panel">
-        <p className="text-sm font-medium">你没有查看公司资料的权限</p>
-        <p className="mt-1.5 text-xs text-slate-500">
-          设置中心要 <code>company.read</code> 才能打开。联系管理员给你授予这个权限 ——
-          这是「你不被允许看这份资料」，不是「公司数据丢了」。
-        </p>
-      </section>
+      <StateCenter
+        tone="error"
+        icon="warn"
+        title="你没有查看公司资料的权限"
+        desc={
+          <>
+            设置中心要 <code>company.read</code> 才能打开。联系管理员给你授予这个权限 ——
+            这是「你不被允许看这份资料」，不是「公司数据丢了」。
+          </>
+        }
+      />
     );
   }
   return (
-    <section className="panel">
-      <p className="text-sm font-medium">设置中心加载失败</p>
-      <p className="mt-1.5 text-xs text-slate-500">
-        {error instanceof Error ? error.message : '未知错误'}
-      </p>
-      {onRetry && (
-        <button type="button" className="btn btn-s mt-3" onClick={onRetry} disabled={retrying}>
-          {retrying ? '重试中…' : '重试'}
-        </button>
-      )}
-    </section>
+    <StateCenter
+      tone="error"
+      icon="warn"
+      title="设置中心加载失败"
+      desc={error instanceof Error ? error.message : '未知错误'}
+      actions={
+        onRetry ? (
+          <Button variant="pri" icon="refresh" onClick={onRetry} disabled={retrying}>
+            {retrying ? '重试中…' : '重试'}
+          </Button>
+        ) : undefined
+      }
+    />
   );
 }
 
@@ -210,14 +277,18 @@ export function SettingsErrorBlock({
  * 属于哪家公司都看不到，给他一个「踢设备」入口反而更容易误操作。
  * 它自己内部还有一层四态，所以概览正常、会话接口挂了时，只有这一块显示错误。
  */
-function OverviewBlocks({ overview }: { readonly overview: SettingsOverview }) {
+function OverviewBlocks({
+  overview,
+}: {
+  readonly overview: SettingsOverview;
+}) {
   return (
     <>
       <MyProfileBlock overview={overview} />
       <MyCompaniesBlock overview={overview} />
+      <TenantBlock overview={overview} />
       <NumberingBlock overview={overview} />
       <PermissionsBlock overview={overview} />
-      <TenantBlock overview={overview} />
       <SessionsBlock />
     </>
   );
@@ -226,114 +297,138 @@ function OverviewBlocks({ overview }: { readonly overview: SettingsOverview }) {
 function MyProfileBlock({ overview }: { readonly overview: SettingsOverview }) {
   const { me } = overview;
   return (
-    <section className="panel">
-      <h2 className="panel-h">我的资料</h2>
-      <dl className="mt-3 grid grid-cols-[88px_1fr] gap-y-2 text-sm">
-        <dt className="text-slate-500">姓名</dt>
-        <dd>{me.name}</dd>
-
-        <dt className="text-slate-500">手机号</dt>
-        <dd className="flex items-center gap-2">
-          <span className="font-mono">{me.phoneMasked}</span>
-          <button
-            type="button"
-            className="btn btn-s"
-            disabled
-            title="后端还没有换号端点（#298 第 2 块）"
-          >
+    <Card>
+      <CardHeader title="我的资料" />
+      {/* 行样式照稿子设置页的 `row()`（`design/v3.0/index.html:1843`）：
+          `div.set > div > b + small` + 控件。卡片正文不再用 `.dl` 网格 —— 那个
+          是抽屉里的键值栅格，760px 的窄列里三列会被挤成一行两个。 */}
+      <div className="set">
+        <div>
+          <b>姓名</b>
+        </div>
+        <span>{me.name}</span>
+      </div>
+      <div className="set">
+        <div>
+          <b>手机号</b>
+          <small>登录用手机号，只显示脱敏形式</small>
+        </div>
+        <SubActions>
+          <span className="muted"><Mono>{me.phoneMasked}</Mono></span>
+          <Button variant="sm" disabled title="后端还没有换号端点（#298 第 2 块）">
             换号
-          </button>
-        </dd>
-
-        <dt className="text-slate-500">岗位</dt>
-        <dd className="flex flex-wrap gap-1.5">
-          {me.positions.length === 0 ? (
-            // 岗位可以是空的（老员工没挂岗位），这里说清「不是没加载出来」
-            <span className="text-xs text-slate-400">未分配岗位，权限按个人覆盖计算</span>
-          ) : (
-            me.positions.map((p) => (
-              <span key={p.id} className="badge">
-                {p.name} · {p.companyName}
-              </span>
-            ))
-          )}
-        </dd>
-      </dl>
-    </section>
+          </Button>
+        </SubActions>
+      </div>
+      <div className="set">
+        <div>
+          <b>岗位</b>
+        </div>
+        {me.positions.length === 0 ? (
+          // 岗位可以是空的（老员工没挂岗位），这里说清「不是没加载出来」。
+          <span className="muted">未分配岗位，权限按个人覆盖计算</span>
+        ) : (
+          <ChipGroup>
+            {me.positions.map((position) => (
+              <Tag key={position.id}>
+                {position.name} · {position.companyName}
+              </Tag>
+            ))}
+          </ChipGroup>
+        )}
+      </div>
+    </Card>
   );
 }
 
 function MyCompaniesBlock({ overview }: { readonly overview: SettingsOverview }) {
   const { companies } = overview;
   return (
-    <section className="panel">
-      <h2 className="panel-h">我的公司</h2>
-      <div className="mt-3 grid grid-cols-2 gap-3">
-        {companies.map((company, index) => (
-          // 当前公司取第一个：后端按「登录时选的那家」排在首位。这里只做展示，
-          // 切换器在顶栏（#300 已做）—— 两处都能切会让人以为有两个开关。
-          <div
-            key={company.id}
-            className={`relative rounded-xl border p-3 ${
-              index === 0 ? 'border-slate-800' : 'border-slate-200'
-            }`}
-          >
-            {index === 0 && (
-              <span className="absolute right-2 top-2 rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-white">
-                当前
-              </span>
-            )}
-            <p className="font-mono text-xs text-slate-400">{company.code}</p>
-            <p className="mt-1 text-sm font-medium">{company.name}</p>
-            {/* 公司没有启停状态：CompanySchema 只有 id/tenantId/code/name/地址四项/version。
-                「状态」是租户级字段（tenant.status），画在公司卡上会让人以为公司能单独停用。 */}
-            {company.address && <p className="mt-1 text-xs text-slate-500">{company.address}</p>}
+    <Card>
+      <CardHeader title="我的公司" hint="当前公司来自登录时选择的那家" />
+      {companies.map((company, index) => (
+        // 当前公司取第一个：后端按「登录时选的那家」排在首位。这里只做展示，
+        // 切换器在顶栏（#300 已做）—— 两处都能切会让人以为有两个开关。
+        <div className="set" key={company.id}>
+          <div>
+            <b>{company.name}</b>
+            <small>
+              <span className="mono">{company.code}</span>
+              {/* 公司没有启停状态：CompanySchema 只有 id/tenantId/code/name/地址四项/version，
+                  「状态」是租户级字段（tenant.status），画在公司卡上会让人以为公司能单独停用。 */}
+              {company.address && ` · ${company.address}`}
+            </small>
           </div>
-        ))}
-      </div>
-    </section>
+          {index === 0 && <Status kind="now">当前</Status>}
+        </div>
+      ))}
+    </Card>
   );
 }
 
+type NumberingRow = SettingsOverview['numbering'][number];
+
+const NUMBERING_COLUMNS: readonly Column<NumberingRow>[] = [
+  {
+    key: 'type',
+    title: '单据类型',
+    // row.type 是 A/B/E/C/N/R/S/I 的单字母代码（DOCUMENT_TYPES 的键），
+    // 显示必须用 DOCUMENT_TYPES 取中文 —— 页面上出现裸的 "E" 没人看得懂。
+    render: (row) => DOCUMENT_TYPES[row.type],
+  },
+  { key: 'rule', title: '规则', mono: true, render: (row) => row.rule },
+  {
+    key: 'next',
+    title: '下一个号',
+    align: 'right',
+    mono: true,
+    // next === null 的语义是「本月流水用满了」，不是「还没生成」——
+    // 单号当月上限 9999，跨月才重新从 1 开始。
+    render: (row) => (row.next === null ? <Status kind="bad">本月已用满</Status> : row.next),
+  },
+];
+
 function NumberingBlock({ overview }: { readonly overview: SettingsOverview }) {
   return (
-    <section className="panel">
-      <h2 className="panel-h">单号规则</h2>
-      <table className="table mt-3">
-        <thead>
-          <tr>
-            <th>单据类型</th>
-            <th>规则</th>
-            <th className="num">下一个号</th>
-          </tr>
-        </thead>
-        <tbody data-state="filled">
-          {overview.numbering.map((row) => {
-            // next === null 的语义是「本月流水用满了」，不是「还没生成」——
-            // 单号当月上限 9999，跨月才重新从 1 开始。
-            const exhausted = row.next === null;
-            return (
-              <tr key={row.type} className="r-row">
-                {/* row.type 是 A/B/E/C/N/R/S/I 的单字母代码（DOCUMENT_TYPES 的键），
-                    显示必须走 DOCUMENT_TYPES 取中文 —— 页面上出现裸的 "E" 没人看得懂。 */}
-                <td>{DOCUMENT_TYPES[row.type]}</td>
-                <td className="font-mono text-xs">{row.rule}</td>
-                <td className={`num font-mono ${exhausted ? 'text-rose-600' : ''}`}>
-                  {exhausted ? '本月已用满' : row.next}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+    <Card>
+      <CardHeader title="单号规则" />
+      <Table
+        columns={NUMBERING_COLUMNS}
+        rows={overview.numbering}
+        rowKey={(row) => row.type}
+      />
       {overview.numbering.some((row) => row.next === null) && (
-        <p className="mt-2 text-xs text-rose-600">
-          单号当月上限 9999，已用满需等下个月，或联系管理员处理。
-        </p>
+        <div className="card-b">
+          <p className="notice notice-warn">单号当月上限 9999，已用满需等下个月，或联系管理员处理。</p>
+        </div>
       )}
-    </section>
+    </Card>
   );
 }
+
+interface PermissionRow {
+  readonly domain: string;
+  readonly actions: readonly string[];
+}
+
+const PERMISSION_COLUMNS: readonly Column<PermissionRow>[] = [
+  {
+    key: 'domain',
+    title: '功能域',
+    render: (row) => DOMAINS[row.domain as keyof typeof DOMAINS] ?? row.domain,
+  },
+  {
+    key: 'actions',
+    title: '可用动作',
+    render: (row) => (
+      <ChipGroup>
+        {row.actions.map((action) => (
+          <Tag key={action}>{ACTIONS[action as keyof typeof ACTIONS] ?? action}</Tag>
+        ))}
+      </ChipGroup>
+    ),
+  },
+];
 
 function PermissionsBlock({ overview }: { readonly overview: SettingsOverview }) {
   // 后端已按 domain、action 排序；这里再分组一次，因为要一行一个 domain。
@@ -343,64 +438,43 @@ function PermissionsBlock({ overview }: { readonly overview: SettingsOverview })
     actions.push(permission.action);
     byDomain.set(permission.domain, actions);
   }
+  const rows: PermissionRow[] = [...byDomain.entries()].map(([domain, actions]) => ({
+    domain,
+    actions,
+  }));
 
   return (
-    <section className="panel">
-      <h2 className="panel-h">我的权限</h2>
-      <table className="table mt-3">
-        <thead>
-          <tr>
-            <th>功能域</th>
-            <th>可用动作</th>
-          </tr>
-        </thead>
-        <tbody data-state="filled">
-          {[...byDomain.entries()].map(([domain, actions]) => (
-            <tr key={domain} className="r-row">
-              <td>{DOMAINS[domain as keyof typeof DOMAINS] ?? domain}</td>
-              <td className="flex flex-wrap gap-1.5 py-1.5">
-                {actions.map((action) => (
-                  <span key={action} className="badge">
-                    {ACTIONS[action as keyof typeof ACTIONS] ?? action}
-                  </span>
-                ))}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="mt-2 text-xs text-slate-400">
-        这里只显示你当前生效的权限，含岗位并集、个人覆盖与令牌收窄的结果。
-        改权限在「权限设置」页。
-      </p>
-    </section>
+    <Card>
+      <CardHeader title="我的权限" />
+      <Table columns={PERMISSION_COLUMNS} rows={rows} rowKey={(row) => row.domain} />
+      <div className="card-b">
+        <p className="muted">
+          这里只显示你当前生效的权限，含岗位并集、个人覆盖与令牌收窄的结果。
+          改权限在「权限设置」页。
+        </p>
+      </div>
+    </Card>
   );
 }
 
 function TenantBlock({ overview }: { readonly overview: SettingsOverview }) {
   return (
-    <section className="panel">
-      <h2 className="panel-h">租户信息</h2>
-      <dl className="mt-3 grid grid-cols-[88px_1fr] gap-y-1.5 text-xs text-slate-500">
-        <dt>租户</dt>
-        <dd>{overview.tenant.name}</dd>
-        <dt>状态</dt>
-        <dd>{overview.tenant.status}</dd>
-      </dl>
-    </section>
-  );
-}
-
-/** 骨架：五块各一条灰条，不是转圈 —— 转圈让人不知道等的是什么。 */
-function SkeletonBlocks() {
-  return (
-    <>
-      {[0, 1, 2, 3, 4].map((index) => (
-        <section key={index} className="panel">
-          <div className="h-3 w-24 animate-pulse rounded bg-slate-200" />
-          <div className="mt-3 h-16 w-full animate-pulse rounded bg-slate-100" />
-        </section>
-      ))}
-    </>
+    <Card>
+      <CardHeader title="租户信息" />
+      <div className="set">
+        <div>
+          <b>租户</b>
+        </div>
+        <span>{overview.tenant.name}</span>
+      </div>
+      <div className="set">
+        <div>
+          <b>状态</b>
+        </div>
+        <Status kind={overview.tenant.status === '启用' ? 'ok' : 'cancel'}>
+          {overview.tenant.status}
+        </Status>
+      </div>
+    </Card>
   );
 }

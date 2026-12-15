@@ -6,6 +6,7 @@ import { fetchMe } from '../../api/platform';
 import { authKeys } from '../auth/auth-api';
 import { platformAdminApi } from '../../api/platform-admin';
 import { Icon } from '../../components/icons/Icon';
+import { ListEmpty, ListError } from '../../components/ListStates';
 import { allows, type ScopeAction } from '../../lib/access';
 import { formatShanghaiDate } from '../../lib/date';
 import { resolveListState } from '../../lib/list-state';
@@ -13,8 +14,6 @@ import {
   Button,
   Chip,
   ChipGroup,
-  EmptyState,
-  ErrorState,
   FormModal,
   ListPage,
   Modal,
@@ -441,11 +440,11 @@ export function ApiIntegrationPage() {
                 关键分支：本批没命中，但**后面还有批**。以前这里直接说「没有符合条件的记录」，
                 等于告诉用户「这枚密钥不存在」—— 实际它在下一批里，且当时没有任何入口能翻过去。
               */
-              <EmptyState
+              <ListEmpty
                 icon="filter"
                 title={`已加载的 ${tokens.length} 枚里没有符合条件的密钥`}
-                desc="密钥是游标分页，每次只取 100 枚；更早的还没加载，目标可能在里面。"
-                actions={
+                hint="密钥是游标分页，每次只取 100 枚；更早的还没加载，目标可能在里面。"
+                action={
                   <>
                     <Button variant="pri" onClick={loadMore} disabled={loadingMore}>
                       {loadingMore ? '正在加载…' : '加载下一批继续找'}
@@ -462,11 +461,11 @@ export function ApiIntegrationPage() {
                 }
               />
             ) : (
-              <EmptyState
+              <ListEmpty
                 icon="filter"
                 title="没有符合条件的记录"
-                desc={`已加载全部 ${tokens.length} 枚，其中没有${keyword.trim() ? `匹配「${keyword.trim()}」` : '符合当前状态筛选'}的密钥。`}
-                actions={
+                hint={`已加载全部 ${tokens.length} 枚，其中没有${keyword.trim() ? `匹配「${keyword.trim()}」` : '符合当前状态筛选'}的密钥。`}
+                action={
                   <Button
                     onClick={() => {
                       setKeyword('');
@@ -479,16 +478,16 @@ export function ApiIntegrationPage() {
               />
             )
           ) : (
-            <EmptyState
+            <ListEmpty
               title="还没有密钥"
-              desc="新建一枚密钥用于外部系统对接；密钥只在创建时显示一次。"
+              hint="新建一枚密钥用于外部系统对接；密钥只在创建时显示一次。"
             />
           )
         }
         error={
-          <ErrorState
+          <ListError
             title="密钥列表加载失败"
-            desc={
+            message={
               listQuery.error instanceof ApiError && listQuery.error.status === 403
                 ? '查看密钥列表需要 api_integration.read 权限（敏感读），请联系老板开通。'
                 : '网络波动或服务暂不可用，已保留你的筛选条件。'
@@ -497,9 +496,12 @@ export function ApiIntegrationPage() {
           />
         }
         footerLeft={
-          // 一整串插值：稿子 `tableCard()` 的页脚是单文本节点「共 N 条」。
-          // 还有未加载的批时必须说清「这是已加载范围内的条数」，否则「共 3 条」会被读成全量。
-          `共 ${matched.length} 条${hasMore ? `（已加载 ${tokens.length} 枚，还有更早的未加载）` : ''}`
+          // 一整串插值：稿子 `tableCard()` 的页脚是单文本节点「共 N 条 · 共 M 枚 · 吊销后不可恢复」
+          // （`design/v3.0/index.html:1836`）；枚 = 密钥数。还有未加载的批时必须说清
+          // 「这是已加载范围内的条数」，否则「共 3 条」会被读成全量。
+          `共 ${matched.length} 条${
+            hasMore ? `（已加载 ${tokens.length} 枚，还有更早的未加载）` : ''
+          } · 共 ${tokens.length} 枚 · 吊销后不可恢复`
         }
       />
 

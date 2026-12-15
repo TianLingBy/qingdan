@@ -250,8 +250,9 @@ describe('权限设置页（#144）', () => {
     expect(html).toContain('权限设置');
     expect(html).toContain('仓库岗');
     expect(html).toContain('域 / 动作');
-    expect(html).toContain('查read');
-    expect(html).toContain('导export');
+    // 稿子矩阵表头是两行：动作词 + `<br>` + `span.mono` 的权限点 key（`design/v3.0/index.html:1789`）。
+    expect(html).toContain('查<br/><span class="mono">read</span>');
+    expect(html).toContain('导<br/><span class="mono">export</span>');
   });
 });
 
@@ -269,7 +270,7 @@ describe('操作日志页（#144）', () => {
     });
     expect(html).toContain('操作日志');
     // D54②：敏感读的提示按稿子并进副说明，不再单独挂一枚徽标
-    expect(html).toContain('本页会实时记录你的操作');
+    expect(html).toContain('本页会实时记录你在工作台里的操作');
     expect(html).toContain('platform.company.create');
     expect(html).toContain('成功');
   });

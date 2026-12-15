@@ -15,11 +15,11 @@ import { ExportButton } from '../../components/ExportButton';
 import { Icon, type IconName } from '../../components/icons/Icon';
 import { useActiveCompany } from '../../layouts/company-switcher';
 import { allows } from '../../lib/access';
-import { formatShanghaiDateTime } from '../../lib/date';
+import { formatShanghaiDateTime, formatShanghaiMonthDayTime } from '../../lib/date';
 import { compareDecimal, formatQty } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState } from '../../lib/list-state';
-import { Chip } from '../../ui';
+import { Chip, FlowType, PageHeader, Toolbar } from '../../ui';
 import { authApi, authKeys } from '../auth/auth-api';
 import { masterdataApi } from '../masterdata/masterdata-api';
 import {
@@ -430,6 +430,13 @@ export interface InventoryFlowsPageViewProps {
   readonly employeeLabel: (id: string) => string;
   readonly keyword: string;
   readonly direction: FlowDirectionFilter;
+  /**
+   * 状态片计数（稿子 `PG['inventory-flows'].tools` 的 `标签<b>计数</b>`）。
+   *
+   * 契约是游标分页、没有 `total`，所以这里数的是**当前这一批**——
+   * 和「类型筛选只筛当前批」同一口径，chip 的 `title` 里也写明了范围。
+   */
+  readonly filterCounts: Readonly<Record<FlowDirectionFilter, number>>;
   readonly batchLabel?: string;
   readonly canExport: boolean;
   readonly pageIndex: number;
@@ -453,6 +460,7 @@ export function InventoryFlowsPageView({
   employeeLabel,
   keyword,
   direction,
+  filterCounts,
   batchLabel,
   canExport,
   pageIndex,
@@ -467,16 +475,11 @@ export function InventoryFlowsPageView({
   onRetry,
 }: InventoryFlowsPageViewProps) {
   return (
-    <section>
-      <div className="ph">
-        <div>
-          <h1>库存流水</h1>
-          <p>
-            解释「可用量为什么变」。只追加、不修改（D2）：类型 / 变动量 /
-            来源单据 / 经手人（流水本身不带金额）。
-          </p>
-        </div>
-        <div className="acts">
+    <section className="page-body">
+      <PageHeader
+        title="库存流水"
+        subtitle="解释「可用量为什么变」。只追加、不修改（D2）：类型 / 变动量 / 来源单据 / 经手人（流水本身不带金额）。"
+        aside={
           <ExportButton
             disabled={!canExport}
             title={
@@ -486,11 +489,11 @@ export function InventoryFlowsPageView({
             }
             onClick={onExport}
           />
-        </div>
-      </div>
+        }
+      />
 
       <div id="dyn" data-state={state}>
-        <div className="tools">
+        <Toolbar>
           <label className="field">
             <Icon name="search" className="ic" />
             <input
@@ -511,13 +514,14 @@ export function InventoryFlowsPageView({
                 data-fkey={`flw|${item.key}`}
                 title={
                   item.key === 'all'
-                    ? '显示当前批全部库存流水'
-                    : '后端没有类型筛选参数，这里筛选当前批返回结果'
+                    ? `显示当前批全部库存流水（本批 ${filterCounts.all} 条）`
+                    : `后端没有类型筛选参数，这里筛选当前批返回结果（本批 ${filterCounts[item.key]} 条）`
                 }
                 onClick={() => onDirectionChange(item.key)}
               >
                 {item.icon ? <Icon name={item.icon} className="ic" /> : null}
                 {item.label}
+                <b>{filterCounts[item.key]}</b>
               </button>
             ))}
             {batchLabel ? (
@@ -532,7 +536,7 @@ export function InventoryFlowsPageView({
             <Icon name="shield" className="ic" />
             只追加，不允许改历史流水
           </span>
-        </div>
+        </Toolbar>
 
         <div id="tbl">
           <div
@@ -578,17 +582,17 @@ export function InventoryFlowsPageView({
                     return (
                       <TableRow key={flow.id} index={index}>
                         <td className="mono muted">
-                          {formatShanghaiDateTime(flow.occurredAt)}
+                          {formatShanghaiMonthDayTime(flow.occurredAt)}
                         </td>
                         <td className="mono" title={flow.batchId}>
                           <b>{resolvedBatchNo}</b>
                         </td>
                         <td>
                           {kind.icon ? (
-                            <span className={`ftype ${kind.key}`}>
+                            <FlowType kind={kind.key === 'out' ? 'out' : 'in'}>
                               <Icon name={kind.icon} className="ic" />
                               {kind.text}
-                            </span>
+                            </FlowType>
                           ) : (
                             <span className="muted">{kind.text}</span>
                           )}
@@ -703,6 +707,16 @@ export function InventoryFlowsPage() {
   });
 
   const returnedRows = flows.data?.items ?? [];
+  const filterCounts = useMemo(
+    () => ({
+      all: returnedRows.length,
+      in: returnedRows.filter((flow) => flowDirection(flow.delta) === 'in')
+        .length,
+      out: returnedRows.filter((flow) => flowDirection(flow.delta) === 'out')
+        .length,
+    }),
+    [returnedRows],
+  );
   const sourceDocTypes = new Set(
     returnedRows.map((flow) => sourceDocTypeKey(flow.sourceDocType)),
   );
@@ -962,6 +976,7 @@ export function InventoryFlowsPage() {
       employeeLabel={employeeLabel}
       keyword={keyword}
       direction={direction}
+      filterCounts={filterCounts}
       batchLabel={
         batchId
           ? (initialBatch.batchNo ??

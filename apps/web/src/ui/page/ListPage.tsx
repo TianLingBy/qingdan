@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
+import type { IconName } from '../../components/icons/Icon';
+import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { Card, CardHeader, PageHeader, Pager, Table, TableFooter, type ActionSpec, type Column } from '../layout';
 import { Chip, ChipGroup, Search, Seg } from '../primitive';
-import { StateBlock, EmptyState, ErrorState } from '../state';
 
 /**
  * ui/page/ListPage（#511）：列表页骨架。
@@ -22,6 +23,10 @@ export interface ListChipSpec {
   readonly key: string;
   readonly label: string;
   readonly count?: number | string;
+  /** 状态片图标：稿子 `PG['audit-logs'].tools` 的 `成功` / `被拒绝` 带对勾与叉。 */
+  readonly icon?: IconName;
+  /** 悬停说明。计数只覆盖「当前这一批」时，用它把范围写清楚。 */
+  readonly title?: string;
 }
 
 export interface ListPageProps<T> {
@@ -44,6 +49,8 @@ export interface ListPageProps<T> {
     readonly options: readonly { readonly value: string; readonly label: string }[];
     readonly value: string;
     readonly onChange: (value: string) => void;
+    /** 悬停说明：稿子 `div.seg title="来源"`。 */
+    readonly title?: string;
   };
   /** 工具栏右侧附加筛选（下拉/图例），按页面传入。 */
   readonly extra?: ReactNode;
@@ -128,15 +135,16 @@ export function ListPage<T>({
   beforeCard,
 }: ListPageProps<T>) {
   return (
-    <div className="wrap">
+    <section className="page-body">
       <PageHeader title={title} subtitle={subtitle} actions={actions} allows={allows} />
 
       {/*
-        注意：稿子的这一层是 `div[data-state]`（工具条 + `#tbl` 的父节点），
-        本骨架没有复刻这两层匿名 div —— 见 docs/ui/v3.0-redo/decisions.md D12：
-        2026-12-03 在联调环境跑第 7 关，缺这两层会让整棵子树错位（8 处差异，内容一条没错）。
-        这是**已登记的口径差异**，不在页面里各自补 wrapper 去骗它。
+        稿子的页面容器只有两个孩子：`.ph` 和 `div#dyn[data-state]`（`design/v3.0/index.html:1501`）。
+        `#dyn` 是四态的宿主，本身没有任何布局样式，但少这一层会让第 7 关（`ui:dom`）
+        从 `/1` 起整棵子树错位 —— 单采购/加工/销售/结算几页早就照稿子留了这层
+        （见 `PurchaseOrdersPage` 的 `div#dyn[data-state]`），列表页骨架也必须一样。
       */}
+      <div id="dyn" data-state={state}>
       {(search || (chips && chips.length > 0) || seg || extra) && (
         <div className="tools">
           {search && (
@@ -149,6 +157,8 @@ export function ListPage<T>({
                   key={chip.key}
                   on={chip.key === chipValue}
                   count={chip.count}
+                  icon={chip.icon}
+                  title={chip.title}
                   onClick={onChipChange ? () => onChipChange(chip.key) : undefined}
                 >
                   {chip.label}
@@ -156,41 +166,83 @@ export function ListPage<T>({
               ))}
             </ChipGroup>
           )}
-          <div className="grow" />
-          {seg && <Seg options={seg.options} value={seg.value} onChange={seg.onChange} />}
+          {/*
+            稿子列表页工具栏的顺序是 search → chips → **seg → grow → 尾注**
+            （`PG['audit-logs'].tools`，`design/v3.0/index.html:1803-1810`）；
+            `.grow` 只负责把尾注顶到右边，所以它必须排在 seg 之后。
+          */}
+          {seg && (
+            <Seg
+              options={seg.options}
+              value={seg.value}
+              onChange={seg.onChange}
+              {...(seg.title !== undefined ? { title: seg.title } : {})}
+            />
+          )}
+          {(seg || extra) && <div className="grow" />}
           {extra}
         </div>
       )}
 
       {beforeCard}
 
+      {/*
+        稿子列表页的 `#dyn` 里是两个孩子：`.tools` 和 `div#tbl`，卡片本身在 `#tbl` 里面
+        （`design/v3.0/index.html:1492`：`tools() + '<div id="tbl">' + table() + '</div>'`）。
+        少了 `#tbl` 这层，卡片会顶到 `/1/1`，`ui:dom` 从 `/1/1` 起整棵子树对不上。
+      */}
+      <div id="tbl">
       <Card className="list-card" dataState={state}>
         {(cardTitle || cardHint) && <CardHeader title={cardTitle} hint={cardHint} />}
-        <StateBlock
+        {/*
+          稿子 `tableCard()`（`design/v3.0/index.html:1541`）的层级是
+          `div.card.list-card > div.tw > table > thead + tbody(状态行)`，`.tf` 是卡片里 `.tw` 的兄弟。
+          四态不是四块 `.st-block`，而是 **tbody 里常驻的三行 `tr.st-tr.st-*`** ——
+          换成 `.st-block` 会多一层宿主，卡片层级整棵错位（第 7 关 `/1/1/0` 起全对不上）。
+        */}
+        <Table
+          columns={columns}
+          rows={rows}
+          rowKey={rowKey}
+          onRowClick={onRowClick}
           state={state}
-          filled={
+          stateRows={
             <>
-              <Table columns={columns} rows={rows} rowKey={rowKey} onRowClick={onRowClick} />
-              {(footerLeft || pager || footerRight) && (
-                <TableFooter
-                  left={footerLeft}
-                  right={
-                    pager ? (
-                      <Pager page={pager.page} pageCount={pager.pageCount} onChange={pager.onChange} />
-                    ) : (
-                      footerRight
-                    )
-                  }
-                />
-              )}
+              <tr className="st-tr st-empty">
+                <td colSpan={columns.length}>
+                  {empty ?? <ListEmpty title="这里还没有数据" hint="换个关键词试试，或先新建一条。" />}
+                </td>
+              </tr>
+              <tr className="st-tr st-loading">
+                <td colSpan={columns.length}>
+                  <ListLoading />
+                </td>
+              </tr>
+              <tr className="st-tr st-error">
+                <td colSpan={columns.length}>
+                  {error ?? <ListError title="列表加载失败" onRetry={onRetry} />}
+                </td>
+              </tr>
             </>
           }
-          empty={empty ?? <EmptyState />}
-          error={error ?? <ErrorState onRetry={onRetry} />}
         />
+        {(footerLeft || pager || footerRight) && (
+          <TableFooter
+            left={footerLeft}
+            right={
+              pager ? (
+                <Pager page={pager.page} pageCount={pager.pageCount} onChange={pager.onChange} />
+              ) : (
+                footerRight
+              )
+            }
+          />
+        )}
       </Card>
+      </div>{/* div#tbl */}
 
       {children}
-    </div>
+      </div>{/* div[data-state]（#dyn） */}
+    </section>
   );
 }

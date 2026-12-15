@@ -44,7 +44,7 @@ describe('ui/primitive（#510 PR-1）', () => {
 
   it('Search 带 kbd 角标', () => {
     const out = html(createElement(Search, { placeholder: '搜索单号…', value: '', onChange: () => {}, kbd: 'Ctrl K' }));
-    expect(out).toContain('class="search"');
+    expect(out).toContain('class="field"');
     expect(out).toContain('Ctrl K');
   });
 });

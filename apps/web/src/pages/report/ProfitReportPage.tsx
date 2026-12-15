@@ -194,7 +194,7 @@ export function ProfitReportView({
       : null;
 
   return (
-    <>
+    <section className="page-body">
       <PageHeader
         title="利润报表"
         subtitle="由已结算 C 单按期间聚合，正青负红。无看价权限时全部金额显示「—」。"
@@ -354,7 +354,7 @@ export function ProfitReportView({
           <ListError title="利润报表加载失败" error={error} onRetry={onRetry} />
         </div>
       </div>
-    </>
+    </section>
   );
 }
 

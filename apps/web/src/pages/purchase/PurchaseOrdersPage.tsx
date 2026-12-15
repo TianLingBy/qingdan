@@ -507,7 +507,7 @@ function OrderForm({
           <button
             type="button"
             onClick={() => onNewSupplierToggle(!newSupplierOpen)}
-            className="btn btn-s form-add"
+            className="btn sm form-add"
           >
             {newSupplierOpen ? '取消新建，改从已有供应商里选' : '+ 新建供应商'}
           </button>

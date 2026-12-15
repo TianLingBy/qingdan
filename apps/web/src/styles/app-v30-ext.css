@@ -453,13 +453,55 @@ body.is-sky .wrap {
   box-shadow:none;
 }
 
+/* 纵向节奏照稿子的 margin，不另起 flex gap。
+   稿子里 `.page` / `#dyn` 都是普通块级容器，块间距全靠块自己的 margin：
+   `.ph` 26 / `.tools` 14 / `.flow` 16 / `.kpis` 16 / `.g2` 16 / `.cols3` 16。
+   原来这里的 `display:flex; gap:20px` 会在这套 margin 上再叠 20px —— 实测
+   `.ph` 到下一块 = 46px，稿子是 26px，8 个用本容器的页面集体多出一截。
+   现在保持块级；页面自拼的块（稿子里没有的东西，比如流程图页的说明卡）补 16px。 */
 .page-body{
-  display:flex;
-  flex-direction:column;
-  gap:20px;
+  display:block;
   width:100%;
   max-width:1280px;
   margin:0 auto;
+}
+
+/* 稿子的 `.sk` 只给高度与动画，宽度由调用方用 `--w` 指定（blockStates 里是百分比）。
+   没有这一条时骨架条会撑满整行，看着像一块灰板而不是「几行文本」。 */
+.sk {
+  width: var(--w, 100%);
+}
+
+.page-body > *{
+  margin-bottom:0;
+}
+
+.page-body > .ph{
+  margin-bottom:26px;
+}
+
+/* 稿子 `.ph` 是 `flex-wrap:wrap`，两块的 **flex 基准宽**之和超容器就直接换行，压根不进入
+   收缩阶段。权限页右侧是 5 个岗位分片（362px），左侧说明块基准宽 756px（`p` 的 56em），
+   1127+20 一超就把动作区甩到第二行，页头从 80px 变 136px、下面整张表跟着下移 56px。
+   左侧基准宽改 0 + 允许收缩，桌面宽度下两块重新回到一行，窄屏仍靠 wrap 正常折行。 */
+.ph > div:first-child{
+  flex:1 1 0;
+  min-width:0;
+}
+
+.ph > .acts{
+  flex:0 0 auto;
+}
+
+.page-body > .card,
+.page-body > p{
+  margin-bottom:16px;
+}
+
+/* `.page-body > *{margin-bottom:0}` 会把稿子 `.tools` 自带的 14px 一起清掉；
+   列表骨架里 `.tools` 是根容器的直接子节点（稿子外面还套了一层 data-state div）。 */
+.page-body > .tools{
+  margin-bottom:14px;
 }
 
 .cell-muted{color:var(--v30-ink-3)}
@@ -1683,3 +1725,98 @@ html[data-accent='violet']{--accent:#6d4fd1;--accent-rgb:109,79,209;--accent-lig
 .sw button[aria-pressed='true']::after{content:'';position:absolute;inset:-3px;border-radius:inherit;border:2px solid var(--accent)}
 .modal.viewport-form-modal { inset: 0; margin: auto; translate: none; max-height: calc(100dvh - 32px); overflow: auto; color: var(--ink); }
 .viewport-form-modal::backdrop { background: rgba(15,14,10,.36); backdrop-filter: blur(3px); }
+
+/* ------------------------------------------------------------------ *
+ * 流程图页的三块补丁（/flow，2026-12-15）
+ *
+ * 稿子的流程图（design/v3.0/index.html 的 `PG.flow`，L1601）只有两种壳：
+ * `.card.flow` 里四个 `<button class="node">`，和 `.card.chain` 里一行 `<button>`。
+ * 本页除了这两块，还有「断点 / 落地情况 / 怎么看」三张说明卡和一张表 ——
+ * 这几块稿子没画，只能复用稿子的 `.card` + `.card-h`，缺的那点皮在这里补，
+ * 不改任何既有类的数值，也不引入新颜色。
+ *
+ * 1) `.card-b`：卡片正文区。稿子的正文要么是 `.tw > table`、要么是 `.chain`，
+ *    两者自带留白；纯文字段落直接放进 `.card` 会贴到卡片边上。
+ * 2) `a.node` / `.chain a`：稿子的节点与链路行是 `<button>`，本页必须用 `<a href>`
+ *    才能中键/Ctrl 新窗口打开，而浏览器给 `a` 的默认蓝字 + 下划线会把配色打乱；
+ *    故补回 button 的观感与 hover（数值照抄 `.chain button`）。
+ * 3) `[aria-disabled="true"]`：没有读权限的入口仍然画出来（D44 图对全员开放），
+ *    置灰且不响应 hover，避免看着像能点。
+ * ------------------------------------------------------------------ */
+.card-b {
+  margin: 0;
+  padding: 16px 20px;
+  list-style: none;
+}
+
+/* 稿子的 `.card-h small` 只适合一行小字；页头这句是整句口径说明，要能换行。
+   必须写成 `.ph p.note`（0,2,1）才压得过稿子的 `.ph p`（0,1,1）。 */
+.ph p.note {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+a.node,
+.chain a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.chain a {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 11px 12px;
+  border-radius: 10px;
+  text-align: left;
+  transition: background 0.18s;
+}
+
+.chain a:hover {
+  background: var(--hover);
+}
+
+.chain a:hover .lt {
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+}
+
+.node[aria-disabled='true'],
+.chain a[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.node[aria-disabled='true']:hover,
+.chain a[aria-disabled='true']:hover {
+  background: transparent;
+}
+
+.chain a[aria-disabled='true']:hover .lt {
+  background: transparent;
+  color: inherit;
+  border-color: var(--line-2);
+}
+
+/* 稿子的 `.flow` 自带 `margin-bottom:16px`（后面紧跟 `.g2`）；`.page-body` 的块级节奏
+   由 `.page-body > .card` 的 16px 负责，两者同值，所以这里不再覆盖成 0。 */
+
+/* 「落地情况」表：稿子的 `td { white-space:nowrap }` 是给紧凑单据列表的（一格一个值），
+   本表两列是整句说明，必须换行。Tailwind 的 `whitespace-normal` 在 `@layer utilities` 里，
+   永远压不过未分层的 `td` 规则，所以只能在这里写成同层选择器。 */
+.flowdoc-table td {
+  padding-top: 10px;
+  padding-bottom: 10px;
+  vertical-align: top;
+  white-space: normal;
+}
+
+.flowdoc-table td:first-child,
+.flowdoc-table td:last-child {
+  white-space: nowrap;
+}

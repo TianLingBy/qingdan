@@ -45,6 +45,7 @@ import {
   ReversalListCard,
   TableSkeleton,
 } from './reversals-ui';
+import { Toolbar } from '../../ui';
 import { BatchPager } from '../../components/ListPager';
 import { DetailHead, DetailMetaDot, DocMeta, DocPill } from '../../components/OrderDetailUI';
 import { resolveListState } from '../../lib/list-state';
@@ -295,7 +296,7 @@ export function StocktakesPanel({
         / 已完成 / 已取消」。盘盈走 create、盘亏走 delete（D71）。
       </BasisNote>
 
-      <div className="toolbar">
+      <Toolbar>
         {companyIds.length > 1 ? (
           <select
             value={companyId}
@@ -344,7 +345,7 @@ export function StocktakesPanel({
         >
           {formOpen ? '收起开单' : '发起盘点单'}
         </button>
-      </div>
+      </Toolbar>
 
       <p className="detail-why">
         当前筛选：公司 {companyId ? idLabel(companyId) : '全部可见公司'} ·{' '}

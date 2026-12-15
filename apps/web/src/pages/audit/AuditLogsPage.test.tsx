@@ -102,16 +102,19 @@ describe('操作日志页（v3.0 四态 / 翻页，#431）', () => {
     expect(withoutNext).toContain('第 1 批');
   });
 
-  it('条数只在「首批且没有更早的」时画（D10：游标分页拿不到总数就不画）', () => {
-    const complete = render((client) => seedLogs(client, [log(), log({ id: 'a2', result: 'fail' })], null));
+  it('状态片计数覆盖当前这一批，范围写在 title 里（游标分页没有全量总数）', () => {
     const partial = render((client) => seedLogs(client, [log()], 'cursor-2'));
+    const complete = render((client) => seedLogs(client, [log(), log({ id: 'a2', result: 'fail' })], null));
     expect(complete).toContain('成功<b>1</b>');
-    expect(partial).not.toContain('<b>1</b>');
+    expect(complete).toContain('被拒绝<b>1</b>');
+    // 翻到中间批也照样有计数（口径是当前批），并注明不是全量。
+    expect(partial).toContain('成功<b>1</b>');
+    expect(partial).toContain('当前这一批');
   });
 
-  it('副说明里点明「本页会实时记录」（D54② 敏感读）', () => {
+  it('副说明里点明「本页会实时记录」，逐字照稿子 head', () => {
     const html = render((client) => seedLogs(client, [log()], null));
-    expect(html).toContain('本页会实时记录你的操作');
+    expect(html).toContain('本页会实时记录你在工作台里的操作');
   });
 
   it('无 audit.read 时整块不渲染，显示无权限态', () => {

@@ -38,6 +38,7 @@ import {
   ReversalListCard,
   TableSkeleton,
 } from './reversals-ui';
+import { Toolbar } from '../../ui';
 import { BatchPager } from '../../components/ListPager';
 import {
   DetailHead,
@@ -263,7 +264,7 @@ export function SupplierReturnsPanel({
         同样只追加，不可改、不可删（D47）。
       </BasisNote>
 
-      <div className="toolbar">
+      <Toolbar>
         {companyIds.length > 1 ? (
           <select
             value={companyId}
@@ -308,7 +309,7 @@ export function SupplierReturnsPanel({
         >
           {formOpen ? '收起开单' : '登记供应商退货'}
         </button>
-      </div>
+      </Toolbar>
 
       {formOpen ? (
         <section className="form-card">

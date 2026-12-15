@@ -150,8 +150,8 @@ describe('员工页：列表骨架', () => {
   it('首屏未取数：data-state=loading 且不含数据行（#396）', () => {
     const html = render({ scope: READ, employees: null });
 
-    expect(html).toContain('data-state="loading"');
-    expect(html).toContain('st-block st-loading');
+    expect(html).toContain('<tbody data-state="loading"');
+    expect(html).toContain('st-tr st-loading');
     expect(html).not.toContain('r-row');
   });
 
@@ -162,7 +162,9 @@ describe('员工页：列表骨架', () => {
 
     expect(html).toContain('没有员工管理权限');
     expect(html).toContain('employee.read');
-    expect(html).not.toContain('r-row');
+    // 四态是 tbody 里常驻的三行 `tr.st-tr.st-*`，`data-state="empty"` 时数据行被 CSS 隐藏
+    // （`app-v30.css:554`），所以「不画空表」改成断言宿主状态 + 权限提示上屏。
+    expect(html).toContain('<tbody data-state="empty"');
   });
 });
 

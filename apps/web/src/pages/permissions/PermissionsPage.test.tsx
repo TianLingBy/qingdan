@@ -49,15 +49,16 @@ describe('权限设置页 v3.0 矩阵（#434）', () => {
     expect(html).toContain('data-state="loading"');
   });
 
-  it('表头是「域 / 动作」+ 11 动作（查read … 导export）', () => {
+  it('表头是「域 / 动作」+ 11 动作（查 read … 导 export）', () => {
     const html = render(['read'], [POSITION]);
     expect(html).toContain('域 / 动作');
-    expect(html).toContain('查read');
-    expect(html).toContain('看全部read_all');
-    expect(html).toContain('合并主数据merge');
-    expect(html).toContain('看价view_price');
-    expect(html).toContain('看经手人view_handler');
-    expect(html).toContain('导export');
+    // 稿子矩阵表头是两行：动作词 + `<br>` + `span.mono` 的 key（`design/v3.0/index.html:1789`）。
+    expect(html).toContain('查<br/><span class="mono">read</span>');
+    expect(html).toContain('看全部<br/><span class="mono">read_all</span>');
+    expect(html).toContain('合并主数据<br/><span class="mono">merge</span>');
+    expect(html).toContain('看价<br/><span class="mono">view_price</span>');
+    expect(html).toContain('看经手人<br/><span class="mono">view_handler</span>');
+    expect(html).toContain('导<br/><span class="mono">export</span>');
   });
 
   it('矩阵是 25 域 × 11 动作 = 275 个格子，岗位 seg 渲染岗位名', () => {

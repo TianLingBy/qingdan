@@ -21,6 +21,7 @@ import { useCompanyLabel } from '../../lib/company-directory';
 import { formatQty } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState, type ListState } from '../../lib/list-state';
+import { Alert, Button, PageHeader, Toolbar } from '../../ui';
 import { authApi, authKeys } from '../auth/auth-api';
 import { masterdataApi } from '../masterdata/masterdata-api';
 import { BatchCostAdjustments } from './BatchCostAdjustments';
@@ -68,6 +69,8 @@ export interface InventoryPageViewProps {
   readonly keyword: string;
   readonly filter: InventoryQuickFilter;
   readonly alertsByBatch: ReadonlyMap<string, InventoryAlertItem>;
+  /** chips 计数：`all` 是整批结果总数，其余是当页命中数（后端没有这几个筛选参数）。 */
+  readonly filterCounts: Readonly<Record<InventoryQuickFilter, number>>;
   readonly productNames: ReadonlyMap<string, string>;
   readonly companyLabel: (id: string) => string;
   readonly employeeLabel: (id: string) => string;
@@ -96,6 +99,7 @@ function InventoryPageView({
   keyword,
   filter,
   alertsByBatch,
+  filterCounts,
   productNames,
   companyLabel,
   employeeLabel,
@@ -115,52 +119,44 @@ function InventoryPageView({
   onRetry,
 }: InventoryPageViewProps) {
   return (
-    <section>
-      <div className="ph">
-        <div>
-          <h1>库存数量</h1>
-          <p>
-            按批次看可用量、库龄与低库存预警。可用量 = 入库 − 已引用 − 在途 −
-            占用，是唯一可引用数字（D38）；预警口径见
-            `/inventory/alerts`（D104）。
-          </p>
-        </div>
-        <div className="acts">
-          <button
-            type="button"
-            className="btn"
-            disabled={!canExport}
-            title={
-              canExport
-                ? '导出当前筛选条件下的库存批次 · 需要 inventory_qty.export 权限'
-                : '需要 inventory_qty.export 权限'
-            }
-            onClick={onExport}
-          >
-            <Icon name="arrow-in" className="ic" />
-            导出 CSV
-          </button>
-          {canViewCostAdjustments ? (
-            <button
-              type="button"
-              className="btn"
-              disabled={!canChangeCostAdjustments}
+    <section className="page-body">
+      <PageHeader
+        title="库存数量"
+        subtitle="按批次看可用量、库龄与低库存预警。可用量 = 入库 − 已引用 − 在途 − 占用，是唯一可引用数字（D38）；预警口径见 `/inventory/alerts`（D104）。"
+        aside={
+          <>
+            <Button
+              icon="arrow-in"
+              disabled={!canExport}
               title={
-                canChangeCostAdjustments
-                  ? '按批次查看并处理成本更正 · 需要 inventory_qty.update 或 inventory_qty.approve 权限'
-                  : '需要 inventory_qty.update 或 inventory_qty.approve 权限'
+                canExport
+                  ? '导出当前筛选条件下的库存批次 · 需要 inventory_qty.export 权限'
+                  : '需要 inventory_qty.export 权限'
               }
-              onClick={onOpenCostAdjustment}
+              onClick={onExport}
             >
-              <Icon name="adjust" className="ic" />
-              成本更正
-            </button>
-          ) : null}
-        </div>
-      </div>
+              导出 CSV
+            </Button>
+            {canViewCostAdjustments ? (
+              <Button
+                icon="adjust"
+                disabled={!canChangeCostAdjustments}
+                title={
+                  canChangeCostAdjustments
+                    ? '按批次查看并处理成本更正 · 需要 inventory_qty.update 或 inventory_qty.approve 权限'
+                    : '需要 inventory_qty.update 或 inventory_qty.approve 权限'
+                }
+                onClick={onOpenCostAdjustment}
+              >
+                成本更正
+              </Button>
+            ) : null}
+          </>
+        }
+      />
 
       <div id="dyn" data-state={state}>
-        <div className="tools">
+        <Toolbar>
           <label className="field">
             <Icon name="search" className="ic" />
             <input
@@ -172,6 +168,8 @@ function InventoryPageView({
             />
           </label>
           <div className="chips" aria-label="库存快速筛选">
+            {/* 稿子 `PG.inventory.tools()`（index.html:1684-1687）：`<图标?>标签<b>计数</b>`。
+                计数只在 chips 上，不在警报列上（测试断言警报列后面不许紧跟 `<b>`）。 */}
             {QUICK_FILTERS.map((item) => (
               <button
                 key={item.key}
@@ -181,19 +179,14 @@ function InventoryPageView({
                 data-fkey={`inv|${item.key}`}
                 title={
                   item.key === 'all'
-                    ? '显示当前页全部批次'
+                    ? '不筛选，显示全部批次（当前页）'
                     : '后端列表没有该筛选参数，这里筛选当前页返回结果'
                 }
                 onClick={() => onFilterChange(item.key)}
               >
-                {item.icon ? (
-                  <span className="rowacts">
-                    <Icon name={item.icon} className="ic" />
-                    {item.label}
-                  </span>
-                ) : (
-                  item.label
-                )}
+                {item.icon ? <Icon name={item.icon} className="ic" /> : null}
+                {item.label}
+                <b>{filterCounts[item.key]}</b>
               </button>
             ))}
           </div>
@@ -206,14 +199,10 @@ function InventoryPageView({
               </span>
             ))}
           </div>
-        </div>
+        </Toolbar>
 
         {exportError ? (
-          <div className="alert alert-bad alert-sm" role="alert">
-            <div className="alert-row">
-              <span>{exportError}</span>
-            </div>
-          </div>
+          <Alert kind="bad">{exportError}</Alert>
         ) : null}
 
         <div id="tbl">
@@ -263,19 +252,14 @@ function InventoryPageView({
                             </span>
                           )}
                         </td>
-                        <td>
-                          <span
-                            className="inv-company"
-                            title={companyLabel(batch.companyId)}
-                          >
-                            {companyLabel(batch.companyId)}
-                          </span>
-                          <span
-                            className="inv-keeper"
-                            title={employeeLabel(batch.custodianId)}
-                          >
-                            保管 {employeeLabel(batch.custodianId)}
-                          </span>
+                        {/* 稿子（index.html:1695）：公司名是单元格的裸文本，保管人是它下面的
+                            `small`（块级小字），不是两个并排的 `span`。 */}
+                        <td title={companyLabel(batch.companyId)}>
+                          {companyLabel(batch.companyId)}
+                          {/* 整串插值（不写成 `保管 {x}`）：稿子 `PG.inventory.table` 的
+                              `small` 里是一个文本节点，拆成两段会让读屏把一个词读成两截，
+                              `ui:dom` 也按节点逐个比对。 */}
+                          <small>{`保管 ${employeeLabel(batch.custodianId)}`}</small>
                         </td>
                         <NumericCell>{formatQty(batch.inboundQty)}</NumericCell>
                         <td>
@@ -296,7 +280,7 @@ function InventoryPageView({
                         <NumericCell>
                           <span className={`age${age >= 45 ? ' slow' : ''}`}>
                             <Icon name="clock" className="ic" />
-                            {age} 天
+                            {`${age} 天`}
                           </span>
                         </NumericCell>
                         <td>
@@ -451,6 +435,15 @@ export function InventoryPage() {
   const displayState =
     listState === 'filled' && rows.length === 0 ? 'empty' : listState;
   const alertsByBatch = new Map(alerts.map((item) => [item.batchId, item]));
+  const filterCounts = useMemo(
+    () => ({
+      all: total,
+      low: allRows.filter((batch) => quickFilterMatches(batch, 'low', alertBatchIds)).length,
+      transit: allRows.filter((batch) => quickFilterMatches(batch, 'transit', alertBatchIds)).length,
+      hold: allRows.filter((batch) => quickFilterMatches(batch, 'hold', alertBatchIds)).length,
+    }),
+    [allRows, alertBatchIds, total],
+  );
   const productNames = new Map(
     (products.data?.items ?? []).map((product) => [product.id, product.name]),
   );
@@ -490,6 +483,7 @@ export function InventoryPage() {
         keyword={keyword}
         filter={filter}
         alertsByBatch={alertsByBatch}
+        filterCounts={filterCounts}
         productNames={productNames}
         companyLabel={companyLabel}
         employeeLabel={employeeLabel}

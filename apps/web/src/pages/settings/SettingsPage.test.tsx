@@ -148,8 +148,8 @@ describe('设置中心（#343）', () => {
     const html = render(() => undefined);
     expect(html).toContain('data-state="loading"');
     expect(html).toContain('st-block st-loading');
-    // 骨架是五条灰块，不是转圈
-    expect((html.match(/animate-pulse/g) ?? []).length).toBeGreaterThanOrEqual(5);
+    // 骨架用稿子的 `.sk`（v3.0 起不再用 Tailwind 的 animate-pulse 自拼骨架）
+    expect((html.match(/class="sk"/g) ?? []).length).toBeGreaterThanOrEqual(4);
   });
 
   it('有数据时挂 filled，并把「换号」按钮置灰（后端还没有端点）', () => {

@@ -62,12 +62,17 @@ export interface ChipProps {
   readonly children: ReactNode;
   readonly on?: boolean;
   readonly count?: number | string;
+  /** 前置图标：稿子 `chip` 允许 `图标 + 文案 + 计数`（日志页的成功/被拒绝）。 */
+  readonly icon?: IconName;
+  /** 悬停说明；不传时不输出 title（与稿子按钮一致）。 */
+  readonly title?: string;
   readonly onClick?: () => void;
 }
 
-export function Chip({ children, on, count, onClick }: ChipProps) {
+export function Chip({ children, on, count, icon, title, onClick }: ChipProps) {
   return (
-    <button type="button" className={on ? 'chip on' : 'chip'} onClick={onClick}>
+    <button type="button" className={on ? 'chip on' : 'chip'} title={title} onClick={onClick}>
+      {icon && <Icon name={icon} className="ic" />}
       {children}
       {count !== undefined && <b>{count}</b>}
     </button>
@@ -122,11 +127,17 @@ export interface SegProps {
   readonly options: readonly SegOption[];
   readonly value: string;
   readonly onChange: (value: string) => void;
+  /** 悬停说明：稿子 `seg()` 的 `title="选择要查看的岗位"`。 */
+  readonly title?: string;
 }
 
-export function Seg({ options, value, onChange }: SegProps) {
+/**
+ * 分段选择器。稿子 `seg()` 产出的是裸 `div.seg > button`，没有 `role="group"` ——
+ * 这里保持同构（按钮本身带 `aria-pressed`，选择态对读屏是可读的）。
+ */
+export function Seg({ options, value, onChange, title }: SegProps) {
   return (
-    <div className="seg" role="group">
+    <div className="seg" title={title}>
       {options.map((option) => (
         <button
           key={option.value}
@@ -147,13 +158,32 @@ export interface SearchProps {
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly kbd?: string;
+  /** 无障碍名字；省略时用 placeholder（稿子的 `.field` 没有可见标签）。 */
+  readonly label?: string;
 }
 
-export function Search({ placeholder, value, onChange, kbd }: SearchProps) {
+/**
+ * 稿子的 `searchField()`（`design/v3.0/index.html:1554`）：
+ *
+ * ```html
+ * <label class="field"><svg class="ic">…</svg><input placeholder="…"></label>
+ * ```
+ *
+ * 注意**不是** `.search`：`.search` 是顶栏那颗「搜索 / ⌘K」的假输入框
+ * （`span` + `.kbd`，见稿子 L126），列表页筛选条用的是 `.field`（L218，36px、
+ * 聚焦时描边变深）。用错类名不只是对不上第 7 关 —— 视觉上列表页的搜索框
+ * 会比稿子少一圈 focus 高亮。
+ */
+export function Search({ placeholder, value, onChange, kbd, label }: SearchProps) {
   return (
-    <label className="search">
+    <label className="field">
       <Icon name="search" />
-      <input value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
+      <input
+        value={value}
+        placeholder={placeholder}
+        aria-label={label ?? placeholder}
+        onChange={(event) => onChange(event.target.value)}
+      />
       {kbd && <kbd className="kbd">{kbd}</kbd>}
     </label>
   );

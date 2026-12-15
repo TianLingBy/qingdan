@@ -89,16 +89,18 @@ describe('SessionsBlock 首屏', () => {
     );
   }
 
-  it('首屏输出「正在读取登录设备」而不是空白', () => {
-    // 空白会让人以为没有设备，而实际是还没拉到 —— 这两件事必须区分
+  it('首屏输出骨架而不是空白', () => {
+    // 空白会让人以为没有设备，而实际是还没拉到 —— 这两件事必须区分。
+    // v3.0 起加载态是稿子的 `.st-wrap.st-skel` + `.sk`，不再是一行「正在读取…」。
     const html = render();
     expect(html).toContain('我的登录设备');
-    expect(html).toContain('正在读取登录设备');
+    expect(html).toContain('class="st-wrap st-skel"');
+    expect(html).toContain('class="sk"');
   });
 
   it('首屏是 loading 态，不是 filled 或 error', () => {
     const html = render();
-    expect(html).toContain('data-state="loading"');
-    expect(html).not.toContain('data-state="filled"');
+    // 四个状态块常驻 DOM，第一个 data-state 是外层 StateBlock 的当前状态。
+    expect(html.match(/data-state="([^"]*)"/)?.[1]).toBe('loading');
   });
 });

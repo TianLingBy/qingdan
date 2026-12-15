@@ -9,7 +9,7 @@ import {
   type AdminAccountStatus,
 } from '../../api/admin-accounts';
 import { fetchMe } from '../../api/platform';
-import { describeListError } from '../../components/ListStates';
+import { describeListError, ListEmpty, ListError } from '../../components/ListStates';
 import { allows, type ScopeAction } from '../../lib/access';
 import { formatShanghaiDateTime } from '../../lib/date';
 import {
@@ -18,7 +18,7 @@ import {
   canToggleAdminAccount,
 } from '../../lib/developer-access';
 import { resolveListState } from '../../lib/list-state';
-import { Alert, Button, EmptyState, ErrorState, FormModal, ListPage, Status, type Column } from '../../ui';
+import { Alert, Button, FormModal, ListPage, Status, type Column } from '../../ui';
 import {
   hasErrors,
   maskPhone,
@@ -197,19 +197,19 @@ export function DeveloperConsolePage() {
         state={state}
         empty={
           canRead ? (
-            <EmptyState icon="employees" title="还没有管理员账号" desc="点右上角「新建账号」添加。" />
+            <ListEmpty icon="employees" title="还没有管理员账号" hint="点右上角「新建账号」添加。" />
           ) : (
-            <EmptyState
+            <ListEmpty
               icon="shield"
               title="没有开发者控制台权限"
-              desc="缺 api_integration.read 权限点；请联系有权限设置的人开通。"
+              hint="缺 api_integration.read 权限点；请联系有权限设置的人开通。"
             />
           )
         }
         error={
-          <ErrorState
+          <ListError
             title="账号列表加载失败"
-            desc={describeListError('账号列表加载失败', listQuery.error)}
+            message={describeListError('账号列表加载失败', listQuery.error)}
             onRetry={() => void listQuery.refetch()}
           />
         }
