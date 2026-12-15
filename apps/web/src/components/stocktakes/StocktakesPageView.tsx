@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { formatQty } from '../../lib/decimal';
 import type { ListState } from '../../lib/list-state';
 import { STOCKTAKE_STATUS_TONE } from '../../pages/reversals/reversals-api';
+import { Button, PageHeader, Toolbar } from '../../ui';
 import { Icon } from '../icons/Icon';
 
 export type StocktakeStatusFilter = '' | StocktakeStatus;
@@ -319,42 +320,35 @@ export function StocktakesPageView({
   const hasFilters = status !== '' || keyword.trim() !== '';
 
   return (
-    <section>
-      <div className="ph">
-        <div>
-          <h1>盘点</h1>
-          <p>
-            盘盈 / 盘亏分别建单（`/stocktakes/increases` ·
-            `/stocktakes/decreases`），审批通过后追加 I
-            单流水，不直接改批次数量（D47 / D67）；驳回必须写原因。
-          </p>
-        </div>
-        <div className="acts">
-          <button
-            type="button"
-            className="btn pri btn-p"
-            disabled={!canIncrease}
-            title={pageActionTitle(canIncrease, 'create', '盘盈单')}
-            onClick={() => onCreate('increase')}
-          >
-            <Icon name="plus" className="ic" />
-            盘盈单
-          </button>
-          <button
-            type="button"
-            className="btn btn-g"
-            disabled={!canDecrease}
-            title={pageActionTitle(canDecrease, 'delete', '盘亏单')}
-            onClick={() => onCreate('decrease')}
-          >
-            <Icon name="trash" className="ic" />
-            盘亏单
-          </button>
-        </div>
-      </div>
+    <section className="page-body">
+      <PageHeader
+        title="盘点"
+        subtitle="盘盈 / 盘亏分别建单（`/stocktakes/increases` · `/stocktakes/decreases`），审批通过后追加 I 单流水，不直接改批次数量（D47 / D67）；驳回必须写原因。"
+        aside={
+          <>
+            <Button
+              variant="pri"
+              icon="plus"
+              disabled={!canIncrease}
+              title={pageActionTitle(canIncrease, 'create', '盘盈单')}
+              onClick={() => onCreate('increase')}
+            >
+              盘盈单
+            </Button>
+            <Button
+              icon="trash"
+              disabled={!canDecrease}
+              title={pageActionTitle(canDecrease, 'delete', '盘亏单')}
+              onClick={() => onCreate('decrease')}
+            >
+              盘亏单
+            </Button>
+          </>
+        }
+      />
 
       <div id="dyn" data-state={state}>
-        <div className="tools">
+        <Toolbar>
           <label className="field">
             <Icon name="search" className="ic" />
             <input
@@ -379,7 +373,7 @@ export function StocktakesPageView({
               </button>
             ))}
           </div>
-        </div>
+        </Toolbar>
 
         {actionError ? (
           <div className="alert alert-bad alert-sm">

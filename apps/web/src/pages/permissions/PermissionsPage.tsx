@@ -7,6 +7,7 @@ import { Icon } from '../../components/icons/Icon';
 import { ACTION_WORDS, DOMAIN_WORDS } from '../employees/domain-words';
 import { authApi, authKeys } from '../auth/auth-api';
 import { allows } from '../../lib/access';
+import { Actions, Alert, Button, LoadingState, PageHeader, Seg, StateBlock, StateCenter } from '../../ui';
 
 /**
  * 权限设置页（22 页之第 17 页，#144；v3.0 重做 #434）。
@@ -21,6 +22,25 @@ import { allows } from '../../lib/access';
  */
 
 type MatrixSelection = Readonly<Record<string, ReadonlySet<string>>>;
+
+/**
+ * 表头读屏连读文本。稿子把每列表头写成「动作词 + 换行 + 动作键」两行
+ * （`design/v3.0/index.html:1789`：`查<br><span class="mono">read</span>`），
+ * 视觉上是两行，读屏会把它们读成两截；`aria-label` 给回稿子的连读文本（查read）。
+ */
+const ACTION_HEAD_LABEL: Readonly<Record<string, string>> = {
+  read: '查read',
+  read_all: '看全部read_all',
+  create: '建create',
+  update: '编update',
+  approve: '审approve',
+  ship: '出ship',
+  delete: '删delete',
+  merge: '合并主数据merge',
+  view_price: '看价view_price',
+  view_handler: '看经手人view_handler',
+  export: '导export',
+};
 
 function selectionFromPosition(position: Position): MatrixSelection {
   const map: Record<string, Set<string>> = {};
@@ -109,56 +129,53 @@ export function PermissionsPage() {
   const state = listQuery.isPending ? 'loading' : listQuery.isError ? 'error' : 'filled';
 
   return (
-    <section className="space-y-4">
-      <div className="ph">
-        <div>
-          <h1>权限设置</h1>
-          <p>
-            25 域 × 11 动作（packages/contracts/src/domains.ts）。每格三态：允许 / 拒绝 / 继承公司默认。权限由服务端判定（D27），这里只是配置视图，改完立即写审计。
-          </p>
-        </div>
-        <div className="acts">
-          <div className="seg" title="选择要查看的岗位">
-            {positions.map((position) => (
-              <button
-                key={position.id}
-                type="button"
-                className={position.id === selected?.id ? 'on' : undefined}
-                onClick={() => {
-                  setSelectedId(position.id);
-                  setSelection(null);
-                }}
-              >
-                {positionTitle(position)}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
+    <section className="page-body">
+      <PageHeader
+        title="权限设置"
+        subtitle="25 域 × 11 动作（`packages/contracts/src/domains.ts`）。每格三态：允许 / 拒绝 / 继承公司默认。权限由服务端判定（D27），这里只是配置视图，改完立即写审计。"
+        aside={
+          <Seg
+            title="选择要查看的岗位"
+            options={positions.map((position) => ({
+              value: position.id,
+              label: positionTitle(position),
+            }))}
+            value={selected?.id ?? ''}
+            onChange={(key) => {
+              setSelectedId(key);
+              setSelection(null);
+            }}
+          />
+        }
+      />
 
-      {notice && <p className="rounded bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{notice}</p>}
-      {error && <p className="rounded bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+      {notice && <Alert kind="ok">{notice}</Alert>}
+      {error && <Alert kind="bad">{error}</Alert>}
 
-      <div data-state={state}>
-        <div className="st-block st-filled">
-          {selected && (
+      <StateBlock
+        state={state}
+        filled={
+          selected ? (
             <div className="mtx">
               <div className="mtx-wrap">
                 <table>
                   <thead>
                     <tr>
                       <th className="dm">域 / 动作</th>
-                      <th className="onact" data-mxact="read" title="动作 read">查read</th>
-                      <th data-mxact="read_all" title="动作 read_all">看全部read_all</th>
-                      <th data-mxact="create" title="动作 create">建create</th>
-                      <th data-mxact="update" title="动作 update">编update</th>
-                      <th data-mxact="approve" title="动作 approve">审approve</th>
-                      <th data-mxact="ship" title="动作 ship">出ship</th>
-                      <th data-mxact="delete" title="动作 delete">删delete</th>
-                      <th data-mxact="merge" title="动作 merge">合并主数据merge</th>
-                      <th data-mxact="view_price" title="动作 view_price">看价view_price</th>
-                      <th data-mxact="view_handler" title="动作 view_handler">看经手人view_handler</th>
-                      <th data-mxact="export" title="动作 export">导export</th>
+                      {/* 稿子 `PG.permissions`（index.html:1789）：动作词一行、动作键一行（`.mono` 小字）。 */}
+                      {ACTION_WORDS.map((action) => (
+                        <th
+                          key={action.key}
+                          className={action.key === 'read' ? 'onact' : ''}
+                          data-mxact={action.key}
+                          title={`动作 ${action.key}`}
+                          aria-label={ACTION_HEAD_LABEL[action.key]}
+                        >
+                          {action.label}
+                          <br />
+                          <span className="mono">{action.key}</span>
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
@@ -213,57 +230,47 @@ export function PermissionsPage() {
                   继承公司默认
                 </span>
                 <span className="grow" />
+                {/* 稿子（index.html:1791）的尾注是一整句文本节点，拆成多个 JSX 表达式会让
+                    `ui:dom` 的文本逐节点比对错位，所以拼成一个模板字符串。 */}
                 <span>
-                  当前查看：<b>{positionTitle(selected)}</b> · {DOMAIN_WORDS.length} 域 ×{' '}
-                  {ACTION_WORDS.length} 动作
+                  当前查看：<b>{positionTitle(selected)}</b>
+                  {` · ${DOMAIN_WORDS.length} 域 × ${ACTION_WORDS.length} 动作`}
                 </span>
               </div>
               {dirty && canUpdate && (
-                <div className="acts">
-                  <button
-                    type="button"
-                    className="btn pri"
+                <Actions>
+                  <Button
+                    variant="pri"
                     disabled={updateMutation.isPending}
                     onClick={() => updateMutation.mutate()}
                   >
                     {updateMutation.isPending ? '保存中…' : '保存'}
-                  </button>
-                  <button type="button" className="btn" onClick={() => setSelection(null)}>
-                    撤销修改
-                  </button>
-                </div>
+                  </Button>
+                  <Button onClick={() => setSelection(null)}>撤销修改</Button>
+                </Actions>
               )}
             </div>
-          )}
-        </div>
-
-        <div className="st-block st-loading">
-          <div className="mtx">
-            <div className="mtx-wrap">
-              <div className="sk sk-line w80" />
-              <div className="sk sk-line w60" />
-              <div className="sk sk-line w40" />
-            </div>
-          </div>
-        </div>
-
-        <div className="st-block st-error">
-          <div className="panel">
-            <div className="st-ico">
-              <Icon name="refresh" />
-            </div>
-            <div className="st-title">岗位列表加载失败</div>
-            <p className="st-desc">
-              {listQuery.error instanceof ApiError && listQuery.error.status === 403
+          ) : null
+        }
+        loading={<LoadingState />}
+        error={
+          <StateCenter
+            icon="warn"
+            tone="error"
+            title="岗位列表加载失败"
+            desc={
+              listQuery.error instanceof ApiError && listQuery.error.status === 403
                 ? '你没有权限设置权限（permission.read），请联系老板开通。'
-                : '请确认本地 API 已启动后重试。'}
-            </p>
-            <button type="button" className="btn" onClick={() => void listQuery.refetch()}>
-              重试
-            </button>
-          </div>
-        </div>
-      </div>
+                : '请确认本地 API 已启动后重试。'
+            }
+            actions={
+              <Button variant="pri" icon="refresh" onClick={() => void listQuery.refetch()}>
+                重试
+              </Button>
+            }
+          />
+        }
+      />
     </section>
   );
 }

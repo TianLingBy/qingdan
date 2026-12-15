@@ -490,7 +490,7 @@ function OrderForm({
           <button
             type="button"
             onClick={() => onNewCustomerToggle(!newCustomerOpen)}
-            className="btn btn-s form-add"
+            className="btn sm form-add"
           >
             {newCustomerOpen ? '取消新建，改从已有客户里选' : '+ 新建客户'}
           </button>

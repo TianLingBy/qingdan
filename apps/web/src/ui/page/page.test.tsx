@@ -26,7 +26,7 @@ describe('ui/page/ListPage（#511）', () => {
         pager={{ page: 1, pageCount: 1, onChange: () => {} }}
       />,
     );
-    expect(out).toContain('class="wrap"');
+    expect(out).toContain('class="page-body"');
     expect(out).toContain('class="ph"');
     expect(out).toContain('class="tools"');
     expect(out).toContain('class="tw"');
@@ -44,11 +44,12 @@ describe('ui/page/ListPage（#511）', () => {
         state="empty"
       />,
     );
-    expect(out).toContain('data-state="empty"');
-    expect(out).toContain('st-block st-filled');
-    expect(out).toContain('st-block st-empty');
-    expect(out).toContain('st-block st-loading');
-    expect(out).toContain('st-block st-error');
+    // 稿子 `tableCard()`（`design/v3.0/index.html:1541`）把四态做成 **tbody 里常驻的三行**
+    // `tr.st-tr.st-*`，`data-state` 挂在 tbody 上靠 CSS 显隐；没有 `.st-block` 那层宿主。
+    expect(out).toContain('<tbody data-state="empty"');
+    expect(out).toContain('st-tr st-empty');
+    expect(out).toContain('st-tr st-loading');
+    expect(out).toContain('st-tr st-error');
   });
 
   it('无权限按钮 disabled + title，不隐藏', () => {

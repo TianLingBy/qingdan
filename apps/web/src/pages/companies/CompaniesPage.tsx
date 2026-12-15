@@ -2,14 +2,14 @@ import type { Company } from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { platformAdminApi } from '../../api/platform-admin';
-import { describeListError } from '../../components/ListStates';
+import { describeListError, ListEmpty, ListError } from '../../components/ListStates';
 import { useActiveCompany } from '../../layouts/company-switcher';
 import { allows, type ScopeAction } from '../../lib/access';
 import { companyDirectoryQueryKey } from '../../lib/company-directory';
 import { formatShanghaiDateTime } from '../../lib/date';
 import { resolveListState } from '../../lib/list-state';
 import { describeWriteError, isStaleVersionError } from '../../lib/write-error';
-import { Alert, Button, EmptyState, ErrorState, FormModal, ListPage, ModalActs, Status, type Column } from '../../ui';
+import { Alert, Button, FormModal, ListPage, ModalActs, Status, type Column } from '../../ui';
 import { authApi, authKeys } from '../auth/auth-api';
 
 /** 改名弹窗里正在编辑的那一行。 */
@@ -297,16 +297,16 @@ export function CompaniesPage() {
         rowKey={(company) => company.id}
         state={state}
         empty={
-          <EmptyState
+          <ListEmpty
             icon="building"
             title="还没有子公司"
-            desc="登记子公司与公司码后，数据按公司隔离（D15）。"
+            hint="登记子公司与公司码后，数据按公司隔离（D15）。"
           />
         }
         error={
-          <ErrorState
+          <ListError
             title="公司列表加载失败"
-            desc={describeListError('公司列表加载失败', listQuery.error)}
+            message={describeListError('公司列表加载失败', listQuery.error)}
             onRetry={() => void listQuery.refetch()}
           />
         }

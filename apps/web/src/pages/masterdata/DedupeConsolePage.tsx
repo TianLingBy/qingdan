@@ -410,7 +410,7 @@ export function DedupeConsolePage() {
                           {pair.state === 'kept' ? (
                             <button
                               type="button"
-                              className="btn btn-ghost btn-s"
+                              className="btn sm btn-ghost"
                               disabled={!mergeAllowed}
                               title={
                                 mergeAllowed
@@ -449,7 +449,7 @@ export function DedupeConsolePage() {
                               </select>
                               <button
                                 type="button"
-                                className="btn btn-primary btn-s"
+                                className="btn sm btn-primary"
                                 disabled={!mergeAllowed || direction === undefined}
                                 title={
                                   mergeAllowed
@@ -464,7 +464,7 @@ export function DedupeConsolePage() {
                               </button>
                               <button
                                 type="button"
-                                className="btn btn-ghost btn-s"
+                                className="btn sm btn-ghost"
                                 disabled={!mergeAllowed}
                                 title={
                                   mergeAllowed

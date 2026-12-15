@@ -224,9 +224,13 @@ describe('库存数量页（#143）', () => {
     expect(html).toContain('低库存预警');
     expect(html).toContain('有在途');
     expect(html).toContain('有占用');
-    expect(html).not.toContain('全部<b>');
+    // 稿子 chips 带计数（`design/v3.0/index.html:1684-1687`）：`标签<b>计数</b>`。
+    // 计数只挂在 chips 上；警报列本身不允许紧跟 `<b>`（下一行）。
+    expect(html).toContain('全部<b>1</b>');
     expect(html).not.toContain('低库存预警</span><b>');
-    expect(html).toContain('<span class="rowacts">');
+    expect(html).toContain('data-fkey="inv|low"');
+    expect(html).toContain('data-fkey="inv|transit"');
+    expect(html).toContain('data-fkey="inv|hold"');
     expect(html).toContain('aria-label="库存构成图例"');
     expect(html).toContain('background:var(--ink-3)');
     expect(html).toContain('background:var(--transit)');
@@ -435,9 +439,11 @@ describe('库存流水页（#143）', () => {
 
     expect(html).toContain('class="field"');
     expect(html).toContain('class="chips"');
-    expect(html).not.toContain('全部<b>');
-    expect(html).not.toContain('入库<b>');
-    expect(html).not.toContain('出库<b>');
+    // 稿子 chips 带计数（`design/v3.0/index.html:1715-1716`）：`标签<b>计数</b>`。
+    // 计数口径 = 当前这一批（契约是游标分页、没有 total），标题里写明了范围。
+    expect(html).toContain('全部<b>2</b>');
+    expect(html).toContain('入库<b>1</b>');
+    expect(html).toContain('出库<b>1</b>');
     expect(html).toContain('ftype in');
     expect(html).toContain('ftype out');
     expect(html).toContain('只追加，不允许改历史流水');
@@ -497,6 +503,7 @@ describe('库存流水页（#143）', () => {
         employeeLabel={() => '仓管'}
         keyword=""
         direction="all"
+        filterCounts={{ all: 1, in: 0, out: 1 }}
         batchLabel="P-0001"
         canExport
         pageIndex={0}

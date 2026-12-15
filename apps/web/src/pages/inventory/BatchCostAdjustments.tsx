@@ -420,7 +420,7 @@ export function BatchCostAdjustments({
                             setActionResult(null);
                             approve.mutate(item);
                           }}
-                          className="btn btn-s"
+                          className="btn sm"
                         >
                           审批通过
                         </button>
@@ -432,7 +432,7 @@ export function BatchCostAdjustments({
                             setRejectReason('');
                             setRejectError(null);
                           }}
-                          className="btn btn-s text-bad"
+                          className="btn sm text-bad"
                         >
                           驳回
                         </button>

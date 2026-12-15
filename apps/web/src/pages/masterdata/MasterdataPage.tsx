@@ -764,7 +764,7 @@ export function MasterDetail({
               onClick={onEdit}
               disabled={!canUpdate}
               title={canUpdate ? allowTitle('编辑', domain, 'update') : denyTitle(domain, 'update')}
-              className="btn btn-s"
+              className="btn sm"
             >
               <Icon name="pencil" size={14} />
               编辑
@@ -774,7 +774,7 @@ export function MasterDetail({
               onClick={onDelete}
               disabled={!canDelete}
               title={canDelete ? allowTitle('删除', domain, 'delete') : denyTitle(domain, 'delete')}
-              className="btn btn-s"
+              className="btn sm"
             >
               <Icon name="trash" size={14} />
               删除
@@ -818,7 +818,7 @@ export function MasterDetail({
             <button
               type="button"
               onClick={() => setShowContacts(true)}
-              className="btn btn-s act-end"
+              className="btn sm act-end"
             >
               <Icon name="trend" size={14} />
               按对接人看流水

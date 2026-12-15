@@ -501,7 +501,7 @@ function OrderForm({
           <button
             type="button"
             onClick={() => onNewProcessorToggle(!newProcessorOpen)}
-            className="btn btn-s form-add"
+            className="btn sm form-add"
           >
             {newProcessorOpen ? '取消新建，改从已有加工厂里选' : '+ 新建加工厂'}
           </button>

@@ -2,12 +2,12 @@ import type { ScopeMatrix } from '@qingdan/contracts';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { fetchEmployees, fetchMe, fetchPositions, type EmployeeSummary } from '../../api/platform';
-import { describeListError } from '../../components/ListStates';
+import { describeListError, ListEmpty, ListError } from '../../components/ListStates';
 import { authKeys } from '../auth/auth-api';
 import { useCompanyDirectory } from '../../layouts/company-switcher';
 import { allows } from '../../lib/access';
 import { resolveListState } from '../../lib/list-state';
-import { Button, EmptyState, ErrorState, ListPage, Select, Status, Tag, type Column } from '../../ui';
+import { Button, ListPage, Select, Status, Tag, type Column } from '../../ui';
 import { PermissionOverridePanel } from './PermissionOverridePanel';
 
 /**
@@ -272,27 +272,27 @@ export function EmployeesPage() {
         state={state}
         empty={
           canRead ? (
-            <EmptyState
+            <ListEmpty
               icon="employees"
               title={hasFilter ? '没有匹配的员工' : '还没有员工'}
-              desc={
+              hint={
                 hasFilter
                   ? '换个关键词，或把状态 / 公司 / 岗位筛选清回「全部」。'
                   : '员工建档后按岗位分配权限，停用即断权。'
               }
             />
           ) : (
-            <EmptyState
+            <ListEmpty
               icon="shield"
               title="没有员工管理权限"
-              desc="缺 employee.read 权限点，列表不会返回数据；请联系老板开通。"
+              hint="缺 employee.read 权限点，列表不会返回数据；请联系老板开通。"
             />
           )
         }
         error={
-          <ErrorState
+          <ListError
             title="员工列表加载失败"
-            desc={describeListError('员工列表加载失败', employeesQuery.error)}
+            message={describeListError('员工列表加载失败', employeesQuery.error)}
             onRetry={() => void employeesQuery.refetch()}
           />
         }

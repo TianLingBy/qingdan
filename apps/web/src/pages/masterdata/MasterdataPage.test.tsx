@@ -196,12 +196,12 @@ describe('商品资料页', () => {
     );
 
     expect(html).toContain('data-state="filled"');
-    // 四态改由 ListPage 骨架的四个 .st-block 承载（四分支常驻，靠 [data-state] 显隐），
-    // 不再是 tbody 里的三行 st-tr —— 这是 #431 迁到 ui/ListPage 后的有意差异。
-    expect(html).toContain('st-block st-filled');
-    expect(html).toContain('st-block st-loading');
-    expect(html).toContain('st-block st-error');
-    expect(html).toContain('st-block st-empty');
+    // 稿子 `tableCard()` 的四态是 tbody 里常驻的三行 `tr.st-tr.st-*`，
+    // 数据行只带 r-row，靠 `tbody[data-state]` 显隐（`app-v30.css:554`）。
+    expect(html).toContain('<tbody data-state="filled"');
+    expect(html).toContain('st-tr st-empty');
+    expect(html).toContain('st-tr st-loading');
+    expect(html).toContain('st-tr st-error');
     // 数据行只带 r-row（+ 稿子的 click），不能带 st-tr（否则 filled 状态下会被隐藏，#337）
     expect(html).toContain('class="r-row click"');
     expect(html).not.toContain('r-row st-tr');

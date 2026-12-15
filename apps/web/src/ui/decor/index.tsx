@@ -51,3 +51,25 @@ export function useToasts() {
 export function SkyHint({ children }: { readonly children: ReactNode }) {
   return <div className="sky-hint">{children}</div>;
 }
+
+/** 流程图节点代号（稿子 `PG.flow` 的 `.node .big`：700 34px 等宽字）。 */
+export function FlowCode({ children }: { readonly children: ReactNode }) {
+  return <div className="big">{children}</div>;
+}
+
+/**
+ * 流水类型标（稿子 `PG['inventory-flows']` L1724 的 `span.ftype {in|out|lock|adjust}`）。
+ *
+ * 为什么下沉到这里：`.ftype` 与 `.ftype.in/.out` 是设计稿的零件类（`index.html:522-524`），
+ * 页面自己拼 `className={'ftype ' + key}` 会被 ui:component-only 记成手写零件债；
+ * 类型枚举又不属于任何业务域，所以放在装饰层，由页面传 `kind`。
+ */
+export function FlowType({
+  kind,
+  children,
+}: {
+  readonly kind: 'in' | 'out' | 'lock' | 'adjust';
+  readonly children: ReactNode;
+}) {
+  return <span className={`ftype ${kind}`}>{children}</span>;
+}
