@@ -17,7 +17,7 @@
     "apps/web/src/pages/masterdata/ContactDrawer.tsx": 33,
     "apps/web/src/pages/masterdata/DedupeConsolePage.tsx": 24,
     "apps/web/src/pages/permissions/PermissionsPage.tsx": 52,
-    "apps/web/src/pages/PlaceholderPage.tsx": 11,
+    "apps/web/src/pages/PlaceholderPage.tsx": 0,
     "apps/web/src/pages/processing/ProcessingOrdersPage.tsx": 1,
     "apps/web/src/pages/report/ProfitReportPage.tsx": 5,
     "apps/web/src/pages/sales/SalesOrdersPage.tsx": 2,
