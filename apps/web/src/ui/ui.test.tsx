@@ -6,7 +6,7 @@ import { createElement } from 'react';
 
 const html = (node: React.ReactElement) => renderToStaticMarkup(node);
 /** createElement 对「props 无 children、child 单独传」的重载在严格模式下会挑错，用批处理参数绕开。 */
-const el = (Comp: React.ComponentType<any>, props: Record<string, unknown> | null, child?: string) =>
+const el = (Comp: React.ElementType, props: Record<string, unknown> | null, child?: string) =>
   createElement(Comp, { ...(props ?? {}), children: child } as never);
 
 describe('ui/primitive（#510 PR-1）', () => {

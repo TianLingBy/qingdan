@@ -1280,7 +1280,7 @@ export function DetailPanel({
         <div className="alert alert-bad">
           <h4>撤销发货</h4>
           <p>
-            撤销会把单据退回「进行中」，清掉这一单的在途分段与去向（不动库存流水），之后可重新发货。
+            撤销会把单据退回「进行中」，并按在途阶段回退占用/产出（材料阶段恢复占用；成品阶段作废在途产出并恢复材料），之后可重新发货。
           </p>
           <label className="reason-field">
             <span>撤销原因（必填，会记审计）</span>

@@ -1,23 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { authKeys } from '../auth/auth-api';
-import { useState } from 'react';
-import type { ScopeMatrix } from '@qingdan/contracts';
+import { useEffect, useState } from 'react';
 import {
   adminAccountKeys,
   adminAccountsApi,
   type AdminAccount,
   type AdminAccountStatus,
 } from '../../api/admin-accounts';
-import { fetchMe } from '../../api/platform';
+import { ApiError } from '../../api/client';
+import { createDeveloperAuthApi } from '../../api/developer-auth';
 import { describeListError, ListEmpty, ListError } from '../../components/ListStates';
-import { allows, type ScopeAction } from '../../lib/access';
 import { formatShanghaiDateTime } from '../../lib/date';
 import {
   canCreateAdminAccount,
   canEnterDeveloperConsole,
   canToggleAdminAccount,
 } from '../../lib/developer-access';
-import { resolveListState } from '../../lib/list-state';
 import { Alert, Button, FormModal, ListPage, Status, type Column } from '../../ui';
 import {
   hasErrors,
@@ -26,37 +23,56 @@ import {
   validateAccountForm,
   type AccountFormErrors,
 } from './account-rules';
+import './CustomerDirectoryPage.css';
 
 /**
- * 开发者控制台 · 管理员账号（docs/design-admin-accounts.md）。
+ * 开发者控制台 · 管理员账号。
  *
- * ⚠️ 前端先行：后端还没有账号端点，数据来自 `admin-accounts.mock.ts`（内存，刷新即丢）。
- * 权限：`api_integration.read` 看 / `.create` 新建 / `.update` 启停，见 lib/developer-access.ts。
- * 页面只用 `ui/` 组件（ui-parity component-only 关），不手写设计稿零件类名与颜色。
+ * 身份与鉴权口径：
+ * - 使用**独立开发者会话**（`GET /developer/auth/me` 返回 `{ id, name, scopes }`），
+ *   不读员工 `/auth/me`，也不要求员工登录；
+ * - `api_integration.read` 看列表 / `.create` 新建 / `.update` 启停；
+ * - 三条账号端点已由后端实现（`packages/contracts/src/admin-accounts.ts`），
+ *   手机号由服务端脱敏返回，启停带强 ETag（`If-Match: "<version>"`）。
  */
 
 const EMPTY_FORM = { open: false, name: '', phone: '' };
+const developerAuthApi = createDeveloperAuthApi();
+
+function isUnauthorized(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
 
 export function DeveloperConsolePage() {
   const queryClient = useQueryClient();
-  const meQuery = useQuery({ queryKey: authKeys.me, queryFn: fetchMe });
-  const scope = meQuery.data?.scope as ScopeMatrix | undefined;
-  // `/auth/me` 还没回来时先不判无权，免得首屏闪一下「没有权限」。
-  const canRead = meQuery.data === undefined || canEnterDeveloperConsole(scope);
-  const canCreate = canCreateAdminAccount(scope);
-  const canToggle = canToggleAdminAccount(scope);
+  const meQuery = useQuery({
+    queryKey: adminAccountKeys.me,
+    queryFn: () => developerAuthApi.me(),
+    retry: false,
+  });
+  const scopes = meQuery.data?.scopes;
+  const canRead = meQuery.data !== undefined && canEnterDeveloperConsole(scopes);
+  const canCreate = canCreateAdminAccount(scopes);
+  const canToggle = canToggleAdminAccount(scopes);
 
   const listQuery = useQuery({
     queryKey: adminAccountKeys.list,
-    queryFn: () => adminAccountsApi.list(),
+    queryFn: () => adminAccountsApi.list({ limit: 100 }),
     enabled: canRead,
   });
   const accounts = listQuery.data?.items ?? [];
+  const hasMore = (listQuery.data?.nextCursor ?? null) !== null;
 
   const [form, setForm] = useState(EMPTY_FORM);
   const [formErrors, setFormErrors] = useState<AccountFormErrors>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isUnauthorized(meQuery.error) || isUnauthorized(listQuery.error)) {
+      if (typeof window !== 'undefined') window.location.assign('/developer/login');
+    }
+  }, [meQuery.error, listQuery.error]);
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: adminAccountKeys.list });
 
@@ -81,6 +97,7 @@ export function DeveloperConsolePage() {
     },
     onError: async (e) => {
       setError(e instanceof Error ? e.message : '操作失败');
+      // 409 多半是版本过期：刷新列表拿到最新 version，用户再决定是否重试。
       await invalidate();
     },
   });
@@ -91,13 +108,13 @@ export function DeveloperConsolePage() {
     if (!hasErrors(errors)) createMutation.mutate();
   };
 
-  const state = canRead
-    ? resolveListState({
-        isPending: meQuery.isPending || listQuery.isPending,
-        hasError: listQuery.isError,
-        isEmpty: accounts.length === 0,
-      })
-    : 'empty';
+  const state = meQuery.isPending || (canRead && listQuery.isPending)
+    ? 'loading'
+    : meQuery.isError || (canRead && listQuery.isError)
+      ? 'error'
+      : !canRead || accounts.length === 0
+        ? 'empty'
+        : 'filled';
 
   const columns: readonly Column<AdminAccount>[] = [
     { key: 'name', title: '姓名', render: (account) => <b>{account.name}</b> },
@@ -127,7 +144,7 @@ export function DeveloperConsolePage() {
           <Button
             variant="sm"
             disabled={!canToggle || toggleMutation.isPending}
-            title={canToggle ? undefined : '当前身份没有 api_integration.update 权限'}
+            title={canToggle ? undefined : '当前开发者会话没有 api_integration.update 权限'}
             onClick={() => toggleMutation.mutate({ account, status: next })}
           >
             {next === 'active' ? '启用' : '停用'}
@@ -138,124 +155,122 @@ export function DeveloperConsolePage() {
   ];
 
   return (
-    <>
-      <Alert kind="warn">原型：后端还没有账号接口，本页数据只存在浏览器内存里，刷新即丢失。</Alert>
-      {notice && <Alert kind="ok">{notice}</Alert>}
-      {error && <Alert kind="bad">{error}</Alert>}
+    <div className="main">
+      <div className="scroll">
+        <main className="page">
+          {notice && <Alert kind="ok">{notice}</Alert>}
+          {error && <Alert kind="bad">{error}</Alert>}
 
-      <p>
-        <Button
-          variant="pri"
-          onClick={() => {
-            if (typeof window !== 'undefined') window.location.assign('/developer/customers');
-          }}
-        >
-          进入真实客户目录
-        </Button>{' '}
-        <Button
-          variant="pri"
-          onClick={() => {
-            if (typeof window !== 'undefined') window.location.assign('/developer/business');
-          }}
-        >
-          进入业务只读
-        </Button>{' '}
-        <Button
-          variant="sm"
-          onClick={() => {
-            if (typeof window !== 'undefined') window.location.assign('/developer/login');
-          }}
-        >
-          开发者登录
-        </Button>
-      </p>
-
-      <ListPage<AdminAccount>
-        title="管理员账号"
-        subtitle="开发者控制台：新建、启用、停用管理员账号。"
-        actions={
-          canRead
-            ? [
-                {
-                  label: '新建账号',
-                  variant: 'pri',
-                  icon: 'plus',
-                  need: 'api_integration.create',
-                  title: canCreate ? '新建账号' : '需要 api_integration.create 权限',
-                  onClick: () => {
-                    setForm({ ...EMPTY_FORM, open: true });
-                    setFormErrors({});
-                  },
-                },
-              ]
-            : []
-        }
-        allows={(need) => allows(scope, 'api_integration', need.split('.').pop() as ScopeAction)}
-        columns={columns}
-        rows={accounts}
-        rowKey={(account) => account.id}
-        state={state}
-        empty={
-          canRead ? (
-            <ListEmpty icon="employees" title="还没有管理员账号" hint="点右上角「新建账号」添加。" />
-          ) : (
-            <ListEmpty
-              icon="shield"
-              title="没有开发者控制台权限"
-              hint="缺 api_integration.read 权限点；请联系有权限设置的人开通。"
-            />
-          )
-        }
-        error={
-          <ListError
-            title="账号列表加载失败"
-            message={describeListError('账号列表加载失败', listQuery.error)}
-            onRetry={() => void listQuery.refetch()}
+          <ListPage<AdminAccount>
+            title="管理员账号"
+            subtitle="开发者控制台：查看、新建、启用或停用平台开发者管理员账号。"
+            actions={
+              canRead
+                ? [
+                    {
+                      label: '新建账号',
+                      variant: 'pri',
+                      icon: 'plus',
+                      need: 'api_integration.create',
+                      title: canCreate ? '新建账号' : '需要 api_integration.create 权限',
+                      onClick: () => {
+                        setForm({ ...EMPTY_FORM, open: true });
+                        setFormErrors({});
+                      },
+                    },
+                  ]
+                : []
+            }
+            allows={(need) => scopes?.includes(need) ?? false}
+            columns={columns}
+            rows={accounts}
+            rowKey={(account) => account.id}
+            state={state}
+            empty={
+              canRead ? (
+                <ListEmpty icon="employees" title="还没有管理员账号" hint="点右上角「新建账号」添加。" />
+              ) : (
+                <ListEmpty
+                  icon="shield"
+                  title="没有开发者控制台权限"
+                  hint="请先在 /developer/login 用开发者手机号登录，并确认该账号被授予 api_integration.read。"
+                />
+              )
+            }
+            error={
+              meQuery.isError ? (
+                <ListError
+                  title="开发者身份读取失败"
+                  message={describeListError('开发者身份读取失败', meQuery.error)}
+                  onRetry={() => void meQuery.refetch()}
+                />
+              ) : (
+                <ListError
+                  title="账号列表加载失败"
+                  message={describeListError('账号列表加载失败', listQuery.error)}
+                  onRetry={() => void listQuery.refetch()}
+                />
+              )
+            }
+            onRetry={() => {
+              if (meQuery.isError || !canRead) void meQuery.refetch();
+              else void listQuery.refetch();
+            }}
+            footerLeft={
+              canRead
+                ? hasMore
+                  ? `已加载 ${accounts.length} 个账号（还有更多）`
+                  : `共 ${accounts.length} 个账号`
+                : undefined
+            }
           />
-        }
-        onRetry={() => void listQuery.refetch()}
-        footerLeft={canRead ? `共 ${accounts.length} 个账号` : undefined}
-      />
 
-      {form.open && (
-        <FormModal
-          viewportModal
-          title="新建账号"
-          subtitle="姓名 + 11 位手机号；手机号不能与已有账号重复。"
-          fields={[
-            {
-              key: 'name',
-              label: '姓名',
-              required: true,
-              control: 'input',
-              input: {
-                name: 'account-name',
-                value: form.name,
-                placeholder: '最多 20 字',
-                onChange: (value) => setForm({ ...form, name: value }),
-              },
-              error: formErrors.name,
-            },
-            {
-              key: 'phone',
-              label: '手机号',
-              required: true,
-              control: 'input',
-              input: {
-                name: 'account-phone',
-                value: form.phone,
-                placeholder: '11 位数字',
-                onChange: (value) => setForm({ ...form, phone: value }),
-              },
-              error: formErrors.phone,
-            },
-          ]}
-          submitLabel={createMutation.isPending ? '保存中…' : '保存'}
-          submitting={createMutation.isPending}
-          onSubmit={submit}
-          onCancel={() => setForm(EMPTY_FORM)}
-        />
-      )}
-    </>
+          {form.open && (
+            <FormModal
+              viewportModal
+              title="新建账号"
+              subtitle="姓名 + 11 位手机号；新账号默认只读，后续由其他维护者按需授权。"
+              fields={[
+                {
+                  key: 'name',
+                  label: '姓名',
+                  required: true,
+                  control: 'input',
+                  input: {
+                    name: 'account-name',
+                    value: form.name,
+                    placeholder: '最多 20 字',
+                    onChange: (value) => setForm({ ...form, name: value }),
+                  },
+                  error: formErrors.name,
+                },
+                {
+                  key: 'phone',
+                  label: '手机号',
+                  required: true,
+                  control: 'input',
+                  input: {
+                    name: 'account-phone',
+                    value: form.phone,
+                    placeholder: '11 位数字',
+                    onChange: (value) => setForm({ ...form, phone: value }),
+                  },
+                  error: formErrors.phone,
+                },
+              ]}
+              submitLabel={createMutation.isPending ? '保存中…' : '保存'}
+              submitting={createMutation.isPending}
+              onSubmit={submit}
+              onCancel={() => setForm(EMPTY_FORM)}
+            />
+          )}
+        </main>
+      </div>
+    </div>
   );
+}
+
+/** 路由入口：独立开发者会话页面，不套员工 AppLayout。 */
+export function DeveloperConsoleStandalonePage() {
+  return <DeveloperConsolePage />;
 }

@@ -130,7 +130,7 @@ function InventoryPageView({
               disabled={!canExport}
               title={
                 canExport
-                  ? '导出当前筛选条件下的库存批次 · 需要 inventory_qty.export 权限'
+                  ? '导出当前公司 / 关键词下的全部库存批次（快捷筛选只筛当前页）· 需要 inventory_qty.export 权限'
                   : '需要 inventory_qty.export 权限'
               }
               onClick={onExport}
@@ -435,14 +435,16 @@ export function InventoryPage() {
   const displayState =
     listState === 'filled' && rows.length === 0 ? 'empty' : listState;
   const alertsByBatch = new Map(alerts.map((item) => [item.batchId, item]));
+  // 四个状态片统一数「当前页返回的批次」：后端列表没有 low/transit/hold 参数，
+  // 用 total（全量）混在三个当前页计数里会让同排数字口径不同。
   const filterCounts = useMemo(
     () => ({
-      all: total,
+      all: allRows.length,
       low: allRows.filter((batch) => quickFilterMatches(batch, 'low', alertBatchIds)).length,
       transit: allRows.filter((batch) => quickFilterMatches(batch, 'transit', alertBatchIds)).length,
       hold: allRows.filter((batch) => quickFilterMatches(batch, 'hold', alertBatchIds)).length,
     }),
-    [allRows, alertBatchIds, total],
+    [allRows, alertBatchIds],
   );
   const productNames = new Map(
     (products.data?.items ?? []).map((product) => [product.id, product.name]),

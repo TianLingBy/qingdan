@@ -544,6 +544,18 @@ describe('库存流水页（#143）', () => {
     );
   });
 
+  it('CSV 对公式前缀（= + - @ 等）加单引号，防 Excel 公式注入', () => {
+    const csv = inventoryFlowsCsv(
+      [FLOW],
+      new Map([[BATCH_ID, 'P-0001']]),
+      new Map([[BATCH_ID, '箱']]),
+      new Map(),
+      () => '=HYPERLINK("http://evil")',
+    );
+
+    expect(csv).toContain(`"'=HYPERLINK(""http://evil"")"`);
+  });
+
   it('F9：选中顶部公司时，库存数量页与库存流水页按选中公司查询批次、预警与流水', () => {
     const C2 = '00000000-0000-4000-8000-000000000099';
     const prevStorage = (globalThis as { sessionStorage?: Storage }).sessionStorage;

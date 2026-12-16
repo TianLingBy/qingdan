@@ -152,7 +152,7 @@ describe('设置中心（#343）', () => {
     expect((html.match(/class="sk"/g) ?? []).length).toBeGreaterThanOrEqual(4);
   });
 
-  it('有数据时挂 filled，并把「换号」按钮置灰（后端还没有端点）', () => {
+  it('有数据时挂 filled，「换号」按钮已接真实后端（可点、不再说后端没端点）', () => {
     const html = render((client) =>
       client.setQueryData(['settings', 'overview'], OVERVIEW),
     );
@@ -160,9 +160,9 @@ describe('设置中心（#343）', () => {
     expect(html).toContain('张老板');
     expect(html).toContain('华南分公司');
     expect(html).toContain('老板');
-    // 「换号」画了但必须是 disabled + 说明原因，不能是个能点却什么都不做的按钮
+    // 换号流程已接 platform.settings.request_phone_change / confirm_phone_change
     expect(html).toContain('换号');
-    expect(html).toContain('后端还没有换号端点');
-    expect(html).toContain('disabled');
+    expect(html).toContain('title="更换登录手机号"');
+    expect(html).not.toContain('后端还没有换号端点');
   });
 });

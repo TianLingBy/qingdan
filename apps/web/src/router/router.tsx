@@ -271,13 +271,16 @@ const uiKitRoute = createRoute({
   component: UiKitPage,
 });
 
-/** 开发者控制台（docs/design-admin-accounts.md）：不在 22 页 IA 里，懒加载、单独注册。 */
+/**
+ * 开发者控制台（管理员账号）：使用独立开发者会话（/developer/auth/me），
+ * 不挂 `_app`（后者要求员工登录）。未登录 / 401 由页面跳 `/developer/login`。
+ */
 const DeveloperConsolePage = lazyRouteComponent(
   () => import('../pages/developer/DeveloperConsolePage'),
-  'DeveloperConsolePage',
+  'DeveloperConsoleStandalonePage',
 );
 const developerRoute = createRoute({
-  getParentRoute: () => appLayoutRoute,
+  getParentRoute: () => rootRoute,
   path: DEVELOPER_ROUTE.path,
   component: () => (
     <Suspense fallback={<PageLoading />}>
@@ -345,7 +348,8 @@ const routeTree = rootRoute.addChildren([
   developerLoginRoute,
   customerDirectoryRoute,
   developerBusinessRoute,
-  appLayoutRoute.addChildren([...regularPageRoutes, settingsRoute, developerRoute]),
+  developerRoute,
+  appLayoutRoute.addChildren([...regularPageRoutes, settingsRoute]),
   v30InventoryLayoutRoute.addChildren(inventoryPageRoutes),
 ]);
 

@@ -368,7 +368,7 @@ describe("#605 普通开发者全授权仍不能进入业务读写/导出", () =
       });
     const post = (path: string, payload: Record<string, string>) =>
       app.inject({ method: "POST", url: prefix + path, headers, payload });
-    const ok = (r: { statusCode: number; body: string; json(): any }) => {
+    const ok = (r: { statusCode: number; body: string; json(): Record<string, unknown> }) => {
       expect(r.statusCode, r.body).toBe(200);
       return r.json();
     };

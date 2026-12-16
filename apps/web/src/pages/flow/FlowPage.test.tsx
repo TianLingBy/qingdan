@@ -68,7 +68,7 @@ describe('主线与辅助节点', () => {
 
   it('批次口径写成一句能核对的话，不写示例金额', () => {
     const html = view(OWNER_SCOPE);
-    expect(html).toContain('可用量 = 入库量 − 在途占用 − 待执行占用');
+    expect(html).toContain('可用量 = 入库量 − 已引用 − 在途 − 待执行超在途部分');
     expect(html).not.toContain('¥');
   });
 });

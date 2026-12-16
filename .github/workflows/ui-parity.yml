@@ -39,7 +39,7 @@ jobs:
         uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       # component-only.mjs 直接 `import ts from 'typescript'`，不装依赖会在第 8 步
       # 报 ERR_MODULE_NOT_FOUND 假红（不是检查不过，是检查根本没跑起来）。

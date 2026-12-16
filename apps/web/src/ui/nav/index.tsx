@@ -20,11 +20,30 @@ export function Brand({ name = '轻单', version = 'v3.0' }: { readonly name?: s
 export interface CompanySwitchProps {
   readonly name: string;
   readonly onClick?: () => void;
+  readonly disabled?: boolean;
+  /** 公司菜单是否展开（读屏与点击态）。 */
+  readonly expanded?: boolean;
+  readonly title?: string;
 }
 
-export function CompanySwitch({ name, onClick }: CompanySwitchProps) {
+export function CompanySwitch({
+  name,
+  onClick,
+  disabled,
+  expanded,
+  title = '切换公司（数据按公司隔离 D15）',
+}: CompanySwitchProps) {
   return (
-    <button type="button" className="co" data-pop="company" title="切换公司（数据按公司隔离 D15）" onClick={onClick}>
+    <button
+      type="button"
+      className="co"
+      data-pop="company"
+      title={title}
+      disabled={disabled}
+      aria-haspopup="listbox"
+      aria-expanded={disabled ? undefined : Boolean(expanded)}
+      onClick={onClick}
+    >
       <Icon name="building" />
       <span>{name}</span>
       <Icon name="chev" />

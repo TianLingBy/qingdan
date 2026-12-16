@@ -11,7 +11,6 @@ import {
   ActiveCompanyProvider,
   clearActiveCompany,
   CompanySwitcher,
-  useActiveCompany,
   useCompanyDirectory,
   type CompanyDirectoryView,
 } from './company-switcher';
@@ -32,16 +31,6 @@ function breadcrumbFor(path: string, meName: string): string[] {
   return route ? [route.domain, route.title] : ['轻单', meName];
 }
 
-export function resolveSidebarCompanyName(
-  companyIds: readonly string[],
-  activeCompanyId: string,
-  labelOf: (id: string) => string,
-): string {
-  const resolvedCompanyId = companyIds.includes(activeCompanyId) ? activeCompanyId : '';
-  if (resolvedCompanyId !== '') return labelOf(resolvedCompanyId);
-  if (companyIds.length === 1) return labelOf(companyIds[0]!);
-  return '全部公司';
-}
 
 function AppLayoutContent({
   routes,
@@ -66,19 +55,11 @@ function AppLayoutContent({
   readonly logoutError: string | null;
   readonly onOpenSettings: () => void;
 }) {
-  const activeCompany = useActiveCompany();
-  const companyName = resolveSidebarCompanyName(
-    companyIds,
-    activeCompany.companyId,
-    directory.label,
-  );
-
   return (
     <AppShell
       routes={routes}
       currentPath={currentPath}
       breadcrumb={breadcrumbFor(currentPath, displayName)}
-      companyName={companyName}
       meName={displayName}
       meDesc={meDesc}
       meInitial={displayName.slice(0, 1)}

@@ -67,7 +67,7 @@ function baseDecisionCounts() {
 /** 工作区每个决策号出现几次。 */
 function diskDecisionCounts() {
   const counts = new Map();
-  let text = '';
+  let text;
   try {
     text = readFileSync(path.join(repo, DECISIONS_FILE), 'utf8');
   } catch {

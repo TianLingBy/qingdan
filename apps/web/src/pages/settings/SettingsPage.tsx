@@ -1,13 +1,15 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { ACTIONS, DOCUMENT_TYPES, DOMAINS, type SettingsOverview } from '@qingdan/contracts';
+import { ACTIONS, DOCUMENT_TYPES, DOMAINS, type SettingsOverview, type SettingsPhoneChangeResult } from '@qingdan/contracts';
 import { ApiError } from '../../api/client';
 import { applyAccent, applyTheme, readStoredAccent, readStoredMode, subscribeTheme, DEFAULT_ACCENT, type AccentKey, type ThemeMode } from '../../lib/theme';
 import {
+  Alert,
   Button,
   Card,
   CardHeader,
   ChipGroup,
+  FormModal,
   LoadingState,
   Mono,
   PageHeader,
@@ -20,6 +22,7 @@ import {
   Tag,
   type Column,
 } from '../../ui';
+import { PHONE_PATTERN, normalizePhoneInput } from '../auth/auth-api';
 import { SessionsBlock } from './SessionsBlock';
 import { settingsApi } from './settings-api';
 
@@ -28,8 +31,10 @@ import { settingsApi } from './settings-api';
  *
  * 设计意图（`docs/design-settings-center.md`）：
  * - 单页滚动六个区块，不做 tab —— 正文只有一个聚合端点，一次拿全，分 tab 反而要多管一套状态；
- * - 五块正文**全部只读**（改资料、换号、改单号规则、勾权限，后端都还没有端点，画了就是假功能）；
- * - 第六块「我的登录设备」是**唯一可操作**的：后端有 `platform.settings.sessions` 与
+ * - 「我的资料」里的**换手机号**已接真实后端（`platform.settings.request_phone_change` /
+ *   `confirm_phone_change`）；姓名编辑与单号规则修改目前没有页面入口（单号规则也没有写端点），
+ *   权限覆盖在「员工」页维护；
+ * - 第六块「我的登录设备」是另一块可操作区：后端有 `platform.settings.sessions` 与
  *   `.revoke_session`（`apps/api/src/modules/platform/usecases/settings-sessions.ts`），
  *   自己管四态（见 `SessionsBlock.tsx`）—— 它拉失败不该把整页五块正文一起打掉；
  * - 「我」的一切只作用于本人：路径写死不带任何员工 id，服务端从会话取身份。
@@ -294,8 +299,76 @@ function OverviewBlocks({
   );
 }
 
+/** 与服务端脱敏口径一致（138****0001），仅用于「新号是否与当前号相同」的本地提示。 */
+function maskPhone(phone: string): string {
+  return phone.length === 11 ? `${phone.slice(0, 3)}****${phone.slice(7)}` : phone;
+}
+
+type PhoneStep = 'phone' | 'code';
+
 function MyProfileBlock({ overview }: { readonly overview: SettingsOverview }) {
   const { me } = overview;
+  const [open, setOpen] = useState(false);
+  const [step, setStep] = useState<PhoneStep>('phone');
+  const [phone, setPhone] = useState('');
+  const [code, setCode] = useState('');
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [changed, setChanged] = useState<SettingsPhoneChangeResult | null>(null);
+
+  const resetModal = () => {
+    setOpen(false);
+    setStep('phone');
+    setPhone('');
+    setCode('');
+    setFieldError(null);
+  };
+
+  const requestChange = useMutation({
+    mutationFn: (nextPhone: string) => settingsApi.requestPhoneChange(nextPhone),
+    onSuccess: () => {
+      setStep('code');
+      setFieldError(null);
+    },
+    onError: (error) => setFieldError(error instanceof Error ? error.message : '验证码发送失败'),
+  });
+
+  const confirmChange = useMutation({
+    mutationFn: (inputCode: string) => settingsApi.confirmPhoneChange(inputCode),
+    onSuccess: (result) => {
+      setChanged(result);
+      setNotice(
+        `手机号已改为 ${result.phoneMasked}，并吊销了 ${result.sessionsRevoked} 个登录会话；请用新手机号重新登录。`,
+      );
+      resetModal();
+    },
+    onError: (error) => setFieldError(error instanceof Error ? error.message : '换号失败，请稍后重试'),
+  });
+
+  const submitPhone = () => {
+    const normalized = normalizePhoneInput(phone);
+    if (!PHONE_PATTERN.test(normalized)) {
+      setFieldError('手机号应为 11 位数字');
+      return;
+    }
+    if (maskPhone(normalized) === me.phoneMasked) {
+      setFieldError('新手机号不能与当前手机号相同');
+      return;
+    }
+    setFieldError(null);
+    requestChange.mutate(normalized);
+  };
+
+  const submitCode = () => {
+    const trimmed = code.trim();
+    if (!/^\d{6}$/.test(trimmed)) {
+      setFieldError('验证码应为 6 位数字');
+      return;
+    }
+    setFieldError(null);
+    confirmChange.mutate(trimmed);
+  };
+
   return (
     <Card>
       <CardHeader title="我的资料" />
@@ -315,7 +388,14 @@ function MyProfileBlock({ overview }: { readonly overview: SettingsOverview }) {
         </div>
         <SubActions>
           <span className="muted"><Mono>{me.phoneMasked}</Mono></span>
-          <Button variant="sm" disabled title="后端还没有换号端点（#298 第 2 块）">
+          <Button
+            variant="sm"
+            title="更换登录手机号"
+            onClick={() => {
+              resetModal();
+              setOpen(true);
+            }}
+          >
             换号
           </Button>
         </SubActions>
@@ -337,10 +417,84 @@ function MyProfileBlock({ overview }: { readonly overview: SettingsOverview }) {
           </ChipGroup>
         )}
       </div>
+
+      {notice && (
+        <div className="card-b">
+          <Alert kind="ok">
+            <span>{notice}</span>
+            {changed && (
+              <>
+                {' '}
+                <Button variant="sm" onClick={() => window.location.assign('/login')}>
+                  重新登录
+                </Button>
+              </>
+            )}
+          </Alert>
+        </div>
+      )}
+
+      {open && (
+        <FormModal
+          viewportModal
+          title={step === 'phone' ? '更换手机号' : '确认更换手机号'}
+          subtitle={
+            step === 'phone'
+              ? '向新手机号发送 6 位验证码；同号 60 秒一条、24 小时最多 10 条。'
+              : '输入新手机号收到的 6 位验证码；确认后本人全部登录会话会被吊销。'
+          }
+          fields={
+            step === 'phone'
+              ? [
+                  {
+                    key: 'phone',
+                    label: '新手机号',
+                    required: true,
+                    wide: true,
+                    control: 'input' as const,
+                    input: {
+                      name: 'new-phone',
+                      value: phone,
+                      placeholder: '11 位数字',
+                      onChange: setPhone,
+                    },
+                    error: fieldError ?? undefined,
+                  },
+                ]
+              : [
+                  {
+                    key: 'code',
+                    label: '验证码',
+                    required: true,
+                    wide: true,
+                    control: 'input' as const,
+                    input: {
+                      name: 'phone-code',
+                      value: code,
+                      placeholder: '6 位数字',
+                      onChange: setCode,
+                    },
+                    error: fieldError ?? undefined,
+                  },
+                ]
+          }
+          submitLabel={
+            step === 'phone'
+              ? requestChange.isPending
+                ? '发送中…'
+                : '发送验证码'
+              : confirmChange.isPending
+                ? '确认中…'
+                : '确认换号'
+          }
+          submitting={requestChange.isPending || confirmChange.isPending}
+          onSubmit={step === 'phone' ? submitPhone : submitCode}
+          onCancel={resetModal}
+        />
+      )}
     </Card>
   );
 }
-
 function MyCompaniesBlock({ overview }: { readonly overview: SettingsOverview }) {
   const { companies } = overview;
   return (

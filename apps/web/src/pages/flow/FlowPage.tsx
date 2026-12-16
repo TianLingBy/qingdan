@@ -200,8 +200,8 @@ export function FlowView({ scope, loading, error, onRetry, onOpen }: FlowViewPro
       </Card>
 
       <p className="muted text-xs leading-relaxed">
-        批次是这条链上唯一的数量载体：可用量 = 入库量 − 在途占用 − 待执行占用（D41）。
-        目前只有 E 单完成与 I 盘审批会真正改数量，两者走同一个库存写入服务（D67 / D70）。
+        批次是这条链上唯一的数量载体：可用量 = 入库量 − 已引用 − 在途 − 待执行超在途部分（D41 / D94）。
+        采购/加工完成建批、销售出库（或跳过在途的签收）、内部交易收货拆批、供应商退货完成、客户退货退款与盘点审批都会改数量，统一走同一个库存写入服务（D67 / D70）。
       </p>
 
       <Card>

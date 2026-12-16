@@ -130,9 +130,9 @@ export const SETTINGS_ROUTE = {
 } as const satisfies RouteSpec;
 
 /**
- * 开发者控制台（docs/design-admin-accounts.md，2026-12-08 前端先行）。
- * 与设置中心同理不进 `ROUTE_TABLE`（那张表锁 22 页 IA）；由 `router.tsx` 单独注册。
- * 2026-12-08 用户只要了页面本身，**未要求加侧栏入口**，目前只能直接访问 URL。
+ * 开发者控制台（管理员账号）。与设置中心同理不进 `ROUTE_TABLE`（那张表锁 22 页 IA）；
+ * 由 `router.tsx` 单独注册在 rootRoute 下，使用独立开发者会话（不走员工登录）。
+ * 未要求加侧栏入口，目前直接访问 URL。
  */
 export const DEVELOPER_ROUTE = {
   id: 'developer',
