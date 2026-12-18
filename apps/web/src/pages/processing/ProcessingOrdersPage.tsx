@@ -114,8 +114,6 @@ const STATUS_TONE: Readonly<Record<ProcessingOrderStatus, DocPillTone>> = {
 };
 
 /** 页头说明：一字不改照抄稿子 `DOC['processing-orders'].sub`（`design/v3.0/index.html` L803）。 */
-const PAGE_DESCRIPTION = '委托外部加工，料段与成品段两段在途，记损耗归属（D35）。';
-
 /** 状态轨道（稿子 `.track`）：加工单两段在途；已取消是支路终态。 */
 const PROCESSING_STEPS = ['进行中', '在途', '已完成'] as const;
 
@@ -256,14 +254,14 @@ export function validateDraft(
     if (!isPositiveDecimal(fee.unitPrice)) errors.push(`${label}：单价必须是非负数字`);
     const amount = fee.amount.trim();
     if (amount.length > 0 && !/^\d{1,12}(\.\d{1,6})?$/.test(amount)) {
-      errors.push(`${label}：金额必须是非负数字（D39：B 单加工费 / 运杂费不可为负）`);
+      errors.push(`${label}：金额必须是非负数字`);
     }
     if (fee.remark.trim().length > 255) errors.push(`${label}：备注最多 255 字`);
   });
 
   if (auxMaterials.trim().length > 500) errors.push('辅料说明最多 500 字');
   if (attributionDoc.trim().length > 0 && !isAttributionDoc(attributionDoc)) {
-    errors.push('归属单只收 E / N 单号，格式如 E-0001-20261105-0001（D16 / D35）');
+    errors.push('归属单只收 E / N 单号，格式如 E-0001-20261105-0001');
   }
 
   return errors;
@@ -329,11 +327,6 @@ export function NewProcessorInlineForm({
             onPick={onPickExisting}
           />
         </div>
-        {/* `.fm > .w` 横跨整行 */}
-        <p className="detail-why w">
-          保存单据时一起建档，不必先去主数据页。建档对你是透明的 —— 保存成功后只提示单据保存，
-          不额外提示建档结果，也不需要建加工厂权限（有开单权即可）。
-        </p>
       </div>
     </div>
   );
@@ -424,9 +417,6 @@ function OrderForm({
     <form onSubmit={onSubmit} className="form-card">
       <div className="form-head">
         <h2>{editing ? `编辑加工单 ${editing.orderNo}` : '新建加工单'}</h2>
-        <span className="detail-why">
-          单号由服务端生成（D16）；损耗量在「完成 / 验收」时一次填入（F3）。
-        </span>
       </div>
 
       <div className="fm c4">
@@ -527,7 +517,7 @@ function OrderForm({
           {batches.length === 0 && (
             <p>
               {batchesError ??
-                '本公司还没有可用批次：批次由 A 采购单入库生成（D5 / D67），先在对应公司入库再来开加工单。'}
+                '本公司还没有可用批次，请先完成采购入库。'}
             </p>
           )}
         </div>
@@ -538,7 +528,6 @@ function OrderForm({
           <h3 className="form-title">材料投入</h3>
           <span className="detail-why">
             投入量合计 <b className="mono">{formatQty(inputQty)}</b>
-            （由各行自动汇总，F2b 要求与投入量一致）
           </span>
         </div>
 
@@ -632,8 +621,7 @@ function OrderForm({
         <div className="form-head">
           <h3 className="form-title">费用明细</h3>
           <span className="detail-why">
-            加工费 / 运杂费，金额必须 ≥ 0（D39）；合计{' '}
-            <b className="mono">{formatMoney(feeTotal)}</b>
+            合计 <b className="mono">{formatMoney(feeTotal)}</b>
           </span>
         </div>
 
@@ -721,7 +709,7 @@ function OrderForm({
 
       <div className="fm">
         <label>
-          <span>归属单（选填，全损耗时用于损失归属，D18 / D35）</span>
+          <span>归属单（选填）</span>
           <input
             value={attributionDoc}
             onChange={(event) => onAttributionDocChange(event.target.value)}
@@ -794,9 +782,6 @@ export function CompletionPanel({
     <form onSubmit={onSubmit} className="form-card">
       <div className="form-head">
         <h2>完成 / 验收 {order.orderNo}</h2>
-        <span className="detail-why">
-          损耗量只填一次；确认后扣减材料、生成产出批次并按 D5 锁价，不可回退。
-        </span>
       </div>
 
       <div className="fm c3">
@@ -853,9 +838,6 @@ export function CompletionPanel({
         <button type="button" onClick={onCancel} className="btn">
           取消
         </button>
-        <span className="detail-why">
-          提交会带当前单据版本；若被他人改过，页面会提示并同步最新状态。
-        </span>
       </div>
     </form>
   );
@@ -1065,7 +1047,7 @@ export function DetailPanel({
           </tbody>
           <LinesFooter
             colSpan={3}
-            note={`共 ${order.materialBatchIds.length} 行批次 · 投入量由各行合计派生（F2b）`}
+            note={`共 ${order.materialBatchIds.length} 行批次`}
             sum={formatQty(order.inputQty)}
           />
         </table>
@@ -1100,7 +1082,7 @@ export function DetailPanel({
             </tbody>
             <LinesFooter
               colSpan={4}
-              note={`共 ${order.fees.length} 行费用 · 完成时按投入量摊入产出批次成本（D5 / D83）`}
+              note={`共 ${order.fees.length} 行费用`}
               sum={canViewPrice ? formatMoney(feeTotal) : MASKED_AMOUNT}
             />
           </table>
@@ -1260,7 +1242,7 @@ export function DetailPanel({
         {printBlocked && <span className="detail-why">{printBlocked}</span>}
         {completeBlocked && <span className="detail-why">{completeBlocked}</span>}
         {!canCancel && order.cancelable.allowed && (
-          <span className="detail-why">当前身份无取消权限（processing.delete）</span>
+          <span className="detail-why">当前身份无取消权限</span>
         )}
         {shipBlocked && order.status === '进行中' && (
           <span className="detail-why">{shipBlocked}</span>
@@ -1958,7 +1940,6 @@ export function ProcessingOrdersPage() {
           加工单没有 `exp: 1`，所以只有「新建加工单」一个主按钮，不画不存在的导出。 */}
       <PageHeader
         title="加工单 B"
-        subtitle={PAGE_DESCRIPTION}
         actions={
           <PageAction
             label="新建加工单"
@@ -1984,7 +1965,7 @@ export function ProcessingOrdersPage() {
       */}
       {meData && !canViewPrice && (
         <p className="note">
-          当前身份无「看价」权限，金额显示为 {MASKED_AMOUNT}（D79）
+          当前账号无看价权限，金额已隐藏
         </p>
       )}
 
@@ -2092,7 +2073,7 @@ export function ProcessingOrdersPage() {
               </select>
             </>
           ) : (
-            <span className="note">仅显示本人单据（无 read_all 权限）</span>
+            <span className="note">仅显示本人单据</span>
           )}
         </div>
 
@@ -2263,7 +2244,6 @@ export function ProcessingOrdersPage() {
                     <ListEmpty
                       icon="filter"
                       title="没有符合条件的单据"
-                      hint="换个关键词，或清除筛选条件。"
                       actionLabel="清除筛选"
                       actionIcon={null}
                       actionPrimary={false}
@@ -2272,7 +2252,6 @@ export function ProcessingOrdersPage() {
                   ) : (
                     <ListEmpty
                       title="还没有加工单"
-                      hint="把原料送去外协加工后，加工单会显示在这里，料段与成品段各记一次在途。"
                       actionLabel={can('create') && companyIds.length > 0 ? '新建加工单' : undefined}
                       onAction={beginCreate}
                     />

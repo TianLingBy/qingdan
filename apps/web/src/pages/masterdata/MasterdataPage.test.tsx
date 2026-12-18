@@ -117,7 +117,7 @@ describe('商品资料页', () => {
     );
 
     expect(html).toContain('还没有商品');
-    expect(html).toContain('先建商品资料与规格，开单时才有东西可选。');
+    expect(html).not.toContain('先建商品资料与规格');
   });
 
   it('写入口按 scope 三态：无权限禁用并在 title 写明缺哪个 scope，不藏按钮', () => {

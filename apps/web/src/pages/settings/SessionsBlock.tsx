@@ -119,12 +119,6 @@ export function SessionsBlock() {
         }
       />
 
-      <div className="card-b">
-        <p className="muted">
-          只列本人的会话。设备名由浏览器标识推导，服务器不留原文，也不显示 IP。
-        </p>
-      </div>
-
       <StateBlock
         state={state}
         filled={<SessionsTable sessions={query.data?.items ?? []} onKick={setKickTarget} kicking={revoke.isPending} />}
@@ -132,7 +126,7 @@ export function SessionsBlock() {
         empty={
           <StateCenter
             title="没有登录设备"
-            desc="能打开这个页面说明已经登录，至少应有本机一条。若看到这句，请刷新页面。"
+            desc="暂无登录设备。"
           />
         }
         error={
@@ -146,8 +140,8 @@ export function SessionsBlock() {
             }
             desc={
               isForbidden(query.error)
-                ? '这里需要 employee.read 权限，其它区块不受影响。'
-                : '网络波动或服务暂不可用，其它区块不受影响。'
+                ? '需要 employee.read 权限。'
+                : '网络波动或服务暂不可用。'
             }
             actions={
               <Button variant="pri" icon="refresh" disabled={query.isFetching} onClick={() => void query.refetch()}>
@@ -174,7 +168,7 @@ export function SessionsBlock() {
             <p>
               踢出「{kickTarget.deviceLabel}」（{formatMoment(kickTarget.issuedAt)} 签发）？
             </p>
-            <p>踢出后这台设备需要重新登录。当前设备不受影响 —— 你自己这台不在这里踢。</p>
+            <p>踢出后这台设备需要重新登录。</p>
             <SubActions>
               <Button disabled={revoke.isPending} onClick={() => revoke.mutate(kickTarget.id)}>
                 {revoke.isPending ? '踢出中…' : '确认踢出'}

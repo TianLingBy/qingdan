@@ -130,14 +130,6 @@ const GAP_TITLE = {
     '报价条数只有 GET /processor-quotes?processorId=，列表接口不返回；口径待负责人定（#432）。点开行可在详情里看',
 } as const;
 
-/** 页脚走的是稿子 `tableCard()` 的 `foot` 原文（各页不同，别统一改写成一句话）。 */
-const DETAIL_HINT: Record<MasterdataKind, string> = {
-  products: '点击行查看详情与关联批次',
-  customers: '点击行查看对接人与消费流水',
-  suppliers: '点击行查看对接人',
-  processors: '点击行查看报价与对接人',
-};
-
 interface FormState {
   companyId: string;
   number: string;
@@ -171,40 +163,29 @@ const PAGE_COPY: Record<
   {
     title: string;
     singular: string;
-    description: string;
-    /** 稿子 `EMPTY_BY_PAGE` 的原句（空态标题 / 说明）。 */
-    empty: { title: string; hint: string };
+    /** 空态标题。 */
+    empty: { title: string };
   }
 > = {
   products: {
     title: '商品资料',
     singular: '商品',
-    description: '主数据 · 商品建档与定价。无状态列，删除为物理删除。',
-    empty: { title: '还没有商品', hint: '先建商品资料与规格，开单时才有东西可选。' },
+    empty: { title: '还没有商品' },
   },
   customers: {
     title: '客户档案',
     singular: '客户',
-    description: '主数据 · 客户资料与对接人，支持查重合并（D98/D103）。',
-    empty: { title: '还没有客户', hint: '把客户档建起来并挂上对接人，才能开销售单。' },
+    empty: { title: '还没有客户' },
   },
   suppliers: {
     title: '供应商档案',
     singular: '供应商',
-    description: '主数据 · 供应商资料。销售岗不可见（D4.1）。',
-    empty: {
-      title: '还没有供应商',
-      hint: '录入供应商后，采购单才有下单对象（销售岗默认不可见）。',
-    },
+    empty: { title: '还没有供应商' },
   },
   processors: {
     title: '加工厂档案',
     singular: '加工厂',
-    description: '主数据 · 外部加工厂与报价记录。记录报价走 processor.create（不是 update）。',
-    empty: {
-      title: '还没有加工厂',
-      hint: '登记外协加工厂后，加工单与它的报价记录都会挂在这里。',
-    },
+    empty: { title: '还没有加工厂' },
   },
 };
 
@@ -473,9 +454,6 @@ function EntityForm({
         >
           {busy ? '保存中…' : editing ? '保存修改' : `新建${copy.singular}`}
         </button>
-        <span className="detail-why">
-          写请求带 <span className="mono">If-Match</span>（乐观锁版本取自列表行）。
-        </span>
       </div>
     </form>
   );
@@ -524,8 +502,6 @@ export function ProcessorQuotes({
     <div className="form-sec">
       <div className="form-sec-h">
         <h3>报价记录</h3>
-        {/* 口径（D64 ④）：报价只增不改，调价按新日期新增一条，历史行不动 */}
-        <span className="sub">只增不改 · 调价按新的生效日期新增一条</span>
       </div>
       <div className="form-sec-b">
         <form
@@ -585,8 +561,7 @@ export function ProcessorQuotes({
               <Icon name="check" size={14} />
               记录报价
             </button>
-            <span className="detail-why">一次报价一行，落表后不可改（D64 ④）。</span>
-          </div>
+              </div>
         </form>
         {createQuote.error && (
           <p className="alert alert-bad alert-sm">{errorText(createQuote.error)}</p>
@@ -637,7 +612,7 @@ export function ProcessorQuotes({
           />
         </div>
         <div className="st-block st-empty">
-          <ListEmpty title="还没有报价记录" hint="记录一次报价后，加工单就能引用这个价格。" />
+          <ListEmpty title="还没有报价记录" />
         </div>
       </div>
     </div>
@@ -801,18 +776,11 @@ export function MasterDetail({
                 label: '联系电话',
                 mono: true,
                 value:
-                  'contactPhone' in item
-                    ? maskPhone(item.contactPhone)
-                    : '—（加工厂契约无联系电话）',
+                  'contactPhone' in item ? maskPhone(item.contactPhone) : '—',
               },
             ]}
             columns={2}
           />
-          <p className="detail-why">
-            档案上的电话显示后 4 位；完整号码只在编辑表单里回填，接口按{' '}
-            <span className="mono">If-Match</span> 写回。
-          </p>
-
           <div className="detail-acts">
             <h3 className="form-title">对接人</h3>
             <button
@@ -879,7 +847,7 @@ export function MasterDetail({
                   {(contacts.data ?? []).length === 0 && (
                     <tr className="r-row">
                       <td colSpan={6} className="cell-none">
-                        还没有对接人。可在表单里填主联系人，或等开单时自动带出。
+                        还没有对接人
                       </td>
                     </tr>
                   )}
@@ -887,11 +855,6 @@ export function MasterDetail({
               </table>
             </div>
           )}
-          <p className="detail-why">
-            对接人由服务端判定可见性与脱敏（<span className="mono">phoneMasked</span>
-            ）；停用是软停用，历史单据仍可读。
-          </p>
-
           <h3 className="form-title">最近单据</h3>
           {summary.error ? (
             <ListError
@@ -943,23 +906,13 @@ export function MasterDetail({
                   </table>
                 </div>
               ) : (
-                <p className="detail-why">这家还没有历史单据。</p>
+                <p className="detail-why">暂无历史单据。</p>
               )}
-              <p className="detail-why">
-                后端只回最近 {summaryData.recentOrders.length} 张单（
-                <span className="mono">recentOrders</span>
-                ），不是全量；按对接人的分组流水见上面的「按对接人看流水」。
-              </p>
             </>
           )}
         </>
       )}
 
-      {kind === 'products' && (
-        <p className="detail-why">
-          商品档案没有对接人（契约无 product contacts）；关联库存批次属库存页（#433），本页不画。
-        </p>
-      )}
 
       {kind === 'processors' && (
         <ProcessorQuotes processor={item as Processor} canQuote={canQuote} />
@@ -1220,7 +1173,6 @@ export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
   return (
     <ListPage<MasterdataItem>
       title={copy.title}
-      subtitle={copy.description}
       actions={[
         {
           label: `新建${copy.singular}`,
@@ -1256,7 +1208,6 @@ export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
         filtered ? (
           <ListEmpty
             title="没有符合条件的记录"
-            hint="换个关键词，或清除筛选条件。"
             icon="filter"
             action={
               <Button
@@ -1270,7 +1221,7 @@ export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
             }
           />
         ) : (
-          <ListEmpty title={copy.empty.title} hint={copy.empty.hint} />
+          <ListEmpty title={copy.empty.title} />
         )
       }
       onRetry={() => void list.refetch()}
@@ -1278,7 +1229,7 @@ export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
         页脚：稿子 `tableCard()` 是「共 N 条 · <foot>」。主数据是游标分页、拿不到 total，
         所以只有确实没有下一批时才敢写「共」。
       */
-      footerLeft={`${nextCursor === null ? '共' : '本页'} ${rows.length} 条 · ${DETAIL_HINT[kind]}`}
+      footerLeft={`${nextCursor === null ? '共' : '本页'} ${rows.length} 条`}
       footerRight={
         <BatchPager
           batch={pageIndex + 1}

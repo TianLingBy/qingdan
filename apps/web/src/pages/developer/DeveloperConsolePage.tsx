@@ -163,8 +163,7 @@ export function DeveloperConsolePage() {
 
           <ListPage<AdminAccount>
             title="管理员账号"
-            subtitle="开发者控制台：查看、新建、启用或停用平台开发者管理员账号。"
-            actions={
+                actions={
               canRead
                 ? [
                     {
@@ -188,12 +187,12 @@ export function DeveloperConsolePage() {
             state={state}
             empty={
               canRead ? (
-                <ListEmpty icon="employees" title="还没有管理员账号" hint="点右上角「新建账号」添加。" />
+                <ListEmpty icon="employees" title="还没有管理员账号" />
               ) : (
                 <ListEmpty
                   icon="shield"
                   title="没有开发者控制台权限"
-                  hint="请先在 /developer/login 用开发者手机号登录，并确认该账号被授予 api_integration.read。"
+                  hint="请先登录开发者后台，并确认具备 api_integration.read 权限。"
                 />
               )
             }
@@ -229,8 +228,7 @@ export function DeveloperConsolePage() {
             <FormModal
               viewportModal
               title="新建账号"
-              subtitle="姓名 + 11 位手机号；新账号默认只读，后续由其他维护者按需授权。"
-              fields={[
+                  fields={[
                 {
                   key: 'name',
                   label: '姓名',

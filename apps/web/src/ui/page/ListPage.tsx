@@ -210,7 +210,7 @@ export function ListPage<T>({
             <>
               <tr className="st-tr st-empty">
                 <td colSpan={columns.length}>
-                  {empty ?? <ListEmpty title="这里还没有数据" hint="换个关键词试试，或先新建一条。" />}
+                  {empty ?? <ListEmpty title="这里还没有数据" />}
                 </td>
               </tr>
               <tr className="st-tr st-loading">

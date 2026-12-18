@@ -195,7 +195,6 @@ export function CompanySwitchMenu({ companyIds, directory, selectedId, onSelect 
       >
         <div>
           <b>全部公司</b>
-          <small>{companyIds.length} 家可见公司</small>
         </div>
       </button>
       {companyIds.map((id) => (
@@ -209,7 +208,6 @@ export function CompanySwitchMenu({ companyIds, directory, selectedId, onSelect 
         >
           <div>
             <b>{directory.label(id)}</b>
-            <small>{effectiveSelected === id ? '当前选择' : '按该公司筛选'}</small>
           </div>
         </button>
       ))}

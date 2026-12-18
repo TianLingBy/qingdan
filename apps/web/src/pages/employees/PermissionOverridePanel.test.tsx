@@ -93,7 +93,7 @@ describe('PermissionOverridePanel 渲染', () => {
         onClose={() => {}}
       />,
     );
-    expect(html).toContain('老板默认全部权限');
+    expect(html).toContain('老板默认拥有全部权限');
     const disabledCount = (html.match(/disabled=""/g) ?? []).length;
     expect(disabledCount).toBeGreaterThanOrEqual(2);
   });

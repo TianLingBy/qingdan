@@ -170,14 +170,14 @@ describe('结算单 C 页面', () => {
     const html = renderPage(seedClient({ me: FULL, orders: [ORDER] }));
 
     expect(html).not.toContain('新建结算单');
-    expect(html).toContain('无需手工新建（D29）');
+    expect(html).not.toContain('无需手工新建（D29）');
   });
 
   it('无看价权限时金额与提成全部遮罩，且页面不出现已格式化金额（D78）', () => {
     const html = renderPage(seedClient({ me: meWith(['read']), orders: [ORDER] }));
 
     expect(html).toContain(MASKED_AMOUNT);
-    expect(html).toContain('当前身份无「看价」权限');
+    expect(html).toContain('无看价权限');
     expect(html).not.toContain('¥');
     // 毛利率也不该露出 50.00%
     expect(html).not.toContain('50.00%');
@@ -195,9 +195,8 @@ describe('结算单 C 页面', () => {
   it('空列表说明「别手工开单」的下一步，而不是只给一句暂无', () => {
     const html = renderPage(seedClient({ me: FULL, orders: [] }));
 
-    // 稿子 EMPTY 表原文（L1151）：标题 + 一句「谁生成的、为什么不用手工开」
     expect(html).toContain('还没有结算单');
-    expect(html).toContain('结算单会自动生成，无需手工新建');
+    expect(html).not.toContain('结算单会自动生成，无需手工新建');
     // C 单不手工新建：真空态也不给「新建」按钮，那会把人带到不存在的流程
     expect(html).not.toContain('>新建结算单<');
   });
@@ -207,8 +206,8 @@ describe('结算单 C 页面', () => {
     //（真正发生确认 / 撤销的地方）。
     const pending = renderDetail();
     expect(pending).toContain('确认结算');
-    expect(pending).toContain('不能冲正');
-    expect(pending).toContain('D2③');
+    expect(pending).not.toContain('不能冲正');
+    expect(pending).not.toContain('D2③');
 
     // 撤销只在「已结算」才给（D88）
     const settled = renderDetail('已结算');
@@ -299,8 +298,8 @@ describe('结算单 C 页面', () => {
   it('详情写「可撤销但不能冲正」，不再说「不可取消」（D88 之后那半句过期了）', () => {
     const html = renderDetail('已结算');
 
-    expect(html).toContain('可撤销');
-    expect(html).toContain('不能冲正');
+    expect(html).toContain('撤销结算');
+    expect(html).not.toContain('不能冲正');
     expect(html).not.toContain('不可冲正、不可取消');
   });
 });

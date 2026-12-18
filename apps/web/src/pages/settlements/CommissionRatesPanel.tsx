@@ -126,7 +126,7 @@ export function CommissionRatesPanel({
     onSuccess: (rate) => {
       setPanelError(null);
       setNotice(
-        `已删除「${employeeLabel(rate.employeeId)}」${formatRatePercent(rate.rate)}（${rate.effectiveFrom} 生效的那条）。已结算单用的是当时的快照，不受影响（D77 ④）。`,
+        `已删除「${employeeLabel(rate.employeeId)}」${formatRatePercent(rate.rate)}（${rate.effectiveFrom} 生效的那条）。已结算单不受影响。`,
       );
       void invalidate();
     },
@@ -143,7 +143,7 @@ export function CommissionRatesPanel({
       return;
     }
     if (formEmployeeId === '') {
-      setFormError('请选择提成归属人（一期只支持按人配置，D77 ①）');
+      setFormError('请选择提成归属人');
       return;
     }
     const rate = percentToRate(formPercent);
@@ -161,7 +161,7 @@ export function CommissionRatesPanel({
   };
 
   const askRemove = (rate: CommissionRate) => {
-    const message = `确认删除「${employeeLabel(rate.employeeId)}」${formatRatePercent(rate.rate)}（${rate.effectiveFrom} 起生效）这条配置吗？\n\n已结算的 C 单用的是结算时的比例快照，删除不影响历史单（D77 ④）；但之后新结算的 C 单会按剩下的配置算。`;
+    const message = `确认删除「${employeeLabel(rate.employeeId)}」${formatRatePercent(rate.rate)}（${rate.effectiveFrom} 起生效）这条配置吗？\n\n已结算的 C 单不受影响；之后新结算的 C 单会按剩下的配置计算。`;
     if (globalThis.confirm?.(message) === false) return;
     setNotice(null);
     remove.mutate(rate);
@@ -174,11 +174,6 @@ export function CommissionRatesPanel({
     <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
       <header>
         <h2 className="text-base font-semibold text-slate-900">提成比例配置</h2>
-        <p className="mt-1 text-xs text-slate-500">
-          按「员工 + 本公司 + 生效日」配置（一期只按人，D77 ①）；确认结算时取
-          <b>生效日 ≤ 结算日</b>的最新一条写成快照，之后改配置不影响已结算单（D36 / D77 ④）。
-          比例是 C 单的派生数字，本页不参与任何算法。
-        </p>
       </header>
 
       {noCompany ? (
@@ -228,15 +223,11 @@ export function CommissionRatesPanel({
           </select>
         </label>
 
-        <p className="text-xs text-slate-400">
-          一期只按人配置；按岗配置要等岗位解析端口落地（D77 ①）。
-        </p>
       </div>
 
       {employeesQuery.isError ? (
         <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          无法加载员工名册（当前身份没有员工读权限，`employee.read`）：列表里的归属人只能显示 id 短号，
-          新增配置也无法选人。请让老板代为配置，或先开通员工读权限。
+          无法加载员工名册：当前身份没有 employee.read 权限。
         </p>
       ) : null}
 
@@ -294,15 +285,10 @@ export function CommissionRatesPanel({
             {create.isPending ? '提交中…' : '保存配置'}
           </button>
 
-          {formPercent.trim() !== '' && percentToRate(formPercent) !== null ? (
-            <span className="text-xs text-slate-500">
-              实际提交 {percentToRate(formPercent)}（decimal，D54）
-            </span>
-          ) : null}
         </div>
       ) : (
         <p className="text-xs text-slate-500">
-          新增 / 修改配置需要 commission.create；当前身份只能查看。
+          需要 commission.create 权限；当前身份只能查看。
         </p>
       )}
 
@@ -331,10 +317,7 @@ export function CommissionRatesPanel({
             onRetry={() => void list.refetch()}
           />
         ) : rows.length === 0 ? (
-          <ListEmpty
-            title="该公司还没有提成配置。"
-            hint="没配就按 0 记提成（D77 ②），不会用别的公司或别人的比例兜底。"
-          />
+          <ListEmpty title="该公司还没有提成配置。" />
         ) : (
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs text-slate-500">
@@ -380,10 +363,6 @@ export function CommissionRatesPanel({
         )}
       </div>
 
-      <p className="text-xs text-slate-400">
-        想改比例同时保住历史：换个生效日再存一条（同员工 + 公司 + 生效日唯一，重复会提示冲突）。
-        删除要谨慎——之后新结算的 C 单会按剩下的配置算，历史单不受影响（D77 ④）。
-      </p>
     </section>
   );
 }

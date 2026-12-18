@@ -121,7 +121,7 @@ describe('API 与集成页（#431 重做）', () => {
     const html = renderPage([token()], { nextCursor: 'cursor-2' });
 
     expect(html).not.toContain('<b>1</b>');
-    expect(html).toContain('已加载 1 枚，还有更早的未加载');
+    expect(html).toContain('共 1 条（已加载 1 枚）');
     expect(html).toContain('加载下一批');
   });
 
@@ -130,7 +130,7 @@ describe('API 与集成页（#431 重做）', () => {
 
     expect(html).toContain('data-state="empty"');
     expect(html).toContain('还没有密钥');
-    expect(html).toContain('新建一枚密钥用于外部系统对接；密钥只在创建时显示一次。');
+    expect(html).not.toContain('新建一枚密钥用于外部系统对接');
     expect(html).not.toContain('没有符合条件的记录');
   });
 
@@ -173,8 +173,8 @@ describe('API 与集成页：游标分页（2026-12-02 复验）', () => {
   it('目标还没加载：空态不谎称「没有」，给出加载入口与搜索范围说明', () => {
     const html = renderPage(PAGE_1, { nextCursor: 'cursor-2' });
 
-    // 页脚说清范围
-    expect(html).toContain('已加载 1 枚，还有更早的未加载');
+    // 页脚说清已加载范围
+    expect(html).toContain('共 1 条（已加载 1 枚）');
     // 工具栏与空态都要有继续加载的入口（Reviewer：没有继续加载入口）
     expect(html).toContain('加载下一批');
     // 不再用「没有符合条件的记录」这种一刀结论

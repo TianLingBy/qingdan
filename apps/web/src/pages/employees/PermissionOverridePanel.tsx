@@ -201,13 +201,13 @@ export function PermissionOverridePanel({
         {blocked && (
           <div className="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-xs text-amber-800">
             {blockedSelf
-              ? '不能修改自己的权限（服务端一律拒绝自我提权）；如需调整请联系老板或另一位有权限的同事。'
-              : '老板默认全部权限（免配全权），这里的覆盖对老板不生效，因此不提供编辑入口。'}
+              ? '不能修改自己的权限；如需调整请联系老板或另一位有权限的同事。'
+              : '老板默认拥有全部权限，这里的覆盖不生效。'}
           </div>
         )}
         {positionsUnavailable && (
           <div className="border-b border-slate-200 bg-slate-50 px-5 py-2 text-xs text-slate-500">
-            岗位模板读取失败，基线列暂不可对照；覆盖提交不受影响。
+            岗位模板读取失败，覆盖提交不受影响。
           </div>
         )}
 
@@ -270,8 +270,7 @@ export function PermissionOverridePanel({
           </div>
 
           <p className="mt-3 text-xs text-slate-400">
-            深底「✓」= 岗位基线已有；绿 = 本次加权、红 = 本次减权（仅减权不受「不能超出自己权限」限制）。
-            「看价」是数据可见性开关，不进岗位模板（D4）。
+            深底「✓」= 岗位基线；绿 = 本次加权、红 = 本次减权。
           </p>
 
           {applied.length > 0 && (

@@ -104,8 +104,6 @@ const STATUS_TONE: Readonly<Record<PurchaseOrderStatus, DocPillTone>> = {
  * 以前这里是自写的三行长文（选供应商、填物料、费用摊入成本…），与稿子对不上，
  * #431 重做第一轮因此被打回 —— 稿子是验收基准，不是参考意见。
  */
-const PAGE_DESCRIPTION = '向供应商采购，货到入库建批次并锁定批次价（D5）。';
-
 /** 状态轨道（稿子 `.track`）：采购单三段流程；已取消是支路终态，不在这条线上。 */
 const PURCHASE_STEPS = ['进行中', '在途', '已完成'] as const;
 
@@ -365,11 +363,6 @@ export function NewSupplierInlineForm({
             onPick={onPickExisting}
           />
         </div>
-        {/* `.fm > .w` 横跨整行（v3.0 稿子的写法），这里放建档说明 */}
-        <p className="detail-why w">
-          保存单据时一起建档，不必先去主数据页。建档对你是透明的 —— 保存成功后只提示单据保存，
-          不额外提示建档结果，也不需要建供应商权限（有开单权即可）。
-        </p>
       </div>
     </div>
   );
@@ -447,7 +440,6 @@ function OrderForm({
     <form onSubmit={onSubmit} className="form-card">
       <div className="form-head">
         <h2>{editing ? `编辑采购单 ${editing.orderNo}` : '新建采购单'}</h2>
-        <span className="detail-why">单号由服务端生成（D16）· 金额按 6 位小数定点（D54）</span>
       </div>
 
       <div className="fm c3">
@@ -525,10 +517,10 @@ function OrderForm({
       {(suppliers.length === 0 || products.length === 0) && (
         <div className="alert alert-warn alert-sm">
           {suppliers.length === 0 && (
-            <p>还没有可选供应商：先去「主数据 → 供应商」新增，或当前身份没有 supplier.read。</p>
+            <p>暂无供应商，请先在「主数据 → 供应商」新增。</p>
           )}
           {products.length === 0 && (
-            <p>还没有可选商品：先去「主数据 → 商品资料」新增，或当前身份没有 product.read。</p>
+            <p>暂无商品，请先在「主数据 → 商品资料」新增。</p>
           )}
         </div>
       )}
@@ -540,9 +532,6 @@ function OrderForm({
       <div className="form-stack">
         <div className="form-head">
           <h3 className="form-title">商品明细（至少 1 行）</h3>
-          <span className="detail-why">
-            金额 = 数量 × 单价，前端按 6 位小数定点算（D54），不用浮点。
-          </span>
         </div>
 
         {lines.map((line, index) => {
@@ -872,7 +861,7 @@ export function DetailPanel({
           </tbody>
           <LinesFooter
             colSpan={3}
-            note={`共 ${order.lines.length} 行 · 数量不跨行合计（单位可能不同）`}
+            note={`共 ${order.lines.length} 行`}
             sum={formatMoney(order.goodsAmount)}
           />
         </table>
@@ -903,7 +892,7 @@ export function DetailPanel({
             </tbody>
             <LinesFooter
               colSpan={4}
-              note={`共 ${order.fees.length} 行费用 · 完成时按明细金额占比摊入批次成本（D83）`}
+              note={`共 ${order.fees.length} 行费用`}
               sum={formatMoney(order.feeAmount)}
             />
           </table>
@@ -988,7 +977,7 @@ export function DetailPanel({
         {disabledReason && <span className="detail-why">{disabledReason}</span>}
         {editBlocked && <span className="detail-why">{editBlocked}</span>}
         {!canCancel && order.cancelable.allowed && (
-          <span className="detail-why">当前身份无取消权限（purchase.delete）</span>
+          <span className="detail-why">当前身份无取消权限</span>
         )}
         {/*
           三个在途动作的禁用原因都要说出口，不能只挂在 title 上——
@@ -1010,8 +999,7 @@ export function DetailPanel({
         <div className="alert alert-bad">
           <h4>撤销发货</h4>
           <p>
-            撤销会把单据退回「进行中」，并清掉这一单的在途批次（不转司、不写库存流水）。
-            已有下游占用时服务端会拒。
+            撤销会把单据退回「进行中」，并清掉这一单的在途批次。
           </p>
           <div className="detail-acts">
             <label className="reason-field">
@@ -1668,7 +1656,7 @@ export function PurchaseOrdersPage() {
       anchor.download = filename;
       anchor.click();
       URL.revokeObjectURL(url);
-      setNotice(`已导出 ${filename}（敏感读，服务端已记审计）。`);
+      setNotice(`已导出 ${filename}`);
     },
     onError: (error) => setNotice(`导出失败：${errorText(error)}`),
   });
@@ -1678,7 +1666,6 @@ export function PurchaseOrdersPage() {
       {/* 页头照稿子 `.ph`：一行大标题 + 一行短说明，右侧放「导出 CSV」与「+ 新建采购单」。 */}
       <PageHeader
         title="采购单 A"
-        subtitle={PAGE_DESCRIPTION}
         actions={
           <>
             <PageAction
@@ -1718,7 +1705,7 @@ export function PurchaseOrdersPage() {
       */}
       {meData && !canViewPrice && (
         <p className="note">
-          当前身份无「看价」权限，金额显示为 {MASKED_AMOUNT}（D79）
+          当前账号无看价权限，金额已隐藏
         </p>
       )}
 
@@ -1836,7 +1823,7 @@ export function PurchaseOrdersPage() {
           ) : (
             <span className="note">
               <Icon name="lock" />
-              仅显示本人单据（无 read_all）
+              仅显示本人单据
             </span>
           )}
         </div>
@@ -2004,7 +1991,6 @@ export function PurchaseOrdersPage() {
                       <ListEmpty
                         icon="filter"
                         title="没有符合条件的单据"
-                        hint="换个关键词，或清除筛选条件。"
                         actionLabel="清除筛选"
                         actionIcon={null}
                         actionPrimary={false}
@@ -2013,7 +1999,6 @@ export function PurchaseOrdersPage() {
                     ) : (
                       <ListEmpty
                         title="还没有采购单"
-                        hint="向供应商下单后，采购单会出现在这里，到货确认时自动建批次并锁价。"
                         actionLabel={can('create') && companyIds.length > 0 ? '新建采购单' : undefined}
                         onAction={beginCreate}
                       />

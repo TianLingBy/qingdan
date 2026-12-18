@@ -132,7 +132,6 @@ export function PermissionsPage() {
     <section className="page-body">
       <PageHeader
         title="权限设置"
-        subtitle="25 域 × 11 动作（`packages/contracts/src/domains.ts`）。每格三态：允许 / 拒绝 / 继承公司默认。权限由服务端判定（D27），这里只是配置视图，改完立即写审计。"
         aside={
           <Seg
             title="选择要查看的岗位"
@@ -183,7 +182,6 @@ export function PermissionsPage() {
                       <tr key={domain.key}>
                         <td className="dm">
                           <b>{domain.label}</b>
-                          <small>{domain.key}</small>
                         </td>
                         {ACTION_WORDS.map((action) => {
                           const granted = displaySelection[domain.key]?.has(action.key) ?? false;

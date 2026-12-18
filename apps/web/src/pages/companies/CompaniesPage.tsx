@@ -156,7 +156,7 @@ export function CompaniesPage() {
       setCreating(false);
       setCreateError(null);
       // 公司码是服务端发的（D16）：把服务端给的码原样念回来，用户才知道新公司叫什么码。
-      setNotice(`已创建「${company.name}」，公司码 ${company.code}（服务端按 D16 自动发放）。`);
+      setNotice(`已创建「${company.name}」，公司码 ${company.code}`);
       void invalidate();
     },
     onError: (e) => setCreateError(describeWriteError(e, '创建失败')),
@@ -175,7 +175,7 @@ export function CompaniesPage() {
       setFormMessage((current) =>
         current && current.session === submitted.session ? null : current,
       );
-      setNotice(`已改名「${company.name}」（公司码 ${company.code} 不变，D16）。`);
+      setNotice(`已改名「${company.name}」`);
       void invalidate();
     },
     onError: async (e, submitted) => {
@@ -277,7 +277,6 @@ export function CompaniesPage() {
     <>
       <ListPage<Company>
         title="公司管理"
-        subtitle="登记子公司与公司码。数据按公司隔离，跨公司引用等同不存在（D15）。"
         actions={[
           {
             label: '新建子公司',
@@ -297,11 +296,7 @@ export function CompaniesPage() {
         rowKey={(company) => company.id}
         state={state}
         empty={
-          <ListEmpty
-            icon="building"
-            title="还没有子公司"
-            hint="登记子公司与公司码后，数据按公司隔离（D15）。"
-          />
+          <ListEmpty icon="building" title="还没有子公司" />
         }
         error={
           <ListError
@@ -312,7 +307,7 @@ export function CompaniesPage() {
         }
         onRetry={() => void listQuery.refetch()}
         // 稿子 `tableCard()` 的页脚是「共 N 条 · <foot>」：这里 N 是家数，foot 是这页的两条硬规矩。
-        footerLeft={`共 ${companies.length} 家 · 公司码不可修改（D16）· 公司间数据隔离（D15），写操作必记审计（D51）`}
+        footerLeft={`共 ${companies.length} 家`}
         beforeCard={notice ? <Alert kind="ok">{notice}</Alert> : undefined}
       />
 
@@ -320,7 +315,6 @@ export function CompaniesPage() {
         <FormModal
           viewportModal
           title="新建子公司"
-          subtitle="公司码（4 位）由服务端按 D16 自动发放，页面不提供填写入口。"
           fields={[
             {
               key: 'name',
@@ -355,7 +349,7 @@ export function CompaniesPage() {
         <FormModal
           viewportModal
           title="公司改名"
-          subtitle={`公司码 ${editing.draft.code} 不可修改（D16）；改名按版本号强校验（D60）。`}
+          subtitle={`公司码 ${editing.draft.code} 不可修改`}
           fields={[
             {
               key: 'name',

@@ -29,8 +29,6 @@ import { authApi, authKeys } from '../auth/auth-api';
  *   表头 / 状态片 / 空态文案逐字照稿子 `PG['audit-logs']`（`design/v3.0/index.html` L1796）。
  */
 
-const PAGE_SUBTITLE = '谁 / 从哪 / 对谁 / 做了什么 / 成没成。只追加，金额脱敏（D51）。本页会实时记录你在工作台里的操作。';
-
 const ACTOR_LABELS: Readonly<Record<string, string>> = {
   platform: '平台',
   employee: '员工',
@@ -216,13 +214,11 @@ export function AuditLogsPage() {
     <ListEmpty
       icon="filter"
       title="没有符合条件的记录"
-      hint="换个关键词试试，或清除筛选条件。"
       action={<Button onClick={clearFilter}>清除筛选</Button>}
     />
   ) : (
     <ListEmpty
       title="还没有操作日志"
-      hint="谁在什么时候从哪来、对谁做了什么、成没成，都会记在这里。"
     />
   );
 
@@ -230,7 +226,6 @@ export function AuditLogsPage() {
     return (
       <ListPage<AuditLog>
         title="操作日志"
-        subtitle={PAGE_SUBTITLE}
         columns={[]}
         rows={[]}
         rowKey={(log) => log.id}
@@ -239,7 +234,7 @@ export function AuditLogsPage() {
           <ListEmpty
             icon="shield"
             title="没有查看权限"
-            hint="查看操作日志需要 audit.read 权限（敏感读），请联系老板开通。"
+            hint="查看操作日志需要 audit.read 权限，请联系老板开通。"
           />
         }
       />
@@ -249,29 +244,18 @@ export function AuditLogsPage() {
   return (
     <ListPage<AuditLog>
       title="操作日志"
-      subtitle={PAGE_SUBTITLE}
       search={{ placeholder: '搜索操作人、动作、对象…', value: keyword, onChange: setKeyword }}
       chips={chips}
       chipValue={result}
       onChipChange={(key) => setResult(key as ResultFilter)}
       seg={{ options: SOURCE_OPTIONS, value: source, onChange: setSource, title: '来源' }}
-      /*
-        工具栏右侧照稿子挂「只追加」提醒（`PG['audit-logs'].tools` 的 `span.note` + shield 图标）。
-        `.note` 不在 `component-only` 的原语清单里，所以这一句仍留在页面。
-      */
-      extra={
-        <span className="note">
-          <Icon name="shield" />
-          日志只追加，不可编辑或删除
-        </span>
-      }
       columns={columns}
       rows={filtered}
       rowKey={(log) => log.id}
       state={listState}
       empty={empty}
       onRetry={() => void listQuery.refetch()}
-      footerLeft={`共 ${filtered.length} 条 · 只追加不修改`}
+      footerLeft={`共 ${filtered.length} 条`}
       footerRight={
         <BatchPager
           batch={pageIndex + 1}
