@@ -94,9 +94,6 @@ export function ReversalsView({
       <div className="ph">
         <div>
           <h1>冲正单据</h1>
-          <p>
-            R 客户退货 / S 供应商退货 / I 盘点盈亏同页分栏呈现，不拆独立页；只追加冲正，不直接改原单（D47）。
-          </p>
         </div>
         {/*
           视觉稿的「+ 新建冲正」是页头一个按钮，这里**放在各分栏里**：
@@ -135,8 +132,7 @@ export function ReversalsView({
 
       {activeTab === null ? (
         <p className="alert alert-info">
-          当前身份没有冲正单据的可读权限（customer_return / supplier_return / stocktake 任一）。
-          需要查看请联系管理员调整岗位权限（D15）。
+          当前身份没有冲正单据的可读权限，请联系管理员调整岗位权限。
         </p>
       ) : (
         <div role="tabpanel">
@@ -172,12 +168,6 @@ export function ReversalsView({
         </div>
       )}
 
-      <p className="note">
-        冲正单据只追加，不可改、不可删（D47）；冲正后成本按 T1/T2/T3 更正（D37）。
-        三类单的「取消」能力并不对称：<b>只有 S 供应商退货能取消</b>（`supplier_return.cancel`，
-        权限点是 <code>supplier_return.delete</code>，取消时释放待执行库存占用）——R 客户退货只有完成，
-        I 盘点只有审批，所以三栏长得不一样，不是漏画。
-      </p>
     </section>
   );
 }

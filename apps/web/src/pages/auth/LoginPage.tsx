@@ -60,10 +60,6 @@ export function LoginBrandShell({ children }: { children: ReactNode }) {
           每一笔内部交易
           <br />都<em>算得清</em>成本
         </h1>
-        <p className="lg-sub">
-          <span>采购 加工 销售 调拨 结算</span>
-          <span>一套账本 口径统一 权限分明 数据透明</span>
-        </p>
         <div className="lg-foot">QINGDAN · INTERNAL LEDGER</div>
       </aside>
 
@@ -87,10 +83,6 @@ export function LoginNoCompany({ onBack }: { onBack?: () => void }) {
           这个手机号
           <br />还<em>没有公司</em>
         </h1>
-        <p className="lg-sub">
-          <span>加入企业由管理员在员工页建号</span>
-          <span>建号后，用同一手机号登录即可进入公司账本</span>
-        </p>
         <div className="lg-foot">QINGDAN · NO COMPANY YET</div>
       </aside>
 
@@ -102,7 +94,7 @@ export function LoginNoCompany({ onBack }: { onBack?: () => void }) {
             </div>
             <div className="st-title">还没有加入任何企业</div>
             <p className="st-desc">
-              当前手机号还没有加入任何企业，请联系管理员开通；开通后用同一手机号重新登录即可。
+              请联系管理员开通，开通后用同一手机号登录。
             </p>
             <div className="st-actions">
               <button type="button" className="btn btn-primary" onClick={onBack}>
@@ -210,7 +202,6 @@ export function LoginForm({ onLogin, onSendCode, onSucceeded }: LoginFormProps) 
   return (
     <form className="lg-form" id="lgForm" data-state={formState} onSubmit={handleSubmit} noValidate>
       <h2>登录轻单</h2>
-      <p className="lg-hint">手机号 + 验证码登录 · 账号由管理员统一创建</p>
 
       {formError && <LoginErrorAlert error={formError} />}
 
@@ -309,7 +300,7 @@ export function LoginForm({ onLogin, onSendCode, onSucceeded }: LoginFormProps) 
       )}
 
       <p className="lg-hint">
-        企业注册与入企暂未开放（一期），账号由管理员统一创建。
+        账号由管理员统一创建。
         {/* 演示账号只在开发构建里提示：生产下后端对 000000 一律拒绝
             （login.ts 的 devCodeAccepted 带 !isProduction），把老板演示号
             印在登录页等于泄露最高权限账号。 */}

@@ -50,7 +50,7 @@ describe('主线与辅助节点', () => {
     for (const node of FLOW_DOCS) {
       expect(html, `缺少节点 ${node.code}`).toContain(node.name);
     }
-    expect(html).toContain('主线：一张货的流向');
+    expect(html).not.toContain('主线：一张货的流向');
     expect(html).toContain('辅助与冲正');
   });
 
@@ -66,9 +66,10 @@ describe('主线与辅助节点', () => {
     expect(section).not.toContain('<a ');
   });
 
-  it('批次口径写成一句能核对的话，不写示例金额', () => {
+  it('不再显示批次口径说明，也不写示例金额', () => {
     const html = view(OWNER_SCOPE);
-    expect(html).toContain('可用量 = 入库量 − 已引用 − 在途 − 待执行超在途部分');
+    expect(html).toContain('业务全流程图');
+    expect(html).not.toContain('可用量 = 入库量');
     expect(html).not.toContain('¥');
   });
 });

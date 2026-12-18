@@ -52,8 +52,6 @@ import {
   type SourceDocInfo,
 } from './settlements-api';
 
-const PAGE_DESCRIPTION = '一单一成本收口。E / N 完成后自动生成，无需手工新建（D29）。';
-
 /** 状态轨道（稿子 `.track`）：C 单只有两站，没有中间态。 */
 const SETTLEMENT_STEPS = ['待确认', '已结算'] as const;
 
@@ -198,7 +196,7 @@ export function DetailPanel({
           { label: '总售价', value: moneyText(order.totalSaleAmount, canViewPrice), tone: 'money' },
           { label: '总成本', value: moneyText(order.totalCostAmount, canViewPrice), tone: 'money' },
           {
-            label: '毛利（总售价 − 总成本，D5）',
+            label: '毛利',
             value: moneyText(order.grossProfit, canViewPrice),
             tone: 'money',
           },
@@ -208,12 +206,12 @@ export function DetailPanel({
             mono: true,
           },
           {
-            label: '本单相关损失（D35）',
+            label: '本单相关损失',
             value: moneyText(order.relatedLossAmount, canViewPrice),
             mono: true,
           },
           {
-            label: '净毛利（毛利 − 相关损失，D33）',
+            label: '净毛利',
             value: moneyText(order.netProfit, canViewPrice),
             tone: 'money',
           },
@@ -224,8 +222,7 @@ export function DetailPanel({
 
       <section className="form-sec">
         <div className="form-sec-h">
-          <h3>提成（D36 / D77 ②）</h3>
-          <span className="sub">比例是确认结算时的快照，之后改比例不影响本单（D5④）</span>
+          <h3>提成</h3>
         </div>
         <div className="form-sec-b">
           <dl className="dl" data-cols="3">
@@ -247,28 +244,21 @@ export function DetailPanel({
             </div>
           </dl>
           {note ? <p className="detail-why">{note}</p> : null}
-          <p className="detail-why">一期提成只是报表数字，不在本单发放（D11）。</p>
         </div>
       </section>
 
       {!canViewPrice ? (
         <p className="alert alert-warn">
-          无「看价」权限：金额与提成均显示 {MASKED_AMOUNT}（D78），也不能确认结算——
-          看不到毛利就确认结算，等于闭眼签字。
+          无看价权限：金额与提成均显示 {MASKED_AMOUNT}，不能确认结算。
         </p>
       ) : null}
 
       {blocked || (order.confirmable.allowed && !canApprove) ? (
         <p className="detail-why">
-          {blocked ?? '确认结算需要 settlement.approve（审批动作，D52①）。'}
+          {blocked ?? '确认结算需要 settlement.approve 权限。'}
         </p>
       ) : null}
 
-      <p className="note">
-        一期一单只结算一次（D19），不能部分结算。结算后<b>可撤销</b>（D88：整单退回「待确认」，
-        须填原因并记审计），但<b>不能冲正</b>——错账仍走 R 客户退货（D2③）。
-        C 单是计算与结算凭证，商品明细以来源 E / N 单为准。
-      </p>
     </section>
   );
 }
@@ -556,7 +546,6 @@ export function SettlementsPage() {
           所以留在右侧，列为有意差异（D5）。空心 `.acts` 也画，稿子无按钮时照样输出它。 */}
       <PageHeader
         title="结算单 C"
-        subtitle={PAGE_DESCRIPTION}
         actions={
           canCommission('read') ? (
             <PageAction
@@ -583,7 +572,7 @@ export function SettlementsPage() {
       */}
       {me.data && !canViewPrice ? (
         <p className="note">
-          当前身份无「看价」权限，金额显示为 {MASKED_AMOUNT}（D78）
+          当前账号无看价权限，金额已隐藏
         </p>
       ) : null}
 
@@ -755,7 +744,6 @@ export function SettlementsPage() {
                     <ListEmpty
                       icon="filter"
                       title="没有符合条件的单据"
-                      hint="换个关键词，或清除筛选条件。"
                       actionLabel="清除筛选"
                       actionIcon={null}
                       actionPrimary={false}
@@ -764,7 +752,6 @@ export function SettlementsPage() {
                   ) : (
                     <ListEmpty
                       title="还没有结算单"
-                      hint="销售单或内部交易单完成后，结算单会自动生成，无需手工新建。"
                     />
                   )}
                 </td>

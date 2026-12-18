@@ -32,12 +32,9 @@ import { ApiError } from '../../api/client';
 import { useCompanyLabel } from '../../lib/company-directory';
 import { formatMoney, formatQty, MASKED_AMOUNT, sumDecimal } from '../../lib/decimal';
 import {
-  ONLY_REFUND_KIND_HINT,
   ONLY_REFUND_KINDS,
-  REFUND_MODE_HINT,
   REFUND_MODES,
   RETURN_STATUS_TONE,
-  RETURN_TYPE_HINT,
   RETURN_TYPES,
   batchOptionLabel,
   batchLabelOf,
@@ -52,7 +49,6 @@ import {
   type ReturnLineDraft,
 } from './reversals-api';
 import {
-  BasisNote,
   ErrorBar,
   ErrorList,
   FIELD_CLASS,
@@ -257,12 +253,6 @@ export function CustomerReturnsPanel({
 
   return (
     <div className="panel-stack">
-      <BasisNote>
-        R 单挂原销售单，两型：<b>退货退款</b>（货退回库、要商品明细）/ <b>仅退款</b>
-        （只退钱，要选纠收款或减成交额）。退款只走 E 单收款记录的负数行（D40），
-        R 单本身不改 E 单。冲正单据只追加，不可改、不可删（D47）。
-      </BasisNote>
-
       {/* 筛选条走 v3.0 `.tools`：控件直接摆在一条线上，标签交给 `aria-label`，
           和销售 E / 采购 A 的筛选条同一套版式（下拉带无标签时不能省 aria-label）。 */}
       <Toolbar>
@@ -316,13 +306,10 @@ export function CustomerReturnsPanel({
         <section className="form-card">
           <div className="form-head">
             <h2>登记客户退货</h2>
-            <span className="detail-why">
-              录入需要 <code>customer_return.create</code> 权限点（服务端只认权限点，不看岗位）
-            </span>
           </div>
 
           <div className="fm">
-            <Field label="原销售单" hint="R 单必须挂原 E 单；下拉取本公司前 200 张">
+            <Field label="原销售单">
               <select
                 value={originalSalesOrderId}
                 onChange={(event) => setOriginalSalesOrderId(event.target.value)}
@@ -337,7 +324,7 @@ export function CustomerReturnsPanel({
               </select>
             </Field>
 
-            <Field label="退货类型" hint={RETURN_TYPE_HINT[returnType]}>
+            <Field label="退货类型">
               <select
                 value={returnType}
                 onChange={(event) => {
@@ -357,7 +344,7 @@ export function CustomerReturnsPanel({
             </Field>
 
             {returnType === '仅退款' ? (
-              <Field label="仅退款类型" hint={onlyRefundKind ? ONLY_REFUND_KIND_HINT[onlyRefundKind] : undefined}>
+              <Field label="仅退款类型">
                 <select
                   value={onlyRefundKind}
                   onChange={(event) => setOnlyRefundKind(event.target.value as OnlyRefundKind | '')}
@@ -373,7 +360,7 @@ export function CustomerReturnsPanel({
               </Field>
             ) : null}
 
-            <Field label="退款方式" hint={REFUND_MODE_HINT[refundMode]}>
+            <Field label="退款方式">
               <select
                 value={refundMode}
                 onChange={(event) => setRefundMode(event.target.value as RefundMode)}
@@ -387,7 +374,7 @@ export function CustomerReturnsPanel({
               </select>
             </Field>
 
-            <Field label="应退金额" hint="正数；实际退款由收款记录负数行表达（D40）">
+            <Field label="应退金额" hint="正数">
               <input
                 value={refundAmount}
                 onChange={(event) => setRefundAmount(event.target.value)}
@@ -403,7 +390,7 @@ export function CustomerReturnsPanel({
               <div className="form-head">
                 <h3 className="form-title">退回商品（至少 1 行）</h3>
                 <span className="detail-why">
-                  一行可引多个本公司批次（D22）；明细合计 {formatMoney(canViewPrice ? linesTotal : null)}
+                  明细合计 {formatMoney(canViewPrice ? linesTotal : null)}
                 </span>
               </div>
 
@@ -569,11 +556,10 @@ export function CustomerReturnsPanel({
           </tr>
         }
         emptyText="还没有客户退货单"
-        emptyHint="退货发生在销售之后：先在销售单里找出原单，再来这里登记冲正。"
         errorTitle="客户退货单加载失败"
         error={list.error}
         onRetry={() => void list.refetch()}
-        summary={`共 ${items.length} 条${canViewPrice ? '' : ' · 当前身份无看价权限，金额显示 —'}`}
+        summary={`共 ${items.length} 条`}
         pager={
           <BatchPager
             batch={pageIndex + 1}
@@ -758,7 +744,7 @@ export function CustomerReturnsPanel({
                     </tbody>
                     <LinesFooter
                       colSpan={4}
-                      note={`共 ${detail.data.lines.length} 行 · 数量不跨行合计（单位可能不同）`}
+                      note={`共 ${detail.data.lines.length} 行`}
                       sum={
                         canViewPrice
                           ? formatMoney(sumDecimal(detail.data.lines.map((line) => line.amount)))
@@ -771,11 +757,6 @@ export function CustomerReturnsPanel({
 
               {actionError ? <ErrorBar message={actionError} /> : null}
 
-              <p className="detail-why">
-                完成即审批：退货退款类型会按批次入库并写库存流水，然后置为「已完成」；仅退款类型不动库存。
-                冲正单据只追加，不可改、不可删（D47）。完成本身不写账（D40）：实际退款请回原销售单追加负数收款行，
-                应收余额才会跟着变。
-              </p>
             </>
           )}
         </section>

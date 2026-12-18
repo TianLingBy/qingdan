@@ -78,8 +78,6 @@ import {
   type InternalTradeLineDraft,
 } from './internal-trades-api';
 
-const PAGE_DESCRIPTION = '兄弟公司间调拨与往来，在途批次锁定，签收后转司（D22/D31）。';
-
 /** 状态轨道（稿子 `.track`）：在途批次锁定，签收后转司（D31）。 */
 const TRADE_STEPS = ['进行中', '在途', '已完成'] as const;
 
@@ -201,9 +199,6 @@ function OrderForm({
     <form onSubmit={onSubmit} className="form-card">
       <div className="form-head">
         <h2>{editing ? `修改内部交易单 ${editing.orderNo}` : '新建内部交易单'}</h2>
-        <span className="detail-why">
-          经手人 {handlerName}（当前登录人）· 单号由服务端按 D16 生成
-        </span>
       </div>
 
       <div className="fm c3">
@@ -224,7 +219,6 @@ function OrderForm({
               ))}
             </select>
           )}
-          <small>明细里的批次必须是这家公司的（D22）</small>
         </label>
 
         <label>
@@ -244,7 +238,6 @@ function OrderForm({
               ))}
             </select>
           )}
-          <small>到货确认后批次归属才转到这家（D31）</small>
         </label>
 
         <label>
@@ -255,20 +248,16 @@ function OrderForm({
             inputMode="decimal"
             placeholder="手工填，如 1200.00"
           />
-          <small>系统不按成本价 / 加成自动算（D68①）；一期只记录，不做利润抵消（D45）</small>
         </label>
       </div>
 
       {editing ? (
-        <p className="alert alert-info alert-sm">
-          发出 / 接收公司不在本批修改范围（契约：是否允许在「进行中」换接收公司尚未拍板），
-          所以这里只读展示。
-        </p>
+        <p className="alert alert-info alert-sm">发出 / 接收公司不可修改。</p>
       ) : null}
 
       {batchesError ? (
         <p className="alert alert-warn alert-sm">
-          批次列表加载失败：{batchesError}——没有批次就没法开单（D22），请先重试。
+          批次列表加载失败：{batchesError}
         </p>
       ) : null}
 
@@ -335,7 +324,7 @@ function OrderForm({
 
               <div className="line-batches">
                 <span className="chip-none">
-                  引用批次（至少 1 个，只能是发出公司批次 D22）
+                  引用批次（至少 1 个）
                 </span>
                 <div className="chip-row">
                   {!line.productId ? (
@@ -506,7 +495,7 @@ export function DetailPanel({
           <thead>
             <tr>
               <th>商品</th>
-              <th>批次（D22）</th>
+              <th>批次</th>
               <th className="num">数量</th>
               <th className="num">单价</th>
               <th className="num">金额</th>
@@ -625,12 +614,6 @@ export function DetailPanel({
         </div>
       ) : null}
 
-      <p className="detail-why">
-        「发货」（权限点 internal_trade.ship）把「进行中」推进「在途」，并锁住发出公司批次的可用量；
-        「撤销发货」（同为 internal_trade.ship）退回「进行中」并释放这笔在途占用，必须填原因。
-        「到货确认」已接入（D31 / D68③）：仅「在途」可点，确认后批次在同一事务里转入接收公司、
-        N 单置为已完成，不可撤销。
-      </p>
     </section>
   );
 }
@@ -1136,7 +1119,6 @@ export function InternalTradeOrdersPage() {
           稿子的「＋」是图标不是文本节点，手写 `" + 新建…"` 会多出一段文字、`ui:dom` 对不上。 */}
       <PageHeader
         title="内部交易单 N"
-        subtitle={PAGE_DESCRIPTION}
         actions={
           <PageAction
             label="新建内部交易单"
@@ -1270,7 +1252,7 @@ export function InternalTradeOrdersPage() {
             </select>
           </>
         ) : (
-          <span className="note">仅显示本人单据（无 read_all 权限）</span>
+          <span className="note">仅显示本人单据</span>
         )}
       </div>
 
@@ -1427,7 +1409,6 @@ export function InternalTradeOrdersPage() {
                     <ListEmpty
                       icon="filter"
                       title="没有符合条件的单据"
-                      hint="换个关键词，或清除筛选条件。"
                       actionLabel="清除筛选"
                       actionIcon={null}
                       actionPrimary={false}
@@ -1436,7 +1417,6 @@ export function InternalTradeOrdersPage() {
                   ) : (
                     <ListEmpty
                       title="还没有内部交易单"
-                      hint="兄弟公司之间调货时，内部交易单会显示在这里，签收后才转司。"
                       actionLabel={
                         can('create') && myCompanyIds.length > 0 ? '新建内部交易单' : undefined
                       }

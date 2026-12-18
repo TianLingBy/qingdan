@@ -225,11 +225,6 @@ function StocktakeRows({
             <div className="st-title">
               {hasFilters ? '没有符合条件的记录' : '还没有盘点单'}
             </div>
-            <p className="st-desc">
-              {hasFilters
-                ? '换个关键词试试，或清除筛选条件。'
-                : '盘盈与盘亏分别建单，实盘量与账面量一致时不需要开单。'}
-            </p>
             <div className="st-actions">
               {hasFilters ? (
                 <button
@@ -323,7 +318,6 @@ export function StocktakesPageView({
     <section className="page-body">
       <PageHeader
         title="盘点"
-        subtitle="盘盈 / 盘亏分别建单（`/stocktakes/increases` · `/stocktakes/decreases`），审批通过后追加 I 单流水，不直接改批次数量（D47 / D67）；驳回必须写原因。"
         aside={
           <>
             <Button
@@ -426,7 +420,7 @@ export function StocktakesPageView({
             </div>
             <div className="tf">
               <span>
-                本批 {items.length} 条 · 批准后才追加 I 单流水；驳回必须写原因
+                本批 {items.length} 条
               </span>
               <div className="pager" aria-label="盘点单分批翻页">
                 <button

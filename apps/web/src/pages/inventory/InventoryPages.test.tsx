@@ -196,10 +196,8 @@ describe('库存数量页（#143）', () => {
       });
     });
 
-    expect(html).toContain(
-      '预警阈值按 /inventory/alerts 口径（D104，服务端实时判定）',
-    );
-    expect(html).toContain('点击行查看该批次流水');
+    expect(html).not.toContain('预警阈值按');
+    expect(html).not.toContain('点击行查看该批次流水');
     expect(html).toContain('10 条/页');
     expect(html).toContain('共 1 条');
   });
@@ -357,7 +355,7 @@ describe('库存数量页（#143）', () => {
     });
 
     expect(html).toContain('批次号');
-    expect(html).toContain('预警阈值按 /inventory/alerts 口径');
+    expect(html).not.toContain('预警阈值按');
     expect(html).toContain('没有符合条件的记录');
   });
 
@@ -446,7 +444,7 @@ describe('库存流水页（#143）', () => {
     expect(html).toContain('出库<b>1</b>');
     expect(html).toContain('ftype in');
     expect(html).toContain('ftype out');
-    expect(html).toContain('只追加，不允许改历史流水');
+    expect(html).not.toContain('只追加，不允许改历史流水');
     expect(html).not.toContain('当前筛选：');
   });
 

@@ -98,7 +98,7 @@ describe('公司切换器（页面级筛选）', () => {
       />,
     );
 
-    expect(html).toContain('3 家可见公司');
+    expect(html).not.toContain('家可见公司');
     expect(html).toContain('演示公司（0001）');
     expect(html).toContain('二号公司（0002）');
     expect(html).toContain('三号公司（0003）');

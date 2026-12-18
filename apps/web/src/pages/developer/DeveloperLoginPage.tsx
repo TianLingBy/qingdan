@@ -86,10 +86,9 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
         <main className="page">
           <PageHeader
             title="开发者登录"
-            subtitle="仅限平台开发者后台账号；与员工登录相互独立，不会读取或使用员工会话。"
-          />
+              />
           <Card>
-            <CardHeader title="手机号验证码登录" hint="验证码只通过短信下发给开发者账号绑定的手机号" />
+            <CardHeader title="手机号验证码登录" />
             <div className="dev-cust__section">
               <FormGrid>
                 <Field label="手机号" required>

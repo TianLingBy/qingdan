@@ -24,7 +24,7 @@ export interface KpiCardProps {
   /** 数值后缀，渲染成 `<small>`（稿子「/ 6 个月」）。 */
   readonly unit?: string;
   /** 底部口径说明（稿子 `.kpi-m`）。 */
-  readonly hint: string;
+  readonly hint?: string;
 }
 
 /** 一张 KPI 卡（稿子 `.card.kpi`）。 */
@@ -39,7 +39,7 @@ export function KpiCard({ label, badge, value, unit, hint }: KpiCardProps) {
         {value}
         {unit ? <small>{unit}</small> : null}
       </div>
-      <div className="kpi-m">{hint}</div>
+      {hint ? <div className="kpi-m">{hint}</div> : null}
     </div>
   );
 }

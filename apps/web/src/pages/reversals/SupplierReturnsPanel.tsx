@@ -30,7 +30,6 @@ import {
   type ReturnLineDraft,
 } from './reversals-api';
 import {
-  BasisNote,
   ErrorBar,
   ErrorList,
   FIELD_CLASS,
@@ -258,12 +257,6 @@ export function SupplierReturnsPanel({
 
   return (
     <div className="panel-stack">
-      <BasisNote>
-        S 单只做<b>退钱</b>：冲减应付 / 收退款记录。没有「抵下次货款」，也没有「换货补发」
-        ——这两种形态现实里不发生，所以契约里连类型字段都没有（F4c）。
-        同样只追加，不可改、不可删（D47）。
-      </BasisNote>
-
       <Toolbar>
         {companyIds.length > 1 ? (
           <select
@@ -318,7 +311,7 @@ export function SupplierReturnsPanel({
           </div>
 
           <div className="fm">
-            <Field label="原采购单" hint="S 单必须挂原 A 单；下拉取本公司前 200 张">
+            <Field label="原采购单">
               <select
                 value={originalPurchaseOrderId}
                 onChange={(event) => setOriginalPurchaseOrderId(event.target.value)}
@@ -332,7 +325,7 @@ export function SupplierReturnsPanel({
                 ))}
               </select>
             </Field>
-            <Field label="应退金额" hint="正数；冲减应付或收退款记录（F4c）">
+            <Field label="应退金额" hint="正数">
               <input
                 value={refundAmount}
                 onChange={(event) => setRefundAmount(event.target.value)}
@@ -509,11 +502,10 @@ export function SupplierReturnsPanel({
           </tr>
         }
         emptyText="还没有供应商退货单"
-        emptyHint="先从采购单里找出原单，再来这里登记冲正；S 单只处理退钱，不动库存。"
         errorTitle="供应商退货单加载失败"
         error={list.error}
         onRetry={() => void list.refetch()}
-        summary={`共 ${items.length} 条${canViewPrice ? '' : ' · 当前身份无看价权限，金额显示 —'}`}
+        summary={`共 ${items.length} 条`}
         pager={
           <BatchPager
             batch={pageIndex + 1}
@@ -583,15 +575,11 @@ export function SupplierReturnsPanel({
                   />
                 }
                 meta={
-                  <>
-                    <span>只退钱，不动库存（F4c）</span>
-                    <DetailMetaDot />
-                    <span>
-                      原采购单{' '}
-                      {orderNoById.get(detail.data.originalPurchaseOrderId) ??
-                        idLabel(detail.data.originalPurchaseOrderId)}
-                    </span>
-                  </>
+                  <span>
+                    原采购单{' '}
+                    {orderNoById.get(detail.data.originalPurchaseOrderId) ??
+                      idLabel(detail.data.originalPurchaseOrderId)}
+                  </span>
                 }
                 actions={
                   <>
@@ -685,7 +673,7 @@ export function SupplierReturnsPanel({
                   </tbody>
                   <LinesFooter
                     colSpan={4}
-                    note={`共 ${detail.data.lines.length} 行 · 数量不跨行合计（单位可能不同）`}
+                    note={`共 ${detail.data.lines.length} 行`}
                     sum={
                       canViewPrice
                         ? formatMoney(sumDecimal(detail.data.lines.map((line) => line.amount)))
@@ -700,9 +688,7 @@ export function SupplierReturnsPanel({
               {cancelOpen && detail.data.status === '进行中' ? (
                 <div className="alert alert-bad">
                   <h4>取消这张供应商退货单</h4>
-                  <p>
-                    取消会把单据置为「已取消」并释放待执行的库存占用；只是留档，不物理删除（D47），不可撤销。
-                  </p>
+                  <p>取消后不可撤销，并释放待执行的库存占用。</p>
                   <div className="detail-acts">
                     <label className="reason-field">
                       <span>取消原因（必填，1–200 字）</span>
@@ -736,10 +722,6 @@ export function SupplierReturnsPanel({
                 </div>
               ) : null}
 
-              <p className="detail-why">
-                完成即审批：会按批次出库并写库存流水，然后置为「已完成」；应付冲减尚未接入（见 #211）。
-                冲正单据只追加，不可改、不可删（D47）。
-              </p>
             </>
           )}
         </section>

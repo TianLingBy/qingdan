@@ -31,7 +31,7 @@ function view(overrides: { canCreate?: boolean; canViewPrice?: boolean } = {}): 
 describe('发起收款面板', () => {
   it('无看价权限：不画二维码，直接说明为什么不能发起', () => {
     const html = view({ canViewPrice: false });
-    expect(html).toContain('无「看价」权限，不能发起收款');
+    expect(html).toContain('无看价权限，不能发起收款');
     // 关键：这时候连「生成收款二维码」按钮都不该有 —— 点了会得到一个「¥ —」的二维码。
     expect(html).not.toContain('生成收款二维码');
   });

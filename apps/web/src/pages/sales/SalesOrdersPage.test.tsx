@@ -230,7 +230,7 @@ describe('销售单 E 页面', () => {
     );
 
     expect(html).toContain(MASKED_AMOUNT);
-    expect(html).toContain('当前身份无「看价」权限');
+    expect(html).toContain('当前账号无看价权限');
     expect(html).not.toContain('¥');
   });
 
@@ -247,11 +247,12 @@ describe('销售单 E 页面', () => {
     expect(html).toContain('还没有销售单');
   });
 
-  it('页头照稿子写清「发货与签收两个动作」，签收后才认收入（D94）', () => {
+  it('页头只留标题，不再挂发货/签收口径说明', () => {
     const html = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [ORDER] }));
 
-    expect(html).toContain('发货与签收拆成两个动作（D94）');
-    expect(html).toContain('签收后才认收入');
+    expect(html).toContain('销售单 E');
+    expect(html).not.toContain('发货与签收拆成两个动作');
+    expect(html).not.toContain('签收后才认收入');
   });
 
   it('列表行不再挂按钮：整行点进详情，动作都在详情面板里（稿子 tr.r-row.click）', () => {
@@ -420,14 +421,13 @@ describe('销售单「发货 → 客户签收」两步（D94）', () => {
 /* ---------------------- v0.13 详情版式（#337 单据组） ---------------------- */
 
 describe('v0.13 详情版式（#337）', () => {
-  it('详情写清「完成 = 扣库存 + 生成 C 草稿」，不把完成说成已结算（D19 / D72）', () => {
-    // 这句话原来挂在列表页头的说明里；重做后列表只留稿子那一行说明，
-    // 口径落到详情面板（真正发生扣库存与生成草稿的地方）。
+  it('详情不再挂完成口径小字，只保留动作区', () => {
     const html = renderDetailPanel();
 
-    expect(html).toContain('扣减批次可用量');
-    expect(html).toContain('生成结算单 C 草稿');
-    expect(html).toContain('已完成不可取消');
+    expect(html).toContain('编辑');
+    expect(html).not.toContain('扣减批次可用量');
+    expect(html).not.toContain('生成结算单 C 草稿');
+    expect(html).not.toContain('已完成不可取消');
   });
 
   it('详情落在 card 上，走 DetailHead + DocMeta + LinesFooter 三块公用版式', () => {

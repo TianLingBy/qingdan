@@ -86,7 +86,7 @@ describe('批次成本更正面板', () => {
 
     expect(html).toContain('发起成本更正');
     expect(html).toContain('disabled');
-    expect(html).toContain('需 inventory_qty.approve');
+    expect(html).toContain('待审批');
     expect(html).not.toContain('>审批通过</button>');
     expect(html).not.toContain('>驳回</button>');
   });

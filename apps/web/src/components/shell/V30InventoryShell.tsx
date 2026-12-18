@@ -657,7 +657,6 @@ export function V30InventoryShell({
           >
             <div>
               <b>全部公司</b>
-              <small>{companyIds.length} 家可见公司</small>
             </div>
           </button>
           {companyIds.map((id) => (
@@ -672,7 +671,6 @@ export function V30InventoryShell({
             >
               <div>
                 <b>{directory.label(id)}</b>
-                <small>{id}</small>
               </div>
             </button>
           ))}
@@ -689,7 +687,6 @@ export function V30InventoryShell({
           <button type="button" onClick={() => go(SETTINGS_ROUTE.path)}>
             <div>
               <b>设置中心</b>
-              <small>主题、资料与登录设备</small>
             </div>
           </button>
           <button type="button" disabled={logoutPending} onClick={onLogout}>

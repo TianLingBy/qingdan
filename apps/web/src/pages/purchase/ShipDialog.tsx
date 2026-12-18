@@ -53,7 +53,7 @@ export function ShipDialog({
           <div>
             <h2>发货 · {order.orderNo}</h2>
             <small>
-              {order.supplierName} · 版本 {order.version} · 发货后状态变「在途」，到货确认后才算完成。
+              {order.supplierName} · 版本 {order.version}
             </small>
           </div>
           <button type="button" onClick={onClose} disabled={busy} className="sheet-close">
@@ -62,9 +62,6 @@ export function ShipDialog({
         </div>
 
         <div className="sheet-b form-stack">
-          <p className="alert alert-info alert-sm">
-            一张单可以部分回仓、部分直发加工厂（D94 ①）：<b>逐行</b>选去向，直发的那行必须选加工厂。
-          </p>
 
           <div className="ln">
             <table>

@@ -378,9 +378,6 @@ function StateRows({
               <Icon name="inbox" className="ic" />
             </div>
             <div className="st-title">还没有库存流水</div>
-            <p className="st-desc">
-              入库、出库、锁定与调整都会在这里留一条不可修改的记录（D2）。
-            </p>
             <div className="st-actions">
               <button type="button" className="btn" onClick={onClearFilters}>
                 清除筛选
@@ -486,7 +483,6 @@ export function InventoryFlowsPageView({
     <section className="page-body">
       <PageHeader
         title="库存流水"
-        subtitle="解释「可用量为什么变」。只追加、不修改（D2）：类型 / 变动量 / 来源单据 / 经手人（流水本身不带金额）。"
         aside={
           <ExportButton
             disabled={!canExport}
@@ -540,10 +536,6 @@ export function InventoryFlowsPageView({
             ) : null}
           </div>
           <div className="grow" />
-          <span className="note">
-            <Icon name="shield" className="ic" />
-            只追加，不允许改历史流水
-          </span>
         </Toolbar>
 
         <div id="tbl">
@@ -644,9 +636,7 @@ export function InventoryFlowsPageView({
             </TableScroll>
             <TableFooter>
               <span>
-                本批 {rows.length} 条 ·
-                批次由服务端筛选；关键字与类型在当前批内筛选 ·
-                只追加、不允许改历史流水
+                本批 {rows.length} 条
               </span>
               <FlowPager
                 pageIndex={pageIndex}

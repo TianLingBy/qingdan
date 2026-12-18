@@ -197,7 +197,6 @@ export function ProfitReportView({
     <section className="page-body">
       <PageHeader
         title="利润报表"
-        subtitle="由已结算 C 单按期间聚合，正青负红。无看价权限时全部金额显示「—」。"
         actions={<PeriodSwitch value={period} options={PERIODS} onChange={onPeriodChange} label="统计周期" />}
       />
 
@@ -210,7 +209,7 @@ export function ProfitReportView({
       <div data-state={state}>
         <div className="st-block st-filled">
           {!canViewPrice ? (
-            <LockCard title="金额已脱敏" description="当前账号没有 view_price 权限（D79）。" />
+            <LockCard title="金额已脱敏" description="当前账号没有看价权限。" />
           ) : (
             <>
               <KpiRow>
@@ -218,7 +217,6 @@ export function ProfitReportView({
                   label="期间毛利合计"
                   badge={`${rows.length} 个月`}
                   value={money(totalGross)}
-                  hint="按已结算 C 单聚合"
                 />
                 <KpiCard
                   label="负毛利月份"
@@ -250,7 +248,6 @@ export function ProfitReportView({
               <div className="card">
                 <div className="card-h">
                   <h3>{`${periodLabel}毛利趋势`}</h3>
-                  <small>悬停柱体高亮</small>
                 </div>
                 <TrendBars
                   items={rows.map((row) => ({
@@ -317,7 +314,6 @@ export function ProfitReportView({
                         <td colSpan={3}>
                           <ListEmpty
                             title="这段期间还没有已结算的 C 单"
-                            hint="结算单由销售单 E / 内部交易单 N 完成后自动生成，结算确认后才会进这张报表。"
                             icon="calendar"
                           />
                         </td>
@@ -335,17 +331,13 @@ export function ProfitReportView({
                 但本仓 D33 / D43 的口径里「净毛利 = 毛利 − 全损耗」是报表层的一等数字，
                 删掉等于把财务最关心的那个数从页面上拿走。放在表下一行小字，登记为有意差异。
               */}
-              <p className="note">{`净毛利 ${money(totalNet)} · 全损耗 ${money(totalLoss)} · 参与汇总 ${settledCount} 张 C 单（D43）`}</p>
+              <p className="note">{`净毛利 ${money(totalNet)} · 全损耗 ${money(totalLoss)} · 参与汇总 ${settledCount} 张 C 单`}</p>
             </>
           )}
         </div>
 
         <div className="st-block st-empty">
-          <ListEmpty
-            title="这段期间还没有已结算的 C 单"
-            hint="换个统计周期，或等销售单 E / 内部交易单 N 结算确认后再回来看。"
-            icon="calendar"
-          />
+          <ListEmpty title="这段期间还没有已结算的 C 单" icon="calendar" />
         </div>
         <div className="st-block st-loading">
           <ListLoading label="正在加载利润报表…" />

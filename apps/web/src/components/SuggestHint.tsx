@@ -87,7 +87,7 @@ export function SuggestHint({ kind, name, companyId, onPick, enabled = true }: S
 
   return (
     <div>
-      <p className="note">已有相似档案，点一下直接用，别新建重复的：</p>
+      <p className="note">已有相似档案，点击直接使用：</p>
       <ul>
         {candidates.map((candidate) => (
           <li key={candidate.id}>

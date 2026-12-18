@@ -46,8 +46,8 @@ export function PageAction({ label, icon, primary, onClick, disabled, title }: P
 export interface PageHeaderProps {
   /** 大标题（稿子写「采购单 A」这种带字母编号的写法）。 */
   readonly title: string;
-  /** 一行说明，照稿子原文，不要自己加 eyebrow / 三段副标题。 */
-  readonly subtitle: string;
+  /** 一行说明，可选；不传则不渲染副标题。 */
+  readonly subtitle?: string;
   /** 右上动作，一般传若干 `<PageAction />`。 */
   readonly actions?: ReactNode;
 }
@@ -58,7 +58,7 @@ export function PageHeader({ title, subtitle, actions }: PageHeaderProps) {
     <div className="ph">
       <div>
         <h1>{title}</h1>
-        <p>{subtitle}</p>
+        {subtitle ? <p>{subtitle}</p> : null}
       </div>
       <div className="acts">{actions}</div>
     </div>

@@ -26,10 +26,6 @@ export function PlaceholderPage({ entry }: PlaceholderPageProps) {
         </Card>
       </dl>
 
-      <p className="mt-6 text-sm muted">
-        页面骨架已就位，业务逻辑、字段校验与权限判定待对应模块实现（权限与数据隔离一律服务端判定，
-        前端隐藏不算数）。业务能力直接对接 <Mono>/api/v1</Mono>。
-      </p>
       <p className="mt-2 text-xs muted">{BROWSER_BASELINE_LABEL}</p>
     </section>
   );

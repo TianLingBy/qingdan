@@ -101,12 +101,12 @@ describe('提成比例配置面板', () => {
     expect(html).toContain('2026-03-01');
   });
 
-  it('写明口径：一期只按人、结算时快照、改配置不影响已结算单（D77 / D36）', () => {
+  it('不再显示冗长的口径小字，核心配置入口保留', () => {
     const html = renderPanel(seedClient({}), { canCreate: true, canDelete: true });
 
-    expect(html).toContain('一期只按人');
-    expect(html).toContain('快照');
-    expect(html).toContain('不影响已结算单');
+    expect(html).toContain('提成比例配置');
+    expect(html).not.toContain('一期只按人');
+    expect(html).not.toContain('D77');
   });
 
   it('没有 create 权限时不出现保存按钮，并说明差哪个 scope', () => {
@@ -145,11 +145,11 @@ describe('提成比例配置面板', () => {
     expect(html).toContain('当前账号没有可用公司');
   });
 
-  it('空列表解释「没配就记 0」，不让人以为要用别的公司比例兜底（D77 ②）', () => {
+  it('空列表只给结论，不再挂解释性小字', () => {
     const html = renderPanel(seedClient({ rates: [] }), { canCreate: true, canDelete: true });
 
     expect(html).toContain('还没有提成配置');
-    expect(html).toContain('没配就按 0 记提成');
+    expect(html).not.toContain('没配就按 0 记提成');
   });
 
   it('员工名册里没有绑到该公司的员工时，新增表单给明确结论而不是空下拉', () => {
