@@ -1826,3 +1826,118 @@ a.node,
 .co:disabled{opacity:.55;cursor:not-allowed}
 .co-pop{position:fixed;top:var(--top,104px);left:var(--left,16px);width:var(--w,216px);min-width:0;z-index:70}
 @media (max-width:900px){.co-pop{max-width:calc(100vw - 24px)}}
+
+/* ------------------------------------------------------------------ *
+ * 登录页全屏交互背景舞台（员工 /login 与开发者 /developer/login 共用）
+ *
+ * 原则：不改 app-v30.css（逐字副本），不写死任何色值，全部复用 var(--*)。
+ * - `.lg-interactive-stage` 铺满视口并把 `.meteor-bg` 固定在最底层；
+ * - 信息卡片悬浮在交互背景之上，带柔和磨砂与发丝描边，保证输入区高可读；
+ * - 点击空白背景可触发涟漪与流星反馈（由 LoginInteractiveStage 过滤卡片内点击）。
+ * ------------------------------------------------------------------ */
+.lg-interactive-stage {
+  position: relative;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 20px;
+  overflow: hidden;
+  background: var(--v30-bg);
+}
+
+.lg-interactive-stage > .meteor-bg {
+  z-index: 0;
+}
+
+.lg-interactive-stage > .lg-wrap,
+.lg-interactive-stage > .ent-wrap {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 920px;
+  min-height: 0;
+  height: auto;
+  grid-template-columns: 1.05fr 1fr;
+  border: 1px solid var(--v30-line);
+  border-radius: 18px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--v30-surface) 88%, transparent);
+  backdrop-filter: blur(14px);
+  box-shadow: var(--v30-shadow-lg);
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-brand,
+.lg-interactive-stage > .ent-wrap > .ent-brand {
+  min-height: 0;
+  padding: 40px 36px;
+  background: color-mix(in srgb, var(--v30-ink) 92%, transparent);
+  color: var(--v30-bg);
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-brand .lg-slogan,
+.lg-interactive-stage > .ent-wrap > .ent-brand .lg-slogan {
+  font-size: 32px;
+  line-height: 1.28;
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-formpane,
+.lg-interactive-stage > .ent-wrap > .ent-pane {
+  min-height: 0;
+  padding: 40px 36px;
+  background: color-mix(in srgb, var(--v30-surface) 92%, transparent);
+}
+
+.lg-interactive-stage .lg-form {
+  width: 100%;
+  max-width: 360px;
+}
+
+/* 开发者登录复用同一套悬浮磨砂卡片 */
+.lg-dev-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 360px;
+}
+
+.lg-dev-form h2 {
+  margin: 0 0 2px;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--v30-ink);
+}
+
+.lg-dev-sub {
+  margin: -8px 0 4px;
+  font-size: 13px;
+  color: var(--v30-ink-3);
+}
+
+.lg-dev-code-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.lg-dev-submit > .btn {
+  width: 100%;
+  height: 40px;
+  justify-content: center;
+}
+
+@media (max-width: 900px) {
+  .lg-interactive-stage > .lg-wrap,
+  .lg-interactive-stage > .ent-wrap {
+    max-width: 440px;
+    grid-template-columns: 1fr;
+  }
+  .lg-interactive-stage > .lg-wrap > .lg-formpane,
+  .lg-interactive-stage > .ent-wrap > .ent-pane {
+    min-height: 0;
+    padding: 32px 24px;
+  }
+}

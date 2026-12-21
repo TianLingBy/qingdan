@@ -3,7 +3,9 @@ import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { ApiError } from '../../api/client';
 import { createDeveloperAuthApi, type DeveloperAuthApi } from '../../api/developer-auth';
-import { Alert, Button, Card, CardHeader, Field, FormGrid, Input, PageHeader } from '../../ui';
+import { LoginInteractiveStage } from '../../components/LoginInteractiveStage';
+import type { MeteorBackdropTone } from '../../components/MeteorBackdrop';
+import { Alert, Button, Field, Input } from '../../ui';
 import './CustomerDirectoryPage.css';
 
 /**
@@ -80,67 +82,81 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
     },
   });
 
+  const bgTone: MeteorBackdropTone = login.isSuccess
+    ? 'success'
+    : inputError || problem
+      ? 'error'
+      : 'neutral';
+
   return (
-    <div className="main">
-      <div className="scroll">
-        <main className="page">
-          <PageHeader
-            title="开发者登录"
-              />
-          <Card>
-            <CardHeader title="手机号验证码登录" />
-            <div className="dev-cust__section">
-              <FormGrid>
-                <Field label="手机号" required>
-                  <Input value={phone} onChange={setPhone} placeholder="11 位手机号" />
-                </Field>
-                <Field label="验证码" required>
-                  <Input value={code} onChange={setCode} placeholder="6 位数字" />
-                </Field>
-              </FormGrid>
-              {inputError && <Alert kind="warn">{inputError}</Alert>}
-              {notice && <Alert kind="ok">{notice}</Alert>}
-              {problem && (
-                <Alert kind="warn">
-                  <div>{problem.title}</div>
-                  <div className="muted">{problem.desc}</div>
-                </Alert>
-              )}
-              <div className="dev-cust__section-h">
-                <Button
-                  variant="sm"
-                  disabled={sendCode.isPending || !/^1[0-9]{10}$/.test(phone)}
-                  onClick={() => {
-                    if (!/^1[0-9]{10}$/.test(phone)) {
-                      setInputError('手机号必须是 11 位数字、以 1 开头');
-                      return;
-                    }
-                    setInputError(null);
-                    sendCode.mutate();
-                  }}
-                >
-                  {sendCode.isPending ? '发送中…' : '发送验证码'}
-                </Button>
-                <Button
-                  variant="pri"
-                  disabled={login.isPending}
-                  onClick={() => {
-                    const message = validateDeveloperLoginInput({ phone, code });
-                    if (message !== null) {
-                      setInputError(message);
-                      return;
-                    }
-                    setInputError(null);
-                    login.mutate();
-                  }}
-                >
-                  {login.isPending ? '登录中…' : '登录并进入客户目录'}
-                </Button>
-              </div>
+    <LoginInteractiveStage tone={bgTone}>
+      <div className="lg-wrap" data-lg-card>
+        <aside className="lg-brand">
+          <div className="lg-mark">轻</div>
+          <h1 className="lg-slogan">
+            多租户目录
+            <br />与<em>集成联调</em>入口
+          </h1>
+          <div className="lg-foot">QINGDAN · DEVELOPER CONSOLE</div>
+        </aside>
+
+        <main className="lg-formpane">
+          <div className="lg-dev-form">
+            <h2>开发者登录</h2>
+            <p className="lg-dev-sub">手机号验证码登录</p>
+
+            <Field label="手机号" required>
+              <Input value={phone} onChange={setPhone} placeholder="11 位手机号" />
+            </Field>
+
+            <div className="lg-dev-code-row">
+              <Field label="验证码" required>
+                <Input value={code} onChange={setCode} placeholder="6 位数字" />
+              </Field>
+              <Button
+                disabled={sendCode.isPending || !/^1[0-9]{10}$/.test(phone)}
+                onClick={() => {
+                  if (!/^1[0-9]{10}$/.test(phone)) {
+                    setInputError('手机号必须是 11 位数字、以 1 开头');
+                    return;
+                  }
+                  setInputError(null);
+                  sendCode.mutate();
+                }}
+              >
+                {sendCode.isPending ? '发送中…' : '发送验证码'}
+              </Button>
             </div>
-          </Card>
+
+            {inputError && <Alert kind="warn">{inputError}</Alert>}
+            {notice && <Alert kind="ok">{notice}</Alert>}
+            {problem && (
+              <Alert kind="warn">
+                <div>{problem.title}</div>
+                <div className="muted">{problem.desc}</div>
+              </Alert>
+            )}
+
+            <div className="lg-dev-submit">
+              <Button
+                variant="pri"
+                disabled={login.isPending}
+                onClick={() => {
+                  const message = validateDeveloperLoginInput({ phone, code });
+                  if (message !== null) {
+                    setInputError(message);
+                    return;
+                  }
+                  setInputError(null);
+                  login.mutate();
+                }}
+              >
+                {login.isPending ? '登录中…' : '登录并进入客户目录'}
+              </Button>
+            </div>
+          </div>
         </main>
       </div>
-    </div>
+    </LoginInteractiveStage>
   );
 }

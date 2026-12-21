@@ -1,6 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { LoginInteractiveStage } from '../../components/LoginInteractiveStage';
+import type { MeteorBackdropTone } from '../../components/MeteorBackdrop';
 import { Icon } from '../../components/icons/Icon';
 import { DEFAULT_ROUTE_PATH } from '../../router/routes';
 import {
@@ -50,21 +52,29 @@ export function LoginErrorAlert({ error }: { error: LoginErrorView }) {
   );
 }
 
-/** 版式壳：左侧品牌区（≤ 900px 隐藏，见 app-v30.css §5）+ 右侧表单区。 */
-export function LoginBrandShell({ children }: { children: ReactNode }) {
+/** 版式壳：左侧品牌区（≤ 900px 隐藏，见 app-v30.css §5）+ 右侧表单区，悬浮在全屏交互背景之上。 */
+export function LoginBrandShell({
+  children,
+  tone = 'neutral',
+}: {
+  children: ReactNode;
+  readonly tone?: MeteorBackdropTone;
+}) {
   return (
-    <div className="lg-wrap">
-      <aside className="lg-brand">
-        <div className="lg-mark">轻</div>
-        <h1 className="lg-slogan">
-          每一笔内部交易
-          <br />都<em>算得清</em>成本
-        </h1>
-        <div className="lg-foot">QINGDAN · INTERNAL LEDGER</div>
-      </aside>
+    <LoginInteractiveStage tone={tone}>
+      <div className="lg-wrap" data-lg-card>
+        <aside className="lg-brand">
+          <div className="lg-mark">轻</div>
+          <h1 className="lg-slogan">
+            每一笔内部交易
+            <br />都<em>算得清</em>成本
+          </h1>
+          <div className="lg-foot">QINGDAN · INTERNAL LEDGER</div>
+        </aside>
 
-      <main className="lg-formpane">{children}</main>
-    </div>
+        <main className="lg-formpane">{children}</main>
+      </div>
+    </LoginInteractiveStage>
   );
 }
 
@@ -76,35 +86,37 @@ export function LoginBrandShell({ children }: { children: ReactNode }) {
  */
 export function LoginNoCompany({ onBack }: { onBack?: () => void }) {
   return (
-    <div className="ent-wrap">
-      <aside className="ent-brand">
-        <div className="lg-mark">轻</div>
-        <h1 className="lg-slogan">
-          这个手机号
-          <br />还<em>没有公司</em>
-        </h1>
-        <div className="lg-foot">QINGDAN · NO COMPANY YET</div>
-      </aside>
+    <LoginInteractiveStage tone="neutral">
+      <div className="ent-wrap" data-lg-card>
+        <aside className="ent-brand">
+          <div className="lg-mark">轻</div>
+          <h1 className="lg-slogan">
+            这个手机号
+            <br />还<em>没有公司</em>
+          </h1>
+          <div className="lg-foot">QINGDAN · NO COMPANY YET</div>
+        </aside>
 
-      <main className="ent-pane">
-        <div className="ent-card" data-state="empty">
-          <div className="st-block st-empty">
-            <div className="st-ico">
-              <Icon name="shield" size={96} />
-            </div>
-            <div className="st-title">还没有加入任何企业</div>
-            <p className="st-desc">
-              请联系管理员开通，开通后用同一手机号登录。
-            </p>
-            <div className="st-actions">
-              <button type="button" className="btn btn-primary" onClick={onBack}>
-                返回登录
-              </button>
+        <main className="ent-pane">
+          <div className="ent-card" data-state="empty">
+            <div className="st-block st-empty">
+              <div className="st-ico">
+                <Icon name="shield" size={96} />
+              </div>
+              <div className="st-title">还没有加入任何企业</div>
+              <p className="st-desc">
+                请联系管理员开通，开通后用同一手机号登录。
+              </p>
+              <div className="st-actions">
+                <button type="button" className="btn btn-primary" onClick={onBack}>
+                  返回登录
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      </main>
-    </div>
+        </main>
+      </div>
+    </LoginInteractiveStage>
   );
 }
 
@@ -115,9 +127,11 @@ export interface LoginFormProps {
   readonly onSendCode?: (phone: string) => Promise<void>;
   /** 登录成功、提示已显示之后的回调（由外层负责跳转）。 */
   readonly onSucceeded?: () => void;
+  /** 表单状态回调，用于驱动全屏交互背景的轻闪呼应。 */
+  readonly onToneChange?: (tone: MeteorBackdropTone) => void;
 }
 
-export function LoginForm({ onLogin, onSendCode, onSucceeded }: LoginFormProps) {
+export function LoginForm({ onLogin, onSendCode, onSucceeded, onToneChange }: LoginFormProps) {
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
@@ -131,6 +145,11 @@ export function LoginForm({ onLogin, onSendCode, onSucceeded }: LoginFormProps) 
   const busy = pending || succeeded;
   /** v3.0 三态：提交中 loading、有错 error、其余 idle（样式见 `.lg-form[data-state=…]`）。 */
   const formState = busy ? 'loading' : formError ? 'error' : 'idle';
+  const bgTone: MeteorBackdropTone = succeeded ? 'success' : formError ? 'error' : 'neutral';
+
+  useEffect(() => {
+    onToneChange?.(bgTone);
+  }, [bgTone, onToneChange]);
 
   // 倒计时每秒减一；到 0 自动停。
   useEffect(() => {
@@ -320,6 +339,7 @@ export function LoginPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [noCompany, setNoCompany] = useState(false);
+  const [tone, setTone] = useState<MeteorBackdropTone>('neutral');
 
   const handleLogin = async (input: LoginInput) => {
     // Cookie 落地后再取 /auth/me，一次拿全 companyIds / scope / entries。
@@ -354,8 +374,13 @@ export function LoginPage() {
   if (noCompany) return <LoginNoCompany onBack={handleBackToLogin} />;
 
   return (
-    <LoginBrandShell>
-      <LoginForm onLogin={handleLogin} onSendCode={handleSendCode} onSucceeded={handleSucceeded} />
+    <LoginBrandShell tone={tone}>
+      <LoginForm
+        onLogin={handleLogin}
+        onSendCode={handleSendCode}
+        onSucceeded={handleSucceeded}
+        onToneChange={setTone}
+      />
     </LoginBrandShell>
   );
 }
