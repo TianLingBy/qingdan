@@ -98,13 +98,16 @@ export interface ListPageProps<T> {
    * 骨架如果把内容挡在外面，页面就只能再包一层 `.wrap`，那就是第二份页头容器。
    */
   readonly children?: ReactNode;
-  /**
-   * 表格卡片**之前**的附加块（内联新建 / 编辑表单）。
+  /** 表格卡片**之前**的附加块（内联新建 / 编辑表单）。
    *
    * 为什么位置不能将就：主数据四页的新建表单是内联卡片（不是弹窗），且必须在列表**上方** ——
    * 点了「新建」表单却出现在列表下面，等于让人往下翻着找。放在 `children` 里做不到。
    */
   readonly beforeCard?: ReactNode;
+  /** 可选附加根容器类名（如主数据页 `md-page` / `has-detail`）。 */
+  readonly className?: string;
+  /** 为 true 时将表格与 `children`（详情面板）并排排成主从分栏（`.md-split`）。 */
+  readonly splitDetail?: boolean;
 }
 
 export function ListPage<T>({
@@ -133,64 +136,11 @@ export function ListPage<T>({
   cardHint,
   children,
   beforeCard,
+  className,
+  splitDetail = false,
 }: ListPageProps<T>) {
-  return (
-    <section className="page-body">
-      <PageHeader title={title} subtitle={subtitle} actions={actions} allows={allows} />
-
-      {/*
-        稿子的页面容器只有两个孩子：`.ph` 和 `div#dyn[data-state]`（`design/v3.0/index.html:1501`）。
-        `#dyn` 是四态的宿主，本身没有任何布局样式，但少这一层会让第 7 关（`ui:dom`）
-        从 `/1` 起整棵子树错位 —— 单采购/加工/销售/结算几页早就照稿子留了这层
-        （见 `PurchaseOrdersPage` 的 `div#dyn[data-state]`），列表页骨架也必须一样。
-      */}
-      <div id="dyn" data-state={state}>
-      {(search || (chips && chips.length > 0) || seg || extra) && (
-        <div className="tools">
-          {search && (
-            <Search placeholder={search.placeholder} value={search.value} onChange={search.onChange} kbd={search.kbd} />
-          )}
-          {chips && chips.length > 0 && (
-            <ChipGroup>
-              {chips.map((chip) => (
-                <Chip
-                  key={chip.key}
-                  on={chip.key === chipValue}
-                  count={chip.count}
-                  icon={chip.icon}
-                  title={chip.title}
-                  onClick={onChipChange ? () => onChipChange(chip.key) : undefined}
-                >
-                  {chip.label}
-                </Chip>
-              ))}
-            </ChipGroup>
-          )}
-          {/*
-            稿子列表页工具栏的顺序是 search → chips → **seg → grow → 尾注**
-            （`PG['audit-logs'].tools`，`design/v3.0/index.html:1803-1810`）；
-            `.grow` 只负责把尾注顶到右边，所以它必须排在 seg 之后。
-          */}
-          {seg && (
-            <Seg
-              options={seg.options}
-              value={seg.value}
-              onChange={seg.onChange}
-              {...(seg.title !== undefined ? { title: seg.title } : {})}
-            />
-          )}
-          {(seg || extra) && <div className="grow" />}
-          {extra}
-        </div>
-      )}
-
-      {beforeCard}
-
-      {/*
-        稿子列表页的 `#dyn` 里是两个孩子：`.tools` 和 `div#tbl`，卡片本身在 `#tbl` 里面
-        （`design/v3.0/index.html:1492`：`tools() + '<div id="tbl">' + table() + '</div>'`）。
-        少了 `#tbl` 这层，卡片会顶到 `/1/1`，`ui:dom` 从 `/1/1` 起整棵子树对不上。
-      */}
+  const tableAndDetail = (
+    <>
       <div id="tbl">
       <Card className="list-card" dataState={state}>
         {(cardTitle || cardHint) && <CardHeader title={cardTitle} hint={cardHint} />}
@@ -242,6 +192,62 @@ export function ListPage<T>({
       </div>{/* div#tbl */}
 
       {children}
+    </>
+  );
+
+  return (
+    <section className={className ? `page-body ${className}` : 'page-body'}>
+      <PageHeader title={title} subtitle={subtitle} actions={actions} allows={allows} />
+
+      {/*
+        稿子的页面容器只有两个孩子：`.ph` 和 `div#dyn[data-state]`（`design/v3.0/index.html:1501`）。
+        `#dyn` 是四态的宿主，本身没有任何布局样式，但少这一层会让第 7 关（`ui:dom`）
+        从 `/1` 起整棵子树错位 —— 单采购/加工/销售/结算几页早就照稿子留了这层
+        （见 `PurchaseOrdersPage` 的 `div#dyn[data-state]`），列表页骨架也必须一样。
+      */}
+      <div id="dyn" data-state={state}>
+      {(search || (chips && chips.length > 0) || seg || extra) && (
+        <div className="tools">
+          {search && (
+            <Search placeholder={search.placeholder} value={search.value} onChange={search.onChange} kbd={search.kbd} />
+          )}
+          {chips && chips.length > 0 && (
+            <ChipGroup>
+              {chips.map((chip) => (
+                <Chip
+                  key={chip.key}
+                  on={chip.key === chipValue}
+                  count={chip.count}
+                  icon={chip.icon}
+                  title={chip.title}
+                  onClick={onChipChange ? () => onChipChange(chip.key) : undefined}
+                >
+                  {chip.label}
+                </Chip>
+              ))}
+            </ChipGroup>
+          )}
+          {/*
+            稿子列表页工具栏的顺序是 search → chips → **seg → grow → 尾注**
+            （`PG['audit-logs'].tools`，`design/v3.0/index.html:1803-1810`）；
+            `.grow` 只负责把尾注顶到右边，所以它必须排在 seg 之后。
+          */}
+          {seg && (
+            <Seg
+              options={seg.options}
+              value={seg.value}
+              onChange={seg.onChange}
+              {...(seg.title !== undefined ? { title: seg.title } : {})}
+            />
+          )}
+          {(seg || extra) && <div className="grow" />}
+          {extra}
+        </div>
+      )}
+
+      {beforeCard}
+
+      {splitDetail ? <div className="md-split">{tableAndDetail}</div> : tableAndDetail}
       </div>{/* div[data-state]（#dyn） */}
     </section>
   );

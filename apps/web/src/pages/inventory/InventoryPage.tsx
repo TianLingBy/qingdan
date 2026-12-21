@@ -3,6 +3,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { KpiStrip } from '../../components/KpiStrip';
 import { Icon } from '../../components/icons/Icon';
 import {
   COMPOSITION_SEGMENTS,
@@ -153,6 +154,57 @@ function InventoryPageView({
           </>
         }
       />
+
+      {state === 'filled' ? (() => {
+        const sumIn = rows.reduce((acc, b) => acc + Number(b.inboundQty ?? 0), 0);
+        const sumAvail = rows.reduce((acc, b) => acc + Number(b.availableQty ?? 0), 0);
+        const sumTransit = rows.reduce((acc, b) => acc + Number(b.inTransitQty ?? 0), 0);
+        const denom = sumIn > 0 ? sumIn : 1;
+        return (
+          <KpiStrip
+            label="库存摘要"
+            items={[
+              {
+                key: 'all',
+                label: '在库批次',
+                value: filterCounts.all,
+                sub: `本页入库 ${sumIn}`,
+                percent: 100,
+                active: filter === 'all',
+                onClick: () => onFilterChange('all'),
+              },
+              {
+                key: 'avail',
+                label: '本页可用量',
+                value: sumAvail,
+                sub: sumIn > 0 ? `占 ${((sumAvail / denom) * 100).toFixed(1)}%` : undefined,
+                tone: 'ok',
+                percent: (sumAvail / denom) * 100,
+              },
+              {
+                key: 'transit',
+                label: '在途总量',
+                value: sumTransit,
+                sub: sumIn > 0 ? `占 ${((sumTransit / denom) * 100).toFixed(1)}%` : undefined,
+                tone: 'transit',
+                percent: (sumTransit / denom) * 100,
+                active: filter === 'transit',
+                onClick: () => onFilterChange('transit'),
+              },
+              {
+                key: 'low',
+                label: '低库存预警',
+                value: filterCounts.low,
+                sub: filterCounts.low === 0 ? '当前页充足' : '需关注',
+                tone: filterCounts.low === 0 ? 'ok' : 'bad',
+                percent: filterCounts.all > 0 ? (filterCounts.low / filterCounts.all) * 100 : 0,
+                active: filter === 'low',
+                onClick: () => onFilterChange('low'),
+              },
+            ]}
+          />
+        );
+      })() : null}
 
       <div id="dyn" data-state={state}>
         <Toolbar>

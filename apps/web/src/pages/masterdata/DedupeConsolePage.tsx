@@ -14,6 +14,7 @@ import { useCompanyLabel } from '../../lib/company-directory';
 import { formatShanghaiDateTime } from '../../lib/date';
 import { resolveListState } from '../../lib/list-state';
 import { describeWriteError } from '../../lib/write-error';
+import { Alert, Card, PageHeader, TableFooter, Toolbar } from '../../ui';
 import { authApi, authKeys } from '../auth/auth-api';
 import { dedupeApi, dedupeQueryKeys } from './dedupe-api';
 
@@ -89,20 +90,16 @@ function readReason(raw: string | null): { readonly reason: string } | { readonl
 /** 一侧档案摘要：名字没了说明档案已被删除（D93 物理删除），不能渲染成空白。 */
 function ArchiveSide({ archive }: { readonly archive: DedupeArchive }) {
   return (
-    <span className="inline-flex flex-col text-left">
+    <span className="dedupe-archive">
       {archive.name === null ? (
-        <span className="text-slate-400" title="这条档案已被物理删除（D93），队列行仍在">
+        <span className="muted" title="这条档案已被物理删除（D93），队列行仍在">
           档案已删除
         </span>
       ) : (
-        <span className="text-slate-900">{archive.name}</span>
+        <span>{archive.name}</span>
       )}
-      {archive.specification !== null ? (
-        <span className="text-xs text-slate-500">规格 {archive.specification}</span>
-      ) : null}
-      {archive.contactPhone !== null ? (
-        <span className="text-xs text-slate-500">{archive.contactPhone}</span>
-      ) : null}
+      {archive.specification !== null ? <small>规格 {archive.specification}</small> : null}
+      {archive.contactPhone !== null ? <small>{archive.contactPhone}</small> : null}
     </span>
   );
 }
@@ -266,20 +263,16 @@ export function DedupeConsolePage() {
   };
 
   return (
-    <section className="mx-auto max-w-7xl space-y-5">
-      <div className="p-head">
-        <div>
-          <h1>主数据去重审核台</h1>
-        </div>
-      </div>
+    <section className="page-body">
+      <PageHeader title="主数据去重审核台" />
 
-      {/* 工具条（v0.13）：公司、类型、状态三个筛选都是下拉，当前选择值就是查询条件本身 */}
-      <div className="toolbar">
+      {/* 工具条：复用 @/ui 的 Toolbar + .dedupe-select 统一下拉样式 */}
+      <Toolbar>
         <select
           value={activeCompanyId}
           onChange={(event) => onCompanyChange(event.target.value)}
           aria-label="选择公司"
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+          className="dedupe-select"
         >
           {(me.data?.companyIds ?? []).map((id) => (
             <option key={id} value={id}>
@@ -292,7 +285,7 @@ export function DedupeConsolePage() {
           value={kind}
           onChange={(event) => setKind(event.target.value as '' | DedupeKind)}
           aria-label="按档案类型筛选"
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+          className="dedupe-select"
         >
           <option value="">全部类型</option>
           {(Object.keys(KIND_LABEL) as DedupeKind[]).map((item) => (
@@ -306,7 +299,7 @@ export function DedupeConsolePage() {
           value={state}
           onChange={(event) => setState(event.target.value as DedupeState)}
           aria-label="按判定状态筛选"
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+          className="dedupe-select"
         >
           {(Object.keys(STATE_LABEL) as DedupeState[]).map((item) => (
             <option key={item} value={item}>
@@ -314,24 +307,15 @@ export function DedupeConsolePage() {
             </option>
           ))}
         </select>
+      </Toolbar>
 
-      </div>
+      {notice ? <Alert kind="ok">{notice}</Alert> : null}
+      {actionError ? <Alert kind="bad">{actionError}</Alert> : null}
 
-      {notice ? (
-        <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
-          {notice}
-        </p>
-      ) : null}
-      {actionError ? (
-        <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert">
-          {actionError}
-        </p>
-      ) : null}
-
-      {/* 列表四态（v0.13）：容器与 tbody 各带 data-state，三个状态行常驻，显隐交给 CSS。 */}
-      <div className="panel" data-state={listState}>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[1080px] text-left">
+      {/* 列表四态：容器与 tbody 各带 data-state，三个状态行常驻，显隐交给 CSS。 */}
+      <Card className="list-card" dataState={listState}>
+        <div className="tw">
+          <table className="dedupe-table">
             <thead>
               <tr>
                 <th>类型</th>
@@ -428,7 +412,7 @@ export function DedupeConsolePage() {
                                 aria-label={`选择合并方向：${pair.left.name ?? '档案已删除'} 与 ${
                                   pair.right.name ?? '档案已删除'
                                 }`}
-                                className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                                className="dedupe-select dedupe-select-sm"
                               >
                                 {/* 不预置方向：先并谁后并谁决定单据挂到哪个档案，必须人来选 */}
                                 <option value="">选择合并方向…</option>
@@ -480,7 +464,8 @@ export function DedupeConsolePage() {
             </tbody>
           </table>
         </div>
-      </div>
+        <TableFooter left={`共 ${rows.length} 条`} />
+      </Card>
 
     </section>
   );
