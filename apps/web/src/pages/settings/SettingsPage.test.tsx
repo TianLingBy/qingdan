@@ -165,4 +165,17 @@ describe('设置中心（#343）', () => {
     expect(html).toContain('title="更换登录手机号"');
     expect(html).not.toContain('后端还没有换号端点');
   });
+
+  it('渲染外观实时预览条与五项界面排版设置', () => {
+    const html = render((client) =>
+      client.setQueryData(['settings', 'overview'], OVERVIEW),
+    );
+    expect(html).toContain('aria-label="外观实时预览"');
+    expect(html).toContain('界面与排版');
+    expect(html).toContain('列表与表格密度');
+    expect(html).toContain('字体大小');
+    expect(html).toContain('边角风格');
+    expect(html).toContain('界面动效');
+    expect(html).toContain('弹窗背景模糊');
+  });
 });

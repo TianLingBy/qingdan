@@ -1,18 +1,39 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyDensity,
+  applyFontSize,
+  applyModalBlur,
+  applyMotion,
+  applyRadius,
   applyTheme,
+  DEFAULT_ACCENT,
   DEFAULT_THEME_MODE,
+  DEFAULT_UI_PREFS,
   initTheme,
   isThemeMode,
   readStoredMode,
+  readStoredUiPrefs,
+  resetAllUiPreferences,
   resolveTheme,
   THEME_STORAGE_KEY,
+  UI_PREF_KEYS,
   type ThemeEnv,
   type ThemeStorage,
 } from './theme';
 
 /** 假 DOM：只要 dataset 与 style 两个字段，node 环境就能跑（本仓库没装 jsdom）。 */
-function fakeRoot(): { dataset: { mode?: string }; style: { colorScheme?: string } } {
+function fakeRoot(): {
+  dataset: {
+    mode?: string;
+    accent?: string;
+    density?: string;
+    fontSize?: string;
+    radius?: string;
+    motion?: string;
+    modalBlur?: string;
+  };
+  style: { colorScheme?: string };
+} {
   return { dataset: {}, style: {} };
 }
 
@@ -119,5 +140,71 @@ describe('主题（INC-2026-11-29-01 修复项）', () => {
     expect(readStoredMode(e.storage)).toBe(DEFAULT_THEME_MODE);
     expect(applyTheme('dark', { env: e })).toBe('dark');
     expect(e.root.dataset.mode).toBe('dark');
+  });
+});
+
+describe('界面与排版偏好（纯本机）', () => {
+  it('未保存或脏值时回退到默认值', () => {
+    expect(readStoredUiPrefs(fakeStorage())).toEqual(DEFAULT_UI_PREFS);
+    expect(
+      readStoredUiPrefs(
+        fakeStorage({
+          [UI_PREF_KEYS.density]: 'huge',
+          [UI_PREF_KEYS.fontSize]: 'xl',
+          [UI_PREF_KEYS.radius]: 'none',
+          [UI_PREF_KEYS.motion]: 'fast',
+          [UI_PREF_KEYS.modalBlur]: 'extreme',
+        }),
+      ),
+    ).toEqual(DEFAULT_UI_PREFS);
+  });
+
+  it('各偏好写对应 dataset 与 localStorage，并在 initTheme 时回读', () => {
+    const e = env();
+    applyDensity('compact', { env: e });
+    applyFontSize('lg', { env: e });
+    applyRadius('round', { env: e });
+    applyMotion('reduced', { env: e });
+    applyModalBlur('strong', { env: e });
+
+    expect(e.root.dataset).toMatchObject({
+      density: 'compact',
+      fontSize: 'lg',
+      radius: 'round',
+      motion: 'reduced',
+      modalBlur: 'strong',
+    });
+
+    const freshRoot = fakeRoot();
+    initTheme({ env: { ...e, root: freshRoot } });
+    expect(freshRoot.dataset).toMatchObject({
+      density: 'compact',
+      fontSize: 'lg',
+      radius: 'round',
+      motion: 'reduced',
+      modalBlur: 'strong',
+    });
+  });
+
+  it('resetAllUiPreferences 一键重置主题、强调色和全部排版偏好', () => {
+    const e = env({ prefersDark: () => false });
+    applyTheme('dark', { env: e });
+    applyDensity('compact', { env: e });
+    applyFontSize('sm', { env: e });
+    applyRadius('sharp', { env: e });
+    applyMotion('reduced', { env: e });
+    applyModalBlur('off', { env: e });
+
+    expect(resetAllUiPreferences({ env: e })).toEqual(DEFAULT_UI_PREFS);
+    expect(e.root.dataset).toMatchObject({
+      mode: 'light',
+      accent: DEFAULT_ACCENT,
+      density: 'standard',
+      fontSize: 'md',
+      radius: 'default',
+      motion: 'standard',
+      modalBlur: 'standard',
+    });
+    expect(e.storage.getItem(THEME_STORAGE_KEY)).toBe('system');
   });
 });

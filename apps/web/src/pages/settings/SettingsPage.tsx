@@ -2,7 +2,30 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { ACTIONS, DOCUMENT_TYPES, DOMAINS, type SettingsOverview, type SettingsPhoneChangeResult } from '@qingdan/contracts';
 import { ApiError } from '../../api/client';
-import { applyAccent, applyTheme, readStoredAccent, readStoredMode, subscribeTheme, DEFAULT_ACCENT, type AccentKey, type ThemeMode } from '../../lib/theme';
+import {
+  applyAccent,
+  applyDensity,
+  applyFontSize,
+  applyModalBlur,
+  applyMotion,
+  applyRadius,
+  applyTheme,
+  DEFAULT_ACCENT,
+  DEFAULT_THEME_MODE,
+  readStoredAccent,
+  readStoredMode,
+  readStoredUiPrefs,
+  resetAllUiPreferences,
+  subscribeTheme,
+  type AccentKey,
+  type DensityKey,
+  type FontSizeKey,
+  type ModalBlurKey,
+  type MotionKey,
+  type RadiusKey,
+  type ThemeMode,
+  type UiPrefs,
+} from '../../lib/theme';
 import {
   Alert,
   Button,
@@ -74,6 +97,35 @@ const THEME_OPTIONS: readonly { readonly value: string; readonly label: string }
   { value: 'dark', label: '暗色' },
 ];
 
+const DENSITY_OPTIONS: readonly { readonly value: DensityKey; readonly label: string }[] = [
+  { value: 'compact', label: '紧凑' },
+  { value: 'standard', label: '标准' },
+  { value: 'comfortable', label: '宽松' },
+];
+
+const FONT_SIZE_OPTIONS: readonly { readonly value: FontSizeKey; readonly label: string }[] = [
+  { value: 'sm', label: '小' },
+  { value: 'md', label: '标准' },
+  { value: 'lg', label: '大' },
+];
+
+const RADIUS_OPTIONS: readonly { readonly value: RadiusKey; readonly label: string }[] = [
+  { value: 'sharp', label: '利落' },
+  { value: 'default', label: '默认' },
+  { value: 'round', label: '圆润' },
+];
+
+const MOTION_OPTIONS: readonly { readonly value: MotionKey; readonly label: string }[] = [
+  { value: 'standard', label: '标准' },
+  { value: 'reduced', label: '减弱' },
+];
+
+const MODAL_BLUR_OPTIONS: readonly { readonly value: ModalBlurKey; readonly label: string }[] = [
+  { value: 'off', label: '关闭' },
+  { value: 'standard', label: '标准' },
+  { value: 'strong', label: '强化' },
+];
+
 export function SettingsPage() {
   const query = useQuery({
     queryKey: ['settings', 'overview'],
@@ -85,15 +137,16 @@ export function SettingsPage() {
   const state = query.isPending ? 'loading' : query.isError ? 'error' : 'filled';
   const [themeMode, setThemeMode] = useState<ThemeMode>(readStoredMode);
   const [accent, setAccent] = useState<AccentKey>(readStoredAccent);
+  const [uiPrefs, setUiPrefs] = useState<UiPrefs>(readStoredUiPrefs);
 
   useEffect(() => subscribeTheme(() => setThemeMode(readStoredMode())), []);
 
-  /** 外观偏好回默认：主题 + 强调色一起（副标题承诺的是「清除本机保存的外观偏好」）。 */
+  /** 外观与排版偏好一键回默认。 */
   const resetAppearance = () => {
-    setThemeMode('system');
-    applyTheme('system');
-    applyAccent(DEFAULT_ACCENT);
+    const defaults = resetAllUiPreferences();
+    setThemeMode(DEFAULT_THEME_MODE);
     setAccent(DEFAULT_ACCENT);
+    setUiPrefs(defaults);
   };
 
   return (
@@ -118,8 +171,30 @@ export function SettingsPage() {
                   setAccent(key);
                 }}
               />
-              {/* 「数据」跟外观一样是本机偏好，接在「外观」后面，不跟业务块混在一起
-                  （稿子的三张卡就是外观 / 列表与导航 / 数据 一组，`index.html:1844-1855`）。 */}
+              <LayoutPrefsCard
+                prefs={uiPrefs}
+                onDensity={(value) => {
+                  const density = applyDensity(value as DensityKey);
+                  setUiPrefs((prev) => ({ ...prev, density }));
+                }}
+                onFontSize={(value) => {
+                  const fontSize = applyFontSize(value as FontSizeKey);
+                  setUiPrefs((prev) => ({ ...prev, fontSize }));
+                }}
+                onRadius={(value) => {
+                  const radius = applyRadius(value as RadiusKey);
+                  setUiPrefs((prev) => ({ ...prev, radius }));
+                }}
+                onMotion={(value) => {
+                  const motion = applyMotion(value as MotionKey);
+                  setUiPrefs((prev) => ({ ...prev, motion }));
+                }}
+                onModalBlur={(value) => {
+                  const modalBlur = applyModalBlur(value as ModalBlurKey);
+                  setUiPrefs((prev) => ({ ...prev, modalBlur }));
+                }}
+              />
+              {/* 「数据」跟外观一样是本机偏好，接在「界面与排版」后面，不跟业务块混在一起。 */}
               <DataCard onReset={resetAppearance} />
               {query.data && <OverviewBlocks overview={query.data} />}
             </div>
@@ -186,6 +261,87 @@ function AppearanceCard({
             />
           ))}
         </div>
+      </div>
+
+      <div className="ui-preview" aria-label="外观实时预览">
+        <span className="ui-preview-lbl">实时预览</span>
+        <div className="ui-preview-box">
+          <Button variant="pri">主按钮</Button>
+          <Button>次要按钮</Button>
+          <Status kind="now">进行中</Status>
+          <Status kind="ok">已完成</Status>
+          <input
+            type="text"
+            className="ui-preview-input"
+            readOnly
+            value="示例单号 A-0001"
+            aria-label="预览输入框"
+          />
+        </div>
+        <div className="ui-preview-row">
+          <span>示例表格行 · 宁波塑料厂</span>
+          <span>¥4,300.00</span>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * 界面与排版偏好（纯本机，不走接口）。
+ */
+function LayoutPrefsCard({
+  prefs,
+  onDensity,
+  onFontSize,
+  onRadius,
+  onMotion,
+  onModalBlur,
+}: {
+  readonly prefs: UiPrefs;
+  readonly onDensity: (value: string) => void;
+  readonly onFontSize: (value: string) => void;
+  readonly onRadius: (value: string) => void;
+  readonly onMotion: (value: string) => void;
+  readonly onModalBlur: (value: string) => void;
+}) {
+  return (
+    <Card>
+      <CardHeader title="界面与排版" />
+
+      <div className="set">
+        <div>
+          <b>列表与表格密度</b>
+        </div>
+        <Seg options={DENSITY_OPTIONS} value={prefs.density} onChange={onDensity} />
+      </div>
+
+      <div className="set">
+        <div>
+          <b>字体大小</b>
+        </div>
+        <Seg options={FONT_SIZE_OPTIONS} value={prefs.fontSize} onChange={onFontSize} />
+      </div>
+
+      <div className="set">
+        <div>
+          <b>边角风格</b>
+        </div>
+        <Seg options={RADIUS_OPTIONS} value={prefs.radius} onChange={onRadius} />
+      </div>
+
+      <div className="set">
+        <div>
+          <b>界面动效</b>
+        </div>
+        <Seg options={MOTION_OPTIONS} value={prefs.motion} onChange={onMotion} />
+      </div>
+
+      <div className="set">
+        <div>
+          <b>弹窗背景模糊</b>
+        </div>
+        <Seg options={MODAL_BLUR_OPTIONS} value={prefs.modalBlur} onChange={onModalBlur} />
       </div>
     </Card>
   );

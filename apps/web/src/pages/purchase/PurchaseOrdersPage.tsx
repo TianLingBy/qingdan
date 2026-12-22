@@ -24,6 +24,7 @@ import type {
 } from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { ApiError } from '../../api/client';
 import {
   DetailHead,
@@ -400,7 +401,7 @@ interface OrderFormProps {
   readonly onCancel: () => void;
 }
 
-function OrderForm({
+export function OrderForm({
   editing,
   companyIds,
   suppliers,
@@ -435,12 +436,42 @@ function OrderForm({
   );
   const feePreview = sumDecimal(fees.map((fee) => feeAmountOf(fee)));
   const totalPreview = sumDecimal([goodsPreview, feePreview]);
+  const title = editing ? `编辑采购单 ${editing.orderNo}` : '新建采购单';
 
-  return (
-    <form onSubmit={onSubmit} className="form-card">
-      <div className="form-head">
-        <h2>{editing ? `编辑采购单 ${editing.orderNo}` : '新建采购单'}</h2>
-      </div>
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) {
+        onCancel();
+      }
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [busy, onCancel]);
+
+  const modal = (
+    <div
+      className="mask-scroll mask-blur"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !busy) {
+          onCancel();
+        }
+      }}
+    >
+      <section role="dialog" aria-modal="true" aria-label={title} className="sheet sheet-wide">
+        <form onSubmit={onSubmit}>
+          <div className="sheet-h">
+            <h2>{title}</h2>
+            <button type="button" onClick={onCancel} disabled={busy} className="sheet-close">
+              关闭
+            </button>
+          </div>
+
+          <div className="sheet-b form-stack">
 
       <div className="fm c3">
         <label>
@@ -718,16 +749,22 @@ function OrderForm({
         </ul>
       )}
 
-      <div className="detail-acts">
-        <button type="submit" disabled={busy || !companyId} className="btn btn-primary">
-          {busy ? '提交中…' : editing ? '保存修改' : '开单'}
-        </button>
-        <button type="button" onClick={onCancel} className="btn">
-          取消
-        </button>
-      </div>
-    </form>
+          </div>
+
+          <div className="sheet-f">
+            <button type="button" onClick={onCancel} disabled={busy} className="btn">
+              取消
+            </button>
+            <button type="submit" disabled={busy || !companyId} className="btn pri">
+              {busy ? '提交中…' : editing ? '保存修改' : '开单'}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
   );
+
+  return typeof document === 'undefined' ? modal : createPortal(modal, document.body);
 }
 
 export function DetailPanel({
@@ -1828,66 +1865,6 @@ export function PurchaseOrdersPage() {
           )}
         </div>
 
-      {formOpen && (
-        <OrderForm
-          editing={editing}
-          companyIds={companyIds}
-          suppliers={suppliers}
-          products={products}
-          handlerName={meData?.displayName ?? '当前登录人'}
-          lines={lines}
-          fees={fees}
-          companyId={formCompanyId}
-          supplierId={formSupplierId}
-          newSupplierOpen={newSupplierOpen}
-          newSupplier={newSupplier}
-          onNewSupplierToggle={(open) => {
-            setNewSupplierOpen(open);
-            // 双向清空另一条路：服务端对「supplierId 与 supplierDraft 都给」是 422。
-            if (open) setFormSupplierId('');
-            else setNewSupplier({ ...EMPTY_NEW_SUPPLIER });
-          }}
-          onNewSupplierChange={(patch) => setNewSupplier((current) => ({ ...current, ...patch }))}
-          onNewSupplierPick={(candidate) => {
-            // 选中已有档案就不再建档：清草档、关新建，否则 supplierId 与 supplierDraft 同时给会 422。
-            setFormSupplierId(candidate.id);
-            setNewSupplierOpen(false);
-            setNewSupplier({ ...EMPTY_NEW_SUPPLIER });
-            setNotice(`已选中已有供应商「${candidate.name}」，这次不再新建档案。`);
-          }}
-          busy={save.isPending}
-          errors={clientErrors}
-          serverIssues={serverIssues}
-          onCompanyChange={setFormCompanyId}
-          onSupplierChange={setFormSupplierId}
-          onLineChange={(index, patch) =>
-            setLines((current) => current.map((line, i) => (i === index ? { ...line, ...patch } : line)))
-          }
-          onAddLine={() => setLines((current) => [...current, { ...EMPTY_LINE }])}
-          onRemoveLine={(index) =>
-            setLines((current) => (current.length > 1 ? current.filter((_, i) => i !== index) : current))
-          }
-          onFeeChange={(index, patch) =>
-            setFees((current) => current.map((fee, i) => (i === index ? { ...fee, ...patch } : fee)))
-          }
-          onAddFee={() => setFees((current) => [...current, { ...EMPTY_FEE }])}
-          onRemoveFee={(index) => setFees((current) => current.filter((_, i) => i !== index))}
-          onSubmit={(event) => {
-            event.preventDefault();
-            const errors = validateDraft(
-              formSupplierId,
-              lines,
-              fees,
-              newSupplierOpen ? newSupplier : null,
-            );
-            setClientErrors(errors);
-            if (errors.length > 0) return;
-            save.mutate();
-          }}
-          onCancel={resetForm}
-        />
-      )}
-
       {staleNotice && <p className="alert alert-warn">{staleNotice}</p>}
       {save.error && serverIssues.length === 0 && !isStaleVersionError(save.error) && (
         <p className="alert alert-bad">{errorText(save.error)}</p>
@@ -2103,6 +2080,66 @@ export function PurchaseOrdersPage() {
             />
           )}
         </>
+      )}
+
+      {formOpen && (
+        <OrderForm
+          editing={editing}
+          companyIds={companyIds}
+          suppliers={suppliers}
+          products={products}
+          handlerName={meData?.displayName ?? '当前登录人'}
+          lines={lines}
+          fees={fees}
+          companyId={formCompanyId}
+          supplierId={formSupplierId}
+          newSupplierOpen={newSupplierOpen}
+          newSupplier={newSupplier}
+          onNewSupplierToggle={(open) => {
+            setNewSupplierOpen(open);
+            // 双向清空另一条路：服务端对「supplierId 与 supplierDraft 都给」是 422。
+            if (open) setFormSupplierId('');
+            else setNewSupplier({ ...EMPTY_NEW_SUPPLIER });
+          }}
+          onNewSupplierChange={(patch) => setNewSupplier((current) => ({ ...current, ...patch }))}
+          onNewSupplierPick={(candidate) => {
+            // 选中已有档案就不再建档：清草档、关新建，否则 supplierId 与 supplierDraft 同时给会 422。
+            setFormSupplierId(candidate.id);
+            setNewSupplierOpen(false);
+            setNewSupplier({ ...EMPTY_NEW_SUPPLIER });
+            setNotice(`已选中已有供应商「${candidate.name}」，这次不再新建档案。`);
+          }}
+          busy={save.isPending}
+          errors={clientErrors}
+          serverIssues={serverIssues}
+          onCompanyChange={setFormCompanyId}
+          onSupplierChange={setFormSupplierId}
+          onLineChange={(index, patch) =>
+            setLines((current) => current.map((line, i) => (i === index ? { ...line, ...patch } : line)))
+          }
+          onAddLine={() => setLines((current) => [...current, { ...EMPTY_LINE }])}
+          onRemoveLine={(index) =>
+            setLines((current) => (current.length > 1 ? current.filter((_, i) => i !== index) : current))
+          }
+          onFeeChange={(index, patch) =>
+            setFees((current) => current.map((fee, i) => (i === index ? { ...fee, ...patch } : fee)))
+          }
+          onAddFee={() => setFees((current) => [...current, { ...EMPTY_FEE }])}
+          onRemoveFee={(index) => setFees((current) => current.filter((_, i) => i !== index))}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const errors = validateDraft(
+              formSupplierId,
+              lines,
+              fees,
+              newSupplierOpen ? newSupplier : null,
+            );
+            setClientErrors(errors);
+            if (errors.length > 0) return;
+            save.mutate();
+          }}
+          onCancel={resetForm}
+        />
       )}
 
       {shipTarget && (

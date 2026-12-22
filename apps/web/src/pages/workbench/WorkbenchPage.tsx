@@ -30,6 +30,7 @@ import { Icon } from '../../components/icons/Icon';
 import { allows } from '../../lib/access';
 import { sumDecimal } from '../../lib/decimal';
 import { formatShanghaiDateTime } from '../../lib/date';
+import { useEmployeeLabel } from '../../lib/employee-directory';
 import { authApi, authKeys } from '../auth/auth-api';
 import { inventoryApi, inventoryQueryKeys } from '../inventory/inventory-api';
 import { processingApi, processingQueryKeys } from '../processing/processing-api';
@@ -166,7 +167,95 @@ const OBJECT_TYPE_LABELS: Record<string, string> = {
   company: '公司',
   api_token: 'API Token',
   session: '登录会话',
+  audit_log: '操作日志',
 };
+
+const SOURCE_LABELS: Record<string, string> = {
+  web: '网页端',
+  cli: 'CLI',
+  api: 'API',
+  mcp: 'MCP',
+  job: '后台任务',
+};
+
+const ACTOR_TYPE_LABELS: Record<string, string> = {
+  platform: '平台',
+  ai: 'AI',
+  system: '系统',
+};
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SHORT_HEX_ID_PATTERN = /^[0-9a-f]{8}…$/i;
+
+export function sourceLabel(source: string): string {
+  return SOURCE_LABELS[source] ?? source;
+}
+
+export function isAuthFeedAction(action: string): boolean {
+  return (
+    action === 'platform.auth.login' ||
+    action === 'platform.auth.logout' ||
+    action.endsWith('.auth.login') ||
+    action.endsWith('.auth.logout')
+  );
+}
+
+export function formatFeedEntry(
+  log: AuditLog,
+  options: {
+    readonly currentEmployeeId?: string;
+    readonly displayName?: string;
+    readonly employeeLabel?: (id: string | null | undefined) => string;
+  } = {},
+): {
+  readonly actor: string;
+  readonly summary: string;
+  readonly detail: string | null;
+  readonly failed: boolean;
+} {
+  let actor: string;
+  if (log.actorType === 'employee') {
+    if (options.currentEmployeeId && log.actorId === options.currentEmployeeId && options.displayName) {
+      actor = options.displayName;
+    } else {
+      const resolved = options.employeeLabel?.(log.actorId);
+      if (
+        resolved &&
+        resolved !== '—' &&
+        !SHORT_HEX_ID_PATTERN.test(resolved) &&
+        !UUID_PATTERN.test(resolved)
+      ) {
+        actor = resolved;
+      } else {
+        actor = '员工';
+      }
+    }
+  } else {
+    actor = ACTOR_TYPE_LABELS[log.actorType] ?? log.actorType;
+  }
+
+  let summary: string;
+  let detail: string | null = null;
+  if (isAuthFeedAction(log.action)) {
+    const verb = log.action.endsWith('.logout') ? '退出登录' : '登录';
+    summary = `${sourceLabel(log.source)} · ${verb}`;
+  } else if (log.action === 'platform.audit.read') {
+    summary = '操作日志 · 查看';
+  } else {
+    summary = actionLabel(log.action);
+    const objectText = objectTypeLabel(log.objectType);
+    const cleanObjectId =
+      log.objectId && !UUID_PATTERN.test(log.objectId) ? ` · ${log.objectId}` : '';
+    detail = `${objectText}${cleanObjectId}`;
+  }
+
+  return {
+    actor,
+    summary,
+    detail,
+    failed: log.result === 'fail',
+  };
+}
 
 export function objectTypeLabel(objectType: string): string {
   return OBJECT_TYPE_LABELS[objectType] ?? objectType;
@@ -235,6 +324,8 @@ export interface WorkbenchCounts {
 
 export interface WorkbenchViewProps {
   readonly displayName: string;
+  readonly currentEmployeeId?: string;
+  readonly employeeLabel?: (id: string | null | undefined) => string;
   readonly companyCount: number;
   readonly scope?: ScopeMatrix;
   readonly todos: readonly TodoItem[];
@@ -283,6 +374,8 @@ export function barHeights(values: readonly (string | null)[]): readonly number[
  */
 export function WorkbenchView({
   displayName,
+  currentEmployeeId,
+  employeeLabel,
   companyCount,
   scope,
   todos,
@@ -545,18 +638,25 @@ export function WorkbenchView({
                 </div>
               ) : (
                 <ul className="feed">
-                  {feedRows.map((log) => (
-                    <li key={log.id}>
-                      <time>{formatShanghaiDateTime(log.time).slice(11, 16)}</time>
-                      <p>
-                        {log.actorId.slice(0, 8)} · <span className="mono">{actionLabel(log.action)}</span>
-                        <small>
-                          {objectTypeLabel(log.objectType)}
-                          {log.objectId ? ` · ${log.objectId}` : ''} · {resultLabel(log.result)}
-                        </small>
-                      </p>
-                    </li>
-                  ))}
+                  {feedRows.map((log) => {
+                    const entry = formatFeedEntry(log, {
+                      currentEmployeeId,
+                      displayName,
+                      employeeLabel,
+                    });
+                    return (
+                      <li key={log.id} className={entry.failed ? 'is-fail' : undefined}>
+                        <time>{formatShanghaiDateTime(log.time).slice(11, 16)}</time>
+                        <p>
+                          <b>{entry.actor}</b> · {entry.summary}
+                          {entry.failed && (
+                            <span className="feed-fail">{resultLabel(log.result)}</span>
+                          )}
+                          {entry.detail && <small>{entry.detail}</small>}
+                        </p>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>
@@ -632,6 +732,7 @@ export function workbenchState(input: {
 export function WorkbenchPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const employeeLabel = useEmployeeLabel();
   const me = useQuery({ queryKey: authKeys.me, queryFn: () => authApi.me() });
   const scope = me.data?.scope;
   const ready = me.data !== undefined;
@@ -760,6 +861,8 @@ export function WorkbenchPage() {
         void queryClient.invalidateQueries();
       }}
       displayName={me.data?.displayName ?? '同事'}
+      currentEmployeeId={me.data?.employeeId}
+      employeeLabel={employeeLabel}
       companyCount={me.data?.companyIds.length ?? 0}
       scope={scope}
       todos={todos.data?.items ?? []}

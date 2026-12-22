@@ -3,12 +3,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
   actionLabel,
+  formatFeedEntry,
   formatToday,
   greetingFor,
+  isAuthFeedAction,
   lastMonths,
   moneyText,
   objectTypeLabel,
   resultLabel,
+  sourceLabel,
   WorkbenchView,
   workbenchState,
 } from './WorkbenchPage';
@@ -265,10 +268,94 @@ describe('审计动作中文化（展示层，映射不到回退原值）', () =
 
   it('对象类型与结果也能翻', () => {
     expect(objectTypeLabel('inventory_batch')).toBe('库存批次');
+    expect(objectTypeLabel('audit_log')).toBe('操作日志');
     expect(objectTypeLabel('weird_type')).toBe('weird_type');
     expect(resultLabel('success')).toBe('成功');
     // 契约只有 success / fail（AUDIT_RESULTS），旧断言用的 failed 是不存在的值
     expect(resultLabel('fail')).toBe('被拒绝');
+    expect(sourceLabel('web')).toBe('网页端');
+    expect(sourceLabel('cli')).toBe('CLI');
+    expect(isAuthFeedAction('platform.auth.login')).toBe(true);
+    expect(isAuthFeedAction('sales.approve')).toBe(false);
+  });
+});
+
+describe('最近动态精简（登录位置清晰、去 UUID 噪音）', () => {
+  const loginLog = {
+    ...AUDIT_FIXTURE,
+    id: 'l1',
+    actorType: 'employee',
+    actorId: '01900000-0000-7000-8000-000000000001',
+    source: 'web',
+    action: 'platform.auth.login',
+    objectType: 'session',
+    objectId: '01a29c7b-f381-766a-b583-de5e736fa041',
+    result: 'success',
+  } as unknown as AuditLog;
+
+  it('登录成功：显示员工名 + 登录端 + 登录，不露 UUID 和冗余「成功/登录会话」', () => {
+    const html = view(OWNER_SCOPE, {
+      currentEmployeeId: '01900000-0000-7000-8000-000000000001',
+      displayName: '张明',
+      feed: [loginLog],
+    });
+    expect(html).toContain('<b>张明</b> · 网页端 · 登录');
+    expect(html).not.toContain('01900000');
+    expect(html).not.toContain('01a29c7b');
+    expect(html).not.toContain('登录会话');
+    expect(html).not.toContain('成功');
+    expect(html).not.toContain('feed-fail');
+  });
+
+  it('退出登录与失败登录：失败时显式标「被拒绝」', () => {
+    const logoutFail = {
+      ...loginLog,
+      id: 'l2',
+      source: 'api',
+      action: 'platform.auth.login',
+      result: 'fail',
+    } as unknown as AuditLog;
+    const html = view(OWNER_SCOPE, {
+      currentEmployeeId: '01900000-0000-7000-8000-000000000001',
+      displayName: '张明',
+      feed: [logoutFail],
+    });
+    expect(html).toContain('<b>张明</b> · API · 登录');
+    expect(html).toContain('class="feed-fail">被拒绝</span>');
+  });
+
+  it('查看操作日志：映射为中文「操作日志 · 查看」，不再露 audit_log', () => {
+    const readAudit = {
+      ...loginLog,
+      id: 'l3',
+      action: 'platform.audit.read',
+      objectType: 'audit_log',
+      objectId: null,
+    } as unknown as AuditLog;
+    const entry = formatFeedEntry(readAudit, {
+      currentEmployeeId: '01900000-0000-7000-8000-000000000001',
+      displayName: '张明',
+    });
+    expect(entry).toEqual({
+      actor: '张明',
+      summary: '操作日志 · 查看',
+      detail: null,
+      failed: false,
+    });
+  });
+
+  it('未命中姓名簿的员工 UUID 不再泄露短 id，回退「员工」', () => {
+    const otherUser = {
+      ...loginLog,
+      actorId: '01900000-0000-7000-8000-000000000099',
+    } as unknown as AuditLog;
+    const entry = formatFeedEntry(otherUser, {
+      currentEmployeeId: '01900000-0000-7000-8000-000000000001',
+      displayName: '张明',
+      employeeLabel: () => '01900000…',
+    });
+    expect(entry.actor).toBe('员工');
+    expect(entry.summary).toBe('网页端 · 登录');
   });
 });
 

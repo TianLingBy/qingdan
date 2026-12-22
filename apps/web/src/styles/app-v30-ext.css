@@ -1826,3 +1826,114 @@ a.node,
 .co:disabled{opacity:.55;cursor:not-allowed}
 .co-pop{position:fixed;top:var(--top,104px);left:var(--left,16px);width:var(--w,216px);min-width:0;z-index:70}
 @media (max-width:900px){.co-pop{max-width:calc(100vw - 24px)}}
+
+/* 工作台最近动态：失败态徽标（成功态不再重复写「成功」）。 */
+.feed p b{font-weight:600;color:var(--ink)}
+.feed-fail{
+  display:inline-flex;
+  align-items:center;
+  margin-left:8px;
+  padding:1px 6px;
+  border-radius:999px;
+  font-size:11px;
+  font-weight:500;
+  color:var(--bad);
+  background:color-mix(in srgb,var(--bad) 12%,transparent);
+}
+
+/* 采购单新建/编辑弹窗：脱离文档流并模糊背景（高于侧栏与抽屉）。 */
+.mask-scroll.mask-blur{
+  z-index:60;
+  padding:24px 16px;
+  background:rgba(15,14,10,.38);
+  backdrop-filter:blur(var(--modal-blur,6px));
+  -webkit-backdrop-filter:blur(var(--modal-blur,6px));
+}
+.sheet.sheet-wide{
+  max-width:860px;
+  margin:auto;
+}
+.sheet.sheet-wide .sheet-b{
+  padding-top:16px;
+}
+.sheet.sheet-wide .sheet-f{
+  border-top:1px solid var(--line);
+  margin-top:16px;
+}
+
+/* ------------------------------------------------------------------ *
+ * 设置中心：界面与排版偏好（密度 / 字号 / 圆角 / 动效 / 弹窗模糊度）
+ * 全走 html[data-*] 覆盖既有变量，不修改 app-v30.css 逐字副本。
+ * ------------------------------------------------------------------ */
+html[data-density='compact']{--row:38px}
+html[data-density='compact'] .set{padding:10px 20px}
+html[data-density='standard']{--row:50px}
+html[data-density='comfortable']{--row:60px}
+html[data-density='comfortable'] .set{padding:20px 20px}
+
+html[data-font-size='sm']{--fs:13px;--fs-14:13px}
+html[data-font-size='md']{--fs:14px}
+html[data-font-size='lg']{--fs:15px;--fs-14:15px}
+
+html[data-radius='sharp']{--r:6px;--v30-r:6px}
+html[data-radius='default']{--r:12px;--v30-r:12px}
+html[data-radius='round']{--r:16px;--v30-r:16px}
+
+html[data-motion='reduced'] *,
+html[data-motion='reduced'] *::before,
+html[data-motion='reduced'] *::after{
+  animation-duration:.01ms!important;
+  animation-delay:0s!important;
+  transition-duration:.01ms!important;
+}
+
+html[data-modal-blur='off']{--modal-blur:0px}
+html[data-modal-blur='standard']{--modal-blur:6px}
+html[data-modal-blur='strong']{--modal-blur:10px}
+
+/* 外观卡底部迷你实时预览条 */
+.ui-preview{
+  padding:14px 20px 18px;
+  border-top:1px solid var(--line);
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+}
+.ui-preview-lbl{
+  font-size:12px;
+  color:var(--ink-3);
+}
+.ui-preview-box{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:10px;
+  padding:12px 14px;
+  background:var(--surface-2);
+  border:1px solid var(--line);
+  border-radius:var(--r);
+}
+.ui-preview-input{
+  height:32px;
+  padding:0 10px;
+  border-radius:var(--r);
+  border:1px solid var(--line-2);
+  background:var(--surface);
+  color:var(--ink-2);
+  font-size:12.5px;
+  min-width:140px;
+}
+.ui-preview-row{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  min-height:var(--row);
+  padding:0 14px;
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:var(--r);
+  font-size:13px;
+  color:var(--ink);
+}
+.ui-preview-row span:last-child{color:var(--ink-3);font-family:var(--mono);font-size:12px}

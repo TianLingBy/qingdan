@@ -12,6 +12,7 @@ import { authKeys } from '../auth/auth-api';
 import {
   DetailPanel,
   NewSupplierInlineForm,
+  OrderForm,
   PurchaseOrdersPage,
   validateDraft,
 } from './PurchaseOrdersPage';
@@ -645,5 +646,51 @@ describe('采购单详情：状态轨道', () => {
     expect(html).toContain('aria-label="单据流程"');
     expect(html).not.toContain('stp cur');
     expect(html).not.toContain('aria-current');
+  });
+});
+
+describe('采购单新建/编辑弹窗（脱离背景并模糊遮罩）', () => {
+  it('新建态渲染为带模糊遮罩的模态对话框', () => {
+    const client = seedClient({ me: ME_WITH_PRICE, orders: [] });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <OrderForm
+          editing={null}
+          companyIds={[COMPANY_ID]}
+          suppliers={[]}
+          products={[PRODUCT]}
+          handlerName="张明"
+          lines={[{ productId: '', qty: '', unitPrice: '' }]}
+          fees={[]}
+          companyId={COMPANY_ID}
+          supplierId=""
+          newSupplierOpen={false}
+          newSupplier={{ name: '', contactName: '', contactPhone: '' }}
+          onNewSupplierToggle={() => {}}
+          onNewSupplierChange={() => {}}
+          onNewSupplierPick={() => {}}
+          busy={false}
+          errors={[]}
+          serverIssues={[]}
+          onCompanyChange={() => {}}
+          onSupplierChange={() => {}}
+          onLineChange={() => {}}
+          onAddLine={() => {}}
+          onRemoveLine={() => {}}
+          onFeeChange={() => {}}
+          onAddFee={() => {}}
+          onRemoveFee={() => {}}
+          onSubmit={() => {}}
+          onCancel={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('class="mask-scroll mask-blur"');
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+    expect(html).toContain('aria-label="新建采购单"');
+    expect(html).toContain('class="sheet sheet-wide"');
+    expect(html).toContain('class="sheet-close"');
+    expect(html).toContain('>开单</button>');
   });
 });
