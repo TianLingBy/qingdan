@@ -52,7 +52,7 @@ export function LoginErrorAlert({ error }: { error: LoginErrorView }) {
   );
 }
 
-/** 版式壳：左侧品牌区（≤ 900px 隐藏，见 app-v30.css §5）+ 右侧表单区，悬浮在全屏交互背景之上。 */
+/** 版式壳：开放式品牌区 + 悬浮表单卡，统一衬在全屏流星雨交互背景之上。 */
 export function LoginBrandShell({
   children,
   tone = 'neutral',
@@ -62,17 +62,26 @@ export function LoginBrandShell({
 }) {
   return (
     <LoginInteractiveStage tone={tone}>
-      <div className="lg-wrap" data-lg-card>
+      <div className="lg-wrap">
         <aside className="lg-brand">
-          <div className="lg-mark">轻</div>
+          <div className="lg-brand-top">
+            <div className="lg-mark">轻</div>
+            <div className="lg-brand-meta">
+              <span className="lg-brand-name">轻单</span>
+              <span className="lg-brand-tag">内部账本</span>
+            </div>
+          </div>
           <h1 className="lg-slogan">
             每一笔内部交易
             <br />都<em>算得清</em>成本
           </h1>
+          <p className="lg-brand-desc">面向多公司协作的轻量进销存与内部结算工作台。</p>
           <div className="lg-foot">QINGDAN · INTERNAL LEDGER</div>
         </aside>
 
-        <main className="lg-formpane">{children}</main>
+        <main className="lg-formpane" data-lg-card>
+          {children}
+        </main>
       </div>
     </LoginInteractiveStage>
   );
@@ -87,17 +96,24 @@ export function LoginBrandShell({
 export function LoginNoCompany({ onBack }: { onBack?: () => void }) {
   return (
     <LoginInteractiveStage tone="neutral">
-      <div className="ent-wrap" data-lg-card>
+      <div className="ent-wrap">
         <aside className="ent-brand">
-          <div className="lg-mark">轻</div>
+          <div className="lg-brand-top">
+            <div className="lg-mark">轻</div>
+            <div className="lg-brand-meta">
+              <span className="lg-brand-name">轻单</span>
+              <span className="lg-brand-tag">等待入企</span>
+            </div>
+          </div>
           <h1 className="lg-slogan">
             这个手机号
             <br />还<em>没有公司</em>
           </h1>
+          <p className="lg-brand-desc">管理员在员工页开通所属公司后，重新登录即可进入。</p>
           <div className="lg-foot">QINGDAN · NO COMPANY YET</div>
         </aside>
 
-        <main className="ent-pane">
+        <main className="ent-pane" data-lg-card>
           <div className="ent-card" data-state="empty">
             <div className="st-block st-empty">
               <div className="st-ico">
@@ -221,6 +237,7 @@ export function LoginForm({ onLogin, onSendCode, onSucceeded, onToneChange }: Lo
   return (
     <form className="lg-form" id="lgForm" data-state={formState} onSubmit={handleSubmit} noValidate>
       <h2>登录轻单</h2>
+      <p className="lg-lead">使用手机号验证码登录工作台</p>
 
       {formError && <LoginErrorAlert error={formError} />}
 
@@ -290,7 +307,7 @@ export function LoginForm({ onLogin, onSendCode, onSucceeded, onToneChange }: Lo
           )}
         </div>
         {sendNotice && (
-          <p className="lg-hint" role="status">
+          <p className="lg-status" role="status">
             {sendNotice}
           </p>
         )}
@@ -313,12 +330,12 @@ export function LoginForm({ onLogin, onSendCode, onSucceeded, onToneChange }: Lo
       </button>
 
       {succeeded && (
-        <p className="lg-hint" role="status">
+        <p className="lg-status" role="status">
           登录成功，正在进入工作台…
         </p>
       )}
 
-      <p className="lg-hint">
+      <p className="lg-hint lg-hint--foot">
         账号由管理员统一创建。
         {/* 演示账号只在开发构建里提示：生产下后端对 000000 一律拒绝
             （login.ts 的 devCodeAccepted 带 !isProduction），把老板演示号

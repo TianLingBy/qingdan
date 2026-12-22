@@ -50,4 +50,14 @@ describe('流星雨背景（纯装饰）', () => {
     expect(CSS).toMatch(/\.sky-btn:hover svg\s*\{[^}]*rotate\(90deg\)/s);
     expect(CSS).toMatch(/body\.is-sky \.wrap\s*\{[^}]*opacity:\s*0/s);
   });
+
+  it('登录页交互模式默认可见（.on + 舞台显示规则），且不影响全局 .meteor-bg 开关', () => {
+    const interactiveHtml = renderToStaticMarkup(<MeteorBackdrop active interactive />);
+    const defaultHtml = renderToStaticMarkup(<MeteorBackdrop active />);
+
+    expect(interactiveHtml).toContain('class="meteor-bg on"');
+    expect(defaultHtml).toContain('class="meteor-bg"');
+    expect(CSS).toMatch(/\.meteor-bg\s*\{[^}]*display:\s*none/s);
+    expect(CSS).toMatch(/\.lg-interactive-stage\s*>\s*\.meteor-bg\s*\{[^}]*display:\s*block/s);
+  });
 });

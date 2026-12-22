@@ -90,29 +90,40 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
 
   return (
     <LoginInteractiveStage tone={bgTone}>
-      <div className="lg-wrap" data-lg-card>
+      <div className="lg-wrap">
         <aside className="lg-brand">
-          <div className="lg-mark">轻</div>
+          <div className="lg-brand-top">
+            <div className="lg-mark">轻</div>
+            <div className="lg-brand-meta">
+              <span className="lg-brand-name">轻单</span>
+              <span className="lg-brand-tag">开发者后台</span>
+            </div>
+          </div>
           <h1 className="lg-slogan">
             多租户目录
             <br />与<em>集成联调</em>入口
           </h1>
+          <p className="lg-brand-desc">独立会话鉴权，用于管理客户目录、授权与联调诊断。</p>
           <div className="lg-foot">QINGDAN · DEVELOPER CONSOLE</div>
         </aside>
 
-        <main className="lg-formpane">
+        <main className="lg-formpane" data-lg-card>
           <div className="lg-dev-form">
             <h2>开发者登录</h2>
-            <p className="lg-dev-sub">手机号验证码登录</p>
+            <p className="lg-lead">手机号验证码登录后台控制台</p>
 
-            <Field label="手机号" required>
-              <Input value={phone} onChange={setPhone} placeholder="11 位手机号" />
-            </Field>
+            <div className="lg-dev-field">
+              <Field label="手机号" required>
+                <Input value={phone} onChange={setPhone} placeholder="11 位手机号" type="tel" />
+              </Field>
+            </div>
 
             <div className="lg-dev-code-row">
-              <Field label="验证码" required>
-                <Input value={code} onChange={setCode} placeholder="6 位数字" />
-              </Field>
+              <div className="lg-dev-field">
+                <Field label="验证码" required>
+                  <Input value={code} onChange={setCode} placeholder="6 位数字" />
+                </Field>
+              </div>
               <Button
                 disabled={sendCode.isPending || !/^1[0-9]{10}$/.test(phone)}
                 onClick={() => {
@@ -154,6 +165,8 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
                 {login.isPending ? '登录中…' : '登录并进入客户目录'}
               </Button>
             </div>
+
+            <p className="lg-hint lg-hint--foot">仅限已授权开发者账号，使用独立 HttpOnly 会话。</p>
           </div>
         </main>
       </div>

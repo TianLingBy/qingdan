@@ -80,7 +80,25 @@ const FALLBACK_OK = '#16794F';
 const FALLBACK_BAD = '#C53030';
 const MAX_METEORS = 90;
 const POINTER_RADIUS = 160;
+const POINTER_RADIUS_SQ = POINTER_RADIUS * POINTER_RADIUS;
 const PARALLAX_MAX = 14;
+const STAR_BUCKETS = 4;
+
+/** 预渲染径向渐变贴图（避免每帧 createRadialGradient 分配）。 */
+function buildHaloSprite(size: number, color: string, innerStop: string, outerStop: string, innerR = 0): HTMLCanvasElement {
+  const sprite = document.createElement('canvas');
+  sprite.width = size;
+  sprite.height = size;
+  const sctx = sprite.getContext('2d');
+  if (!sctx) return sprite;
+  const half = size / 2;
+  const grad = sctx.createRadialGradient(half, half, innerR, half, half, half);
+  grad.addColorStop(0, innerStop === 'color' ? color : 'transparent');
+  grad.addColorStop(1, outerStop === 'color' ? color : 'transparent');
+  sctx.fillStyle = grad;
+  sctx.fillRect(0, 0, size, size);
+  return sprite;
+}
 
 function isDarkDocument(): boolean {
   if (typeof document === 'undefined') return false;
@@ -194,6 +212,21 @@ export function MeteorBackdrop({
     let pending: Pending[] = [];
     const radiant = { x: 0, y: 0 };
     const pointer = { x: -9999, y: -9999, tx: -9999, ty: -9999, active: false };
+    const starBuckets: Star[][] = Array.from({ length: STAR_BUCKETS }, () => []);
+    const nearX = new Float32Array(4);
+    const nearY = new Float32Array(4);
+    const nearDistSq = new Float32Array(4);
+    let haloSprite: HTMLCanvasElement | null = null;
+    let pulseOkSprite: HTMLCanvasElement | null = null;
+    let pulseBadSprite: HTMLCanvasElement | null = null;
+
+    const rebuildSprites = () => {
+      if (!interactive) return;
+      haloSprite = buildHaloSprite(POINTER_RADIUS * 2, palette.accent, 'color', 'transparent', 0);
+      pulseOkSprite = buildHaloSprite(256, palette.ok, 'transparent', 'color', 36);
+      pulseBadSprite = buildHaloSprite(256, palette.bad, 'transparent', 'color', 36);
+    };
+    rebuildSprites();
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -340,12 +373,13 @@ export function MeteorBackdrop({
     const frame = (ts: number) => {
       raf = window.requestAnimationFrame(frame);
       if (document.hidden) return;
-      // 30fps 封顶：流星本来就慢，60fps 只是白烧一倍绘制；离线帧直接跳过
-      if (ts - lastPaint < 30) return;
+      // 非交互背景（设置页星空）维持 30fps 省电；交互登录页以屏幕原生刷新率流畅重绘（60Hz 目标 ≈60fps）。
+      if (!interactive && ts - lastPaint < 30) return;
       lastPaint = ts;
       const delta = Math.min(0.05, (ts - (lastFrame || ts)) / 1000);
       lastFrame = ts;
       context.clearRect(0, 0, width, height);
+      const reduced = prefersReducedMotion();
 
       // 静默态平滑过渡（聚焦输入框时减弱交互强度，不抢注意力）
       const targetQuiet = interactive && quietRef.current ? 1 : 0;
@@ -354,15 +388,15 @@ export function MeteorBackdrop({
 
       // 指针坐标平滑跟随
       if (interactive && pointer.active) {
-        pointer.x += (pointer.tx - pointer.x) * Math.min(1, delta * 8);
-        pointer.y += (pointer.ty - pointer.y) * Math.min(1, delta * 8);
+        pointer.x += (pointer.tx - pointer.x) * Math.min(1, delta * 10);
+        pointer.y += (pointer.ty - pointer.y) * Math.min(1, delta * 10);
       }
 
       // 表单状态切换时触发一次柔和的光环/边缘呼应
       const currentTone = toneRef.current;
       if (interactive && currentTone !== lastTone) {
         lastTone = currentTone;
-        if (!prefersReducedMotion() && (currentTone === 'error' || currentTone === 'success')) {
+        if (!reduced && (currentTone === 'error' || currentTone === 'success')) {
           ambientTone = currentTone === 'success' ? 'ok' : 'bad';
           ambientPulse = 1;
           spawnClickFeedback(width * 0.5, height * 0.5, ambientTone);
@@ -370,102 +404,138 @@ export function MeteorBackdrop({
       }
       if (ambientPulse > 0) {
         ambientPulse = Math.max(0, ambientPulse - delta * 1.15);
-        const pulseColor = ambientTone === 'ok' ? palette.ok : palette.bad;
-        const grad = context.createRadialGradient(
-          width * 0.5,
-          height * 0.5,
-          Math.min(width, height) * 0.16,
-          width * 0.5,
-          height * 0.5,
-          Math.max(width, height) * 0.72,
-        );
-        grad.addColorStop(0, 'transparent');
-        grad.addColorStop(1, pulseColor);
-        context.globalAlpha = ambientPulse * (palette.dark ? 0.18 : 0.12);
-        context.fillStyle = grad;
-        context.fillRect(0, 0, width, height);
+        const pulseSprite = ambientTone === 'ok' ? pulseOkSprite : pulseBadSprite;
+        if (pulseSprite) {
+          context.globalAlpha = ambientPulse * (palette.dark ? 0.2 : 0.13);
+          context.drawImage(pulseSprite, 0, 0, width, height);
+        }
       }
 
-      // 160px 指针微光光晕（亮暗色自适应柔和透明度）
-      if (interactive && pointer.active) {
-        const halo = context.createRadialGradient(
-          pointer.x,
-          pointer.y,
-          0,
-          pointer.x,
-          pointer.y,
-          POINTER_RADIUS,
+      // 160px 指针微光光晕（预渲染贴图单次 drawImage，零每帧渐变分配）
+      if (interactive && pointer.active && haloSprite) {
+        context.globalAlpha = (palette.dark ? 0.16 : 0.11) * energy;
+        context.drawImage(
+          haloSprite,
+          pointer.x - POINTER_RADIUS,
+          pointer.y - POINTER_RADIUS,
+          POINTER_RADIUS * 2,
+          POINTER_RADIUS * 2,
         );
-        halo.addColorStop(0, palette.accent);
-        halo.addColorStop(1, 'transparent');
-        context.globalAlpha = (palette.dark ? 0.12 : 0.085) * energy;
-        context.fillStyle = halo;
-        context.beginPath();
-        context.arc(pointer.x, pointer.y, POINTER_RADIUS, 0, Math.PI * 2);
-        context.fill();
       }
 
-      // 视差基准偏移
+      // 视差基准偏移 + 分桶批量绘制星点（160+ 星点压缩为 4 个填充批次）
       const normPx = interactive && pointer.active ? (pointer.x / width - 0.5) * 2 : 0;
       const normPy = interactive && pointer.active ? (pointer.y / height - 0.5) * 2 : 0;
-      const starAlphaBase = palette.dark ? 1 : 0.72;
-      const nearStars: { x: number; y: number; dist: number }[] = [];
+      const starAlphaBase = palette.dark ? 1 : 0.78;
+      const timeSec = ts * 0.001;
+      for (const bucket of starBuckets) bucket.length = 0;
+      let nearCount = 0;
+      const hasPointer = interactive && pointer.active;
 
+      if (hasPointer) {
+        nearDistSq.fill(Infinity);
+      }
+
+      context.fillStyle = palette.accent;
       for (const star of stars) {
         const ox = -normPx * PARALLAX_MAX * star.depth * energy;
         const oy = -normPy * PARALLAX_MAX * star.depth * energy;
         const sx = star.x + ox;
         const sy = star.y + oy;
-        const twinkle = 0.55 + 0.45 * Math.sin((ts / 1000) * star.speed + star.phase);
-        let boost = 0;
+        const twinkle = 0.55 + 0.45 * Math.sin(timeSec * star.speed + star.phase);
+        const rawAlpha = star.alpha * twinkle;
 
-        if (interactive && pointer.active) {
-          const dist = Math.hypot(sx - pointer.x, sy - pointer.y);
-          if (dist < POINTER_RADIUS) {
-            boost = (1 - dist / POINTER_RADIUS) * 0.55 * energy;
-            nearStars.push({ x: sx, y: sy, dist });
+        if (hasPointer) {
+          const dx = sx - pointer.x;
+          const dy = sy - pointer.y;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < POINTER_RADIUS_SQ) {
+            const dist = Math.sqrt(dSq);
+            const boost = (1 - dist / POINTER_RADIUS) * 0.55 * energy;
+            // 原地维护最近 4 颗星，避免每帧分配和全数组排序
+            if (nearCount < 4) {
+              nearX[nearCount] = sx;
+              nearY[nearCount] = sy;
+              nearDistSq[nearCount] = dSq;
+              nearCount += 1;
+            } else {
+              let maxIdx = 0;
+              let maxVal = nearDistSq[0] ?? 0;
+              for (let k = 1; k < 4; k += 1) {
+                const val = nearDistSq[k] ?? 0;
+                if (val > maxVal) {
+                  maxVal = val;
+                  maxIdx = k;
+                }
+              }
+              if (dSq < maxVal) {
+                nearX[maxIdx] = sx;
+                nearY[maxIdx] = sy;
+                nearDistSq[maxIdx] = dSq;
+              }
+            }
+            if (boost > 0.18) {
+              context.globalAlpha = Math.min(1, (rawAlpha + boost) * starAlphaBase);
+              context.beginPath();
+              context.arc(sx, sy, star.r + boost * 0.85, 0, Math.PI * 2);
+              context.fill();
+              continue;
+            }
           }
         }
 
-        context.globalAlpha = Math.min(1, (star.alpha * twinkle + boost) * starAlphaBase);
-        context.fillStyle = boost > 0.2 ? palette.accent : palette.star;
+        const bucketIdx = Math.min(STAR_BUCKETS - 1, Math.max(0, Math.floor(rawAlpha * STAR_BUCKETS)));
+        const bucket = starBuckets[bucketIdx];
+        if (bucket) bucket.push(star);
+      }
+
+      context.fillStyle = palette.star;
+      for (let b = 0; b < STAR_BUCKETS; b += 1) {
+        const list = starBuckets[b];
+        if (!list || list.length === 0) continue;
+        const alphaMid = (b + 0.5) / STAR_BUCKETS;
+        context.globalAlpha = Math.min(1, alphaMid * starAlphaBase);
         context.beginPath();
-        context.arc(sx, sy, star.r + boost * 0.85, 0, Math.PI * 2);
+        for (const star of list) {
+          const sx = star.x - normPx * PARALLAX_MAX * star.depth * energy;
+          const sy = star.y - normPy * PARALLAX_MAX * star.depth * energy;
+          context.moveTo(sx + star.r, sy);
+          context.arc(sx, sy, star.r, 0, Math.PI * 2);
+        }
         context.fill();
       }
 
       // 指针 160px 范围内细微星点连线（最多连 4 颗近星，克制商务感）
-      if (interactive && pointer.active && nearStars.length > 0 && !prefersReducedMotion()) {
-        nearStars.sort((a, b) => a.dist - b.dist);
-        const pickNear = nearStars.slice(0, 4);
+      if (hasPointer && nearCount > 0 && !reduced) {
         context.strokeStyle = palette.accent;
-        context.lineWidth = 0.8;
-        for (const s of pickNear) {
-          const ratio = 1 - s.dist / POINTER_RADIUS;
-          context.globalAlpha = ratio * (palette.dark ? 0.26 : 0.2) * energy;
+        context.lineWidth = 0.85;
+        for (let k = 0; k < nearCount; k += 1) {
+          const dist = Math.sqrt(nearDistSq[k] ?? POINTER_RADIUS_SQ);
+          const ratio = 1 - dist / POINTER_RADIUS;
+          context.globalAlpha = ratio * (palette.dark ? 0.3 : 0.24) * energy;
           context.beginPath();
           context.moveTo(pointer.x, pointer.y);
-          context.lineTo(s.x, s.y);
+          context.lineTo(nearX[k] ?? pointer.x, nearY[k] ?? pointer.y);
           context.stroke();
         }
       }
 
-      if (!prefersReducedMotion()) {
-        if (nextSporadicAt === 0) nextSporadicAt = ts + (interactive ? 900 : 400);
-        if (nextSmallAt === 0) nextSmallAt = ts + (interactive ? 12000 : 6000) + Math.random() * 8000;
-        if (nextBigAt === 0) nextBigAt = ts + (interactive ? 36000 : 24000) + Math.random() * 20000;
+      if (!reduced) {
+        if (nextSporadicAt === 0) nextSporadicAt = ts + (interactive ? 750 : 400);
+        if (nextSmallAt === 0) nextSmallAt = ts + (interactive ? 11000 : 6000) + Math.random() * 7000;
+        if (nextBigAt === 0) nextBigAt = ts + (interactive ? 32000 : 24000) + Math.random() * 18000;
         if (ts > nextSporadicAt) {
           pending.push({ at: ts, entry: null });
-          const interval = interactive ? (950 + Math.random() * 1400) / Math.max(0.45, energy) : 150 + Math.random() * 520;
+          const interval = interactive ? (850 + Math.random() * 1250) / Math.max(0.45, energy) : 150 + Math.random() * 520;
           nextSporadicAt = ts + interval;
         }
         if (ts > nextSmallAt) {
           enqueue(planSmallShower());
-          nextSmallAt = ts + (interactive ? 28000 : 18000) + Math.random() * 22000;
+          nextSmallAt = ts + (interactive ? 24000 : 18000) + Math.random() * 20000;
         }
         if (ts > nextBigAt) {
           enqueue(planShower({ width, height }));
-          nextBigAt = ts + 75000 + Math.random() * 60000;
+          nextBigAt = ts + 70000 + Math.random() * 55000;
         }
         if (burstRef.current !== lastBurst) {
           lastBurst = burstRef.current;
@@ -480,80 +550,94 @@ export function MeteorBackdrop({
         drain(ts);
 
         // 点击 / 状态涟漪环
-        for (const r of ripples) {
-          r.life += delta;
-          const t = Math.min(1, r.life / r.max);
-          const eased = 1 - (1 - t) * (1 - t) * (1 - t);
-          r.radius = 8 + (r.maxRadius - 8) * eased;
-          context.globalAlpha = r.alpha * (1 - t);
-          context.strokeStyle = r.color;
-          context.lineWidth = Math.max(0.8, 1.8 * (1 - t * 0.6));
-          context.beginPath();
-          context.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
-          context.stroke();
-        }
-        ripples = ripples.filter((r) => r.life < r.max);
-
-        const meteorAlphaScale = palette.dark ? 1 : 0.7;
-        for (const meteor of meteors) {
-          const speedScale = meteor.kind === 'click' ? 1 : 0.6 + 0.4 * energy;
-          meteor.life += delta;
-          meteor.x += meteor.vx * delta * speedScale;
-          meteor.y += meteor.vy * delta * speedScale;
-          // 辐射点成员的拖尾按「离辐射点的距离」算：近处短一截，远处拉长（透视）
-          let length = meteor.len;
-          if (meteor.kind === 'radiant' && meteor.rx !== undefined && meteor.ry !== undefined) {
-            const distance = Math.hypot(meteor.x - meteor.rx, meteor.y - meteor.ry);
-            length = Math.min(280, Math.max(12, distance * 0.17));
-          }
-          const fade = meteor.kind === 'radiant'
-            ? Math.min(1, (meteor.max - meteor.life) / 0.35)
-            : Math.max(0, 1 - meteor.life / meteor.max);
-          const norm = Math.hypot(meteor.vx, meteor.vy) || 1;
-          const dx = meteor.vx / norm;
-          const dy = meteor.vy / norm;
-          const tail = length * (0.55 + 0.45 * fade);
-          const segments = meteor.kind === 'sporadic' || meteor.kind === 'click' ? 9 : 10;
-          const color = meteor.tone === 'ok'
-            ? palette.ok
-            : meteor.tone === 'bad'
-              ? palette.bad
-              : meteor.accent
-                ? palette.accent
-                : palette.star;
-          const base = (meteor.accent ? 0.88 : 0.62) * meteorAlphaScale;
-          for (let index = 0; index < segments; index += 1) {
-            const from = index / segments;
-            const to = (index + 1) / segments;
-            const taper = (1 - from) * (1 - from);
-            context.globalAlpha = base * fade * taper;
-            context.strokeStyle = color;
-            context.lineWidth = meteor.width * (0.4 + (1 - from) * 0.75);
-            context.lineCap = 'round';
+        if (ripples.length > 0) {
+          let writeIdx = 0;
+          for (const r of ripples) {
+            r.life += delta;
+            if (r.life >= r.max) continue;
+            const t = r.life / r.max;
+            const eased = 1 - (1 - t) * (1 - t) * (1 - t);
+            r.radius = 8 + (r.maxRadius - 8) * eased;
+            context.globalAlpha = r.alpha * (1 - t);
+            context.strokeStyle = r.color;
+            context.lineWidth = Math.max(0.8, 1.8 * (1 - t * 0.6));
             context.beginPath();
-            context.moveTo(meteor.x - dx * tail * from, meteor.y - dy * tail * from);
-            context.lineTo(meteor.x - dx * tail * to, meteor.y - dy * tail * to);
+            context.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
             context.stroke();
+            ripples[writeIdx] = r;
+            writeIdx += 1;
           }
-          context.globalAlpha = 0.92 * fade * meteorAlphaScale;
-          context.fillStyle = color;
-          context.beginPath();
-          context.arc(meteor.x, meteor.y, meteor.width * 1.05, 0, Math.PI * 2);
-          context.fill();
-          if (meteor.glow) {
-            context.globalAlpha = 0.22 * fade * meteorAlphaScale;
-            context.beginPath();
-            context.arc(meteor.x, meteor.y, meteor.width * 3.8, 0, Math.PI * 2);
-            context.fill();
-          }
+          ripples.length = writeIdx;
         }
-        meteors = meteors.filter(
-          (meteor) => meteor.life < meteor.max && meteor.x > -620 && meteor.x < width + 620 && meteor.y < height + 620,
-        );
+
+        // 流星绘制：单条线用渐变拖尾替代 9–10 次分段 stroke，更丝滑且绘制调用降为约 1/8
+        const meteorAlphaScale = palette.dark ? 1 : 0.78;
+        if (meteors.length > 0) {
+          context.lineCap = 'round';
+          let writeIdx = 0;
+          for (const meteor of meteors) {
+            const speedScale = meteor.kind === 'click' ? 1 : 0.6 + 0.4 * energy;
+            meteor.life += delta;
+            meteor.x += meteor.vx * delta * speedScale;
+            meteor.y += meteor.vy * delta * speedScale;
+            if (meteor.life >= meteor.max || meteor.x <= -620 || meteor.x >= width + 620 || meteor.y >= height + 620) {
+              continue;
+            }
+            // 辐射点成员的拖尾按「离辐射点的距离」算：近处短一截，远处拉长（透视）
+            let length = meteor.len;
+            if (meteor.kind === 'radiant' && meteor.rx !== undefined && meteor.ry !== undefined) {
+              const distance = Math.hypot(meteor.x - meteor.rx, meteor.y - meteor.ry);
+              length = Math.min(280, Math.max(12, distance * 0.17));
+            }
+            const fade = meteor.kind === 'radiant'
+              ? Math.min(1, (meteor.max - meteor.life) / 0.35)
+              : Math.max(0, 1 - meteor.life / meteor.max);
+            const norm = Math.hypot(meteor.vx, meteor.vy) || 1;
+            const dx = meteor.vx / norm;
+            const dy = meteor.vy / norm;
+            const tail = length * (0.55 + 0.45 * fade);
+            const tx = meteor.x - dx * tail;
+            const ty = meteor.y - dy * tail;
+            const color = meteor.tone === 'ok'
+              ? palette.ok
+              : meteor.tone === 'bad'
+                ? palette.bad
+                : meteor.accent
+                  ? palette.accent
+                  : palette.star;
+            const base = (meteor.accent ? 0.9 : 0.68) * meteorAlphaScale;
+            const grad = context.createLinearGradient(meteor.x, meteor.y, tx, ty);
+            grad.addColorStop(0, color);
+            grad.addColorStop(0.55, color);
+            grad.addColorStop(1, 'transparent');
+            context.globalAlpha = base * fade;
+            context.strokeStyle = grad;
+            context.lineWidth = meteor.width * 1.08;
+            context.beginPath();
+            context.moveTo(meteor.x, meteor.y);
+            context.lineTo(tx, ty);
+            context.stroke();
+
+            context.globalAlpha = 0.94 * fade * meteorAlphaScale;
+            context.fillStyle = color;
+            context.beginPath();
+            context.arc(meteor.x, meteor.y, meteor.width * 1.08, 0, Math.PI * 2);
+            context.fill();
+            if (meteor.glow) {
+              context.globalAlpha = 0.22 * fade * meteorAlphaScale;
+              context.beginPath();
+              context.arc(meteor.x, meteor.y, meteor.width * 3.8, 0, Math.PI * 2);
+              context.fill();
+            }
+            meteors[writeIdx] = meteor;
+            writeIdx += 1;
+          }
+          meteors.length = writeIdx;
+        }
       } else {
-        meteors = [];
-        ripples = [];
-        pending = [];
+        meteors.length = 0;
+        ripples.length = 0;
+        pending.length = 0;
       }
       context.globalAlpha = 1;
     };
@@ -587,11 +671,13 @@ export function MeteorBackdrop({
     }
     const observer = new MutationObserver(() => {
       palette = readPalette();
+      rebuildSprites();
     });
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-mode', 'data-theme', 'data-accent'] });
     const media = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
     const onMediaChange = () => {
       palette = readPalette();
+      rebuildSprites();
     };
     media?.addEventListener?.('change', onMediaChange);
 
@@ -609,7 +695,7 @@ export function MeteorBackdrop({
 
   if (!active) return null;
   return (
-    <div className="meteor-bg" aria-hidden="true">
+    <div className={interactive ? 'meteor-bg on' : 'meteor-bg'} aria-hidden="true">
       <canvas ref={canvasRef} />
     </div>
   );
