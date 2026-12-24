@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../api/query';
 import { MASKED_AMOUNT } from '../../lib/decimal';
 import { authKeys } from '../auth/auth-api';
-import { DetailPanel, SettlementsPage } from './SettlementsPage';
+import { DetailPanel, SettlementsPage, isSameCompanyScope, settlementCompanySwitchState } from './SettlementsPage';
 import { settlementQueryKeys } from './settlements-api';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
@@ -325,5 +325,38 @@ describe('结算单详情：状态轨道', () => {
 
     expect(html).toContain('role="listitem" class="stp done">待确认');
     expect(html).toContain('role="listitem" class="stp cur" aria-current="step">已结算');
+  });
+});
+
+/**
+ * 切公司（⑧）：上一家公司的游标 / 详情 / 提示 / 操作结果不能带到新公司。
+ * SSR 测试不跑 effect，这里直接测切公司首屏重置的纯口径与异步回调守卫。
+ */
+describe('切公司首屏重置与异步作用域守卫', () => {
+  it('切公司重置：游标回第一页、关详情、清 actionError 与 staleNotice', () => {
+    const reset = settlementCompanySwitchState();
+
+    expect(reset.cursors).toEqual([null]);
+    expect(reset.pageIndex).toBe(0);
+    expect(reset.detailId).toBeNull();
+    expect(reset.actionError).toBeNull();
+    expect(reset.staleNotice).toBeNull();
+  });
+
+  it('每次重置都给出新的游标数组，不共享可变引用', () => {
+    const a = settlementCompanySwitchState();
+    const b = settlementCompanySwitchState();
+
+    expect(a.cursors).not.toBe(b.cursors);
+    expect(a).not.toBe(b);
+  });
+
+  it('异步动作只在请求发出时的公司仍是当前公司时才允许落到 UI 上', () => {
+    expect(isSameCompanyScope(COMPANY_ID, COMPANY_ID)).toBe(true);
+    // 切到另一家公司：旧公司慢回来的详情 / 写操作回调必须丢弃
+    expect(isSameCompanyScope(COMPANY_ID, '00000000-0000-4000-8000-000000000002')).toBe(false);
+    // 从「某公司」切到「全部公司」：作用域也变了，同样丢弃旧回调
+    expect(isSameCompanyScope(COMPANY_ID, '')).toBe(false);
+    expect(isSameCompanyScope('', '')).toBe(true);
   });
 });

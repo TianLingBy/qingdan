@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createQueryClient } from '../../api/query';
 import { internalTradesApi } from '../internal-trades/internal-trades-api';
 import { salesApi } from '../sales/sales-api';
 import {
   CONFIRM_BLOCK_TEXT,
+  SETTLEMENT_RELATED_QUERY_KEYS,
   SETTLEMENT_SOURCE_LABEL,
   SETTLEMENT_STATES,
   commissionNote,
@@ -11,6 +13,7 @@ import {
   fetchSourceDocInfoMap,
   formatCommissionRate,
   formatRate,
+  invalidateSettlementRelatedQueries,
   lossNote,
   sourceDocShort,
   sourceDocText,
@@ -165,6 +168,35 @@ describe('来源单单号解析（C 单契约没有 sourceDocNo）', () => {
     const map = await fetchSourceDocInfoMap('N');
     expect(map.size).toBe(0);
     expect(map.get('n-1')).toBeUndefined();
+  });
+});
+
+describe('确认 / 撤销结算后的关联缓存失效（⑨）', () => {
+  it('同时失效结算单、利润报表与工作台缓存', async () => {
+    const client = createQueryClient();
+    const spy = vi.spyOn(client, 'invalidateQueries').mockResolvedValue();
+
+    await invalidateSettlementRelatedQueries(client);
+
+    expect(SETTLEMENT_RELATED_QUERY_KEYS).toEqual([
+      ['settlements'],
+      ['report'],
+      ['workbench'],
+    ]);
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['settlements'] });
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['report'] });
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['workbench'] });
+    expect(spy).toHaveBeenCalledTimes(3);
+  });
+
+  it('可以附加额外失效 key', async () => {
+    const client = createQueryClient();
+    const spy = vi.spyOn(client, 'invalidateQueries').mockResolvedValue();
+
+    await invalidateSettlementRelatedQueries(client, [['inventory', 'batches']]);
+
+    expect(spy).toHaveBeenCalledWith({ queryKey: ['inventory', 'batches'] });
+    expect(spy).toHaveBeenCalledTimes(4);
   });
 });
 

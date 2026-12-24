@@ -24,11 +24,12 @@ import type {
   SalesReceiptDirection,
 } from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError } from '../../api/client';
 import { ListPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { PageAction, PageHeader } from '../../components/PageHeader';
+import { StaleConflictNotice } from '../../components/StaleConflictNotice';
 import { SuggestHint } from '../../components/SuggestHint';
 import { Icon } from '../../components/icons/Icon';
 import type { SuggestCandidate } from '../../components/masterdata-suggest-api';
@@ -54,7 +55,7 @@ import {
   recoverFromStaleVersion,
   staleActionRetryText,
   staleUnrecoveredText,
-  staleVersionRecoveredText,
+  staleVersionMergedText,
 } from '../../lib/write-error';
 import {
   MASKED_AMOUNT,
@@ -376,9 +377,12 @@ interface OrderFormProps {
   readonly onRemoveFee: (index: number) => void;
   readonly onSubmit: (event: FormEvent) => void;
   readonly onCancel: () => void;
+  readonly formNotice?: string | null;
+  readonly conflictNotice?: ReactNode;
+  readonly submitDisabled?: boolean;
 }
 
-function OrderForm({
+export function OrderForm({
   editing,
   companyIds,
   customers,
@@ -409,6 +413,9 @@ function OrderForm({
   onRemoveFee,
   onSubmit,
   onCancel,
+  formNotice = null,
+  conflictNotice = null,
+  submitDisabled = false,
 }: OrderFormProps) {
   const companyLabel = useCompanyLabel();
   const lineTotal = sumDecimal(lines.map((line) => lineAmountOf(line)));
@@ -729,9 +736,9 @@ function OrderForm({
                     </td>
                     <td>
                       <input
-                        value={fee.amount}
-                        onChange={(event) => onFeeChange(index, { amount: event.target.value })}
-                        placeholder={feeAmountOf(fee)}
+                        readOnly
+                        value={feeAmountOf(fee)}
+                        aria-label={`第 ${index + 1} 行费用金额`}
                         className="ipt"
                       />
                     </td>
@@ -793,8 +800,15 @@ function OrderForm({
         </ul>
       )}
 
+      {formNotice && (
+        <p className="alert alert-warn alert-sm" role="status">
+          {formNotice}
+        </p>
+      )}
+      {conflictNotice}
+
       <div className="detail-acts">
-        <button type="submit" disabled={busy} className="btn btn-primary">
+        <button type="submit" disabled={busy || submitDisabled} className="btn btn-primary">
           {busy ? '提交中…' : editing ? '保存修改' : '开单'}
         </button>
         <button type="button" onClick={onCancel} className="btn">
@@ -1075,6 +1089,8 @@ interface DetailPanelProps {
   readonly canCancel: boolean;
   /** `payment.create`（#101 扫码收款），与 `canUpdate` 不是一回事。 */
   readonly canCreatePayment: boolean;
+  /** D106：当前登录人是本单经手人时，各动作按后端规则各自放行（追加收款除外）。 */
+  readonly isOwnOrder?: boolean;
   readonly busy: boolean;
   readonly onClose: () => void;
   readonly onEdit: () => void;
@@ -1097,6 +1113,7 @@ export function DetailPanel({
   canComplete,
   canCancel,
   canCreatePayment,
+  isOwnOrder = false,
   busy,
   onClose,
   onEdit,
@@ -1111,13 +1128,18 @@ export function DetailPanel({
   const lineTotal = sumNullable(order.lines.map((line) => line.amount));
   const feeTotal = sumNullable(order.fees.map((fee) => fee.amount));
   const cancelReason = cancelDisabledReason(order.cancelable.reason);
+  // D106：每个动作各自是「该动作 scope 或本单经手人」，不互相借用。
+  const mayUpdate = canUpdate || isOwnOrder;
+  const mayShip = canShip || isOwnOrder;
+  const mayComplete = canComplete || isOwnOrder;
+  const mayCancel = canCancel || isOwnOrder;
   /**
    * 详情面板的「编辑」要和列表行同一把尺子（#261 同型缺陷）：
    * 列表行判了 `sales.update`，这里原先只判了看价与状态，于是「按钮点得动，保存才 403」。
    */
   const editBlocked = orderEditBlockedText({
     domain: 'sales',
-    canUpdate,
+    canUpdate: mayUpdate,
     canViewPrice,
     status: order.status,
   });
@@ -1292,15 +1314,15 @@ export function DetailPanel({
         <button
           type="button"
           onClick={onShip}
-          disabled={order.status !== '进行中' || !canShip || busy}
+          disabled={order.status !== '进行中' || !mayShip || busy}
           title={
-            !canShip
+            !mayShip
               ? '当前身份没有 sales.ship 权限'
               : order.status !== '进行中'
                 ? '仅「进行中」状态的销售单可发货'
                 : undefined
           }
-          className={order.status === '进行中' && canShip ? 'btn btn-p' : 'btn'}
+          className={order.status === '进行中' && mayShip ? 'btn btn-p' : 'btn'}
         >
           发货
         </button>
@@ -1312,15 +1334,15 @@ export function DetailPanel({
         <button
           type="button"
           onClick={onComplete}
-          disabled={order.status !== '已发货' || !canComplete || busy}
+          disabled={order.status !== '已发货' || !mayComplete || busy}
           title={
-            !canComplete
+            !mayComplete
               ? '当前身份没有 sales.approve 权限'
               : order.status !== '已发货'
                 ? '仅「已发货」状态的销售单可签收'
                 : undefined
           }
-          className={order.status === '已发货' && canComplete ? 'btn btn-p' : 'btn'}
+          className={order.status === '已发货' && mayComplete ? 'btn btn-p' : 'btn'}
         >
           客户签收
         </button>
@@ -1335,7 +1357,7 @@ export function DetailPanel({
         <button
           type="button"
           onClick={onCancel}
-          disabled={!order.cancelable.allowed || !canCancel || busy}
+          disabled={!order.cancelable.allowed || !mayCancel || busy}
           className="btn danger act-end"
         >
           取消销售单
@@ -1344,13 +1366,13 @@ export function DetailPanel({
         {/* 禁用原因说出口（不能只挂 title）：与采购 / 加工同口径，跟在按钮同一行 */}
         {cancelReason && <span className="detail-why">{cancelReason}</span>}
         {editBlocked && <span className="detail-why">{editBlocked}</span>}
-        {!canCancel && order.cancelable.allowed && (
+        {!mayCancel && order.cancelable.allowed && (
           <span className="detail-why">当前身份无取消权限（sales.delete）</span>
         )}
-        {!canShip && order.status === '进行中' && (
+        {!mayShip && order.status === '进行中' && (
           <span className="detail-why">当前身份没有 sales.ship 权限</span>
         )}
-        {!canComplete && order.status === '已发货' && (
+        {!mayComplete && order.status === '已发货' && (
           <span className="detail-why">
             签收需要 sales.approve（签收才认收入、才生成结算草稿）
           </span>
@@ -1425,6 +1447,8 @@ export function SalesOrdersPage() {
   const [notice, setNotice] = useState<string | null>(null);
   /** 版本冲突后已把最新 version 接上时的提示（与红色报错互斥）。 */
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
+  /** 编辑保存撞版本冲突：保存最新详情供用户显式选择，绝不自动把草稿接上新版本。 */
+  const [staleConflict, setStaleConflict] = useState<SalesOrderDetail | null>(null);
   const [detailId, setDetailId] = useState<string | null>(
     detailIdFromLocation,
   );
@@ -1523,6 +1547,7 @@ export function SalesOrdersPage() {
     setClientErrors([]);
     save.reset();
     setStaleNotice(null);
+    setStaleConflict(null);
   };
 
   const save = useMutation({
@@ -1579,8 +1604,9 @@ export function SalesOrdersPage() {
       setDetailId(order.id);
     },
     /**
-     * 版本冲突（别人先改过）：把最新 version 接回表单，用户点一次「保存修改」就能过。
-     * 不自动重提——那等于拿旧内容覆盖别人的改动，得让用户先核对（D60）。
+     * 版本冲突（别人先改过）：保留草稿并把最新详情摆到用户面前，**不自动把
+     * version 改成最新版本**——否则用户再点保存就拿旧草稿覆盖别人的并发修改。
+     * 必须显式「重新读取最新版本」或「保留草稿并基于最新版本继续」后才能再存（D60）。
      */
     onError: async (error) => {
       if (!editing) return;
@@ -1590,8 +1616,8 @@ export function SalesOrdersPage() {
         if (isStaleVersionError(error)) setActionError(staleUnrecoveredText());
         return;
       }
-      setEditing({ ...editing, version: fresh.version });
-      setStaleNotice(staleVersionRecoveredText(fresh.version));
+      setStaleConflict(fresh);
+      setStaleNotice(null);
       await queryClient.invalidateQueries({ queryKey: ['sales-orders'] });
     },
   });
@@ -1709,6 +1735,8 @@ export function SalesOrdersPage() {
 
   const beginCreate = () => {
     setEditing(null);
+    setStaleConflict(null);
+    setStaleNotice(null);
     setFormCustomerId('');
     setNewCustomerOpen(false);
     setNewCustomer({ ...EMPTY_NEW_CUSTOMER });
@@ -1746,7 +1774,31 @@ export function SalesOrdersPage() {
     );
     setClientErrors([]);
     save.reset();
+    setStaleNotice(null);
+    setStaleConflict(null);
     setFormOpen(true);
+  };
+
+  /** 冲突已展示后，用户显式点「重新读取最新版本」：再取一次最新详情并替换草稿。 */
+  const reloadLatestConflict = async () => {
+    if (!editing) return;
+    setActionError(null);
+    try {
+      const fresh = await salesApi.detail(editing.id);
+      beginEdit(fresh);
+    } catch (error) {
+      setActionError(errorText(error));
+    }
+  };
+
+  /** 用户显式选择「保留我的草稿并基于最新版本继续」；不自动提交，仍需再点保存。 */
+  const keepDraftConflict = () => {
+    if (!editing || !staleConflict) return;
+    const fresh = staleConflict;
+    setEditing(fresh);
+    setStaleConflict(null);
+    setStaleNotice(staleVersionMergedText(fresh.version));
+    save.reset();
   };
 
   const askShip = (order: SalesOrderDetail) => {
@@ -2118,6 +2170,7 @@ export function SalesOrdersPage() {
           }
           onSubmit={(event) => {
             event.preventDefault();
+            if (staleConflict !== null || save.isPending) return;
             const errors = validateDraft(
               formCustomerId,
               lines,
@@ -2129,6 +2182,18 @@ export function SalesOrdersPage() {
             save.mutate();
           }}
           onCancel={resetForm}
+          formNotice={staleNotice}
+          submitDisabled={staleConflict !== null}
+          conflictNotice={
+            staleConflict ? (
+              <StaleConflictNotice
+                version={staleConflict.version}
+                onReloadLatest={() => void reloadLatestConflict()}
+                onKeepDraft={keepDraftConflict}
+                busy={save.isPending}
+              />
+            ) : null
+          }
         />
       )}
 
@@ -2326,6 +2391,9 @@ export function SalesOrdersPage() {
               canComplete={can('approve')}
               canCancel={can('delete')}
               canCreatePayment={allows(meData?.scope, 'payment', 'create')}
+              isOwnOrder={
+                detailOrder.handlerId !== null && detailOrder.handlerId === meData?.employeeId
+              }
               busy={shipOrder.isPending || completeOrder.isPending || cancelOrder.isPending}
               onClose={() => setDetailId(null)}
               onEdit={() => beginEdit(detailOrder)}

@@ -180,11 +180,57 @@ describe('内部价与明细合计的关系（D68①）', () => {
   });
 });
 
-describe('改单入参只带契约允许的三个字段', () => {
+describe('改单入参只带契约允许的字段，且默认不漂移经手人（D106）', () => {
   it('不含发出 / 接收公司（本批不开放变更）', () => {
-    const input = updateInputOf([LINE], '125', '00000000-0000-4000-8000-000000000021');
-    expect(Object.keys(input).sort()).toEqual(['handlerId', 'internalPrice', 'lines']);
+    const input = updateInputOf([LINE], '125');
+    expect(Object.keys(input).sort()).toEqual(['internalPrice', 'lines']);
     expect(input.lines?.[0]?.amount).toBe('125');
+  });
+
+  it('未明确变更经手人时不带 handlerId（后端保留原经手人与结算归属）', () => {
+    const input = updateInputOf([LINE], '125');
+    expect(input).not.toHaveProperty('handlerId');
+  });
+
+  it('明确变更经手人时才发送新 handlerId', () => {
+    const newHandler = '00000000-0000-4000-8000-000000000022';
+    const input = updateInputOf([LINE], '125', newHandler);
+    expect(Object.keys(input).sort()).toEqual(['handlerId', 'internalPrice', 'lines']);
+    expect(input.handlerId).toBe(newHandler);
+  });
+
+  it('开单仍按契约带当前经手人 handlerId；改单省略 handlerId 时请求体不带该字段', async () => {
+    const post = vi.fn().mockResolvedValue({});
+    const patch = vi.fn().mockResolvedValue({});
+    const client = { post, patch } as unknown as Parameters<typeof createInternalTradesApi>[0];
+    const api = createInternalTradesApi(client);
+
+    await api.create({
+      fromCompanyId: DRAFT.fromCompanyId,
+      toCompanyId: DRAFT.toCompanyId,
+      handlerId: DRAFT.handlerId,
+      lines: [
+        {
+          productId: LINE.productId,
+          batchIds: LINE.batchIds,
+          qty: LINE.qty,
+          unitPrice: LINE.unitPrice,
+          amount: '125',
+        },
+      ],
+      internalPrice: DRAFT.internalPrice,
+    });
+    expect(post).toHaveBeenCalledWith(
+      '/internal-trade-orders',
+      expect.objectContaining({ handlerId: DRAFT.handlerId }),
+    );
+
+    await api.update('n1', updateInputOf([LINE], '125'), 2);
+    expect(patch).toHaveBeenCalledWith(
+      '/internal-trade-orders/n1',
+      expect.not.objectContaining({ handlerId: expect.anything() }),
+      { headers: { 'If-Match': '"2"' } },
+    );
   });
 });
 

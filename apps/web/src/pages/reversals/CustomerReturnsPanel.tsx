@@ -24,6 +24,7 @@ import type {
   CustomerReturnType,
   InventoryBatch,
   OnlyRefundKind,
+  Product,
   RefundMode,
 } from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -39,7 +40,6 @@ import {
   RETURN_STATUS_TONE,
   RETURN_TYPE_HINT,
   RETURN_TYPES,
-  batchOptionLabel,
   batchLabelOf,
   idLabel,
   needsLines,
@@ -60,6 +60,11 @@ import {
   ReversalListCard,
   TableSkeleton,
 } from './reversals-ui';
+import {
+  CandidateControls,
+  ReturnLineBatchPicker,
+  useCursorCandidates,
+} from './reversals-candidates';
 import { Toolbar } from '../../ui';
 import { BatchPager } from '../../components/ListPager';
 import {
@@ -138,36 +143,69 @@ export function CustomerReturnsPanel({
     enabled: detailId !== null,
   });
 
-  // 原 E 单下拉：不能让人手填 UUID，也不能凭空知道单号。
-  const salesOrders = useQuery({
-    queryKey: reversalsQueryKeys.salesOrders(companyId),
-    queryFn: () => reversalsApi.listSalesOrders(companyId || undefined),
-    // 不只在开单时拉：列表与详情都要把 `原销售单` 显示成单号，
-    // 否则表里只剩 id 前 8 位（`0la1ed74`），对人没有任何意义。
+  // 原 E 单下拉：只取本公司「已完成」（服务端 assertOriginalSalesOrder 只认它），
+  // 支持关键字搜索 + 游标翻页，第 201 条也能翻到。
+  const salesOrders = useCursorCandidates({
+    scopeKey: `sales-orders:${companyId}`,
+    queryKey: ({ keyword, cursor, limit }) =>
+      reversalsQueryKeys.salesOrders({
+        companyId: companyId || undefined,
+        status: '已完成',
+        keyword: keyword || undefined,
+        cursor,
+        limit,
+      }),
+    fetchPage: (params) =>
+      reversalsApi.listSalesOrders({
+        companyId: companyId || undefined,
+        status: '已完成',
+        ...params,
+      }),
+    // 不只在开单时拉：列表与详情都要把 `原销售单` 显示成单号。
     enabled: true,
     staleTime: 5 * 60_000,
   });
-  const batches = useQuery({
-    queryKey: reversalsQueryKeys.batches(companyId),
-    queryFn: () => reversalsApi.listBatches(companyId || undefined),
-    // 不只在开单时拉：详情里的明细只有 batchId，要拿批次号才有意义。
+  const batches = useCursorCandidates<InventoryBatch>({
+    scopeKey: `batches:${companyId}`,
+    queryKey: ({ keyword, cursor, limit }) =>
+      reversalsQueryKeys.batches({
+        companyId: companyId || undefined,
+        keyword: keyword || undefined,
+        cursor,
+        limit,
+      }),
+    fetchPage: (params) =>
+      reversalsApi.listBatches({
+        companyId: companyId || undefined,
+        ...params,
+      }),
     enabled: true,
   });
-  const products = useQuery({
-    queryKey: reversalsQueryKeys.products,
-    queryFn: () => reversalsApi.listProducts(),
-    // 同上：详情明细的 `商品` 列原来落在 id 前缀上，拉全量才能显示商品名。
+  const products = useCursorCandidates<Product>({
+    scopeKey: `products:${companyId}`,
+    queryKey: ({ keyword, cursor, limit }) =>
+      reversalsQueryKeys.productCandidates({
+        companyId: companyId || undefined,
+        keyword: keyword || undefined,
+        cursor,
+        limit,
+      }),
+    fetchPage: (params) =>
+      reversalsApi.listProducts({
+        companyId: companyId || undefined,
+        ...params,
+      }),
     enabled: true,
     staleTime: 5 * 60_000,
   });
 
-  const productOptions = products.data?.items ?? [];
-  const batchOptions = batches.data?.items ?? [];
+  const productOptions = products.knownItems;
+  const batchOptions = batches.knownItems;
   const orderNoById = useMemo(() => {
     const map = new Map<string, string>();
-    for (const order of salesOrders.data?.items ?? []) map.set(order.id, order.orderNo);
+    for (const [id, order] of salesOrders.known) map.set(id, order.orderNo);
     return map;
-  }, [salesOrders.data]);
+  }, [salesOrders.known]);
 
   const create = useMutation({
     mutationFn: () =>
@@ -322,18 +360,41 @@ export function CustomerReturnsPanel({
           </div>
 
           <div className="fm">
-            <Field label="原销售单" hint="R 单必须挂原 E 单；下拉取本公司前 200 张">
+            <Field
+              label="原销售单"
+              hint="R 单必须挂原 E 单；只列本公司「已完成」销售单，支持搜索与翻页"
+            >
+              <CandidateControls
+                keyword={salesOrders.keyword}
+                onKeywordChange={salesOrders.setKeyword}
+                placeholder="搜索单号 / 客户名"
+                ariaLabel="搜索候选原销售单"
+                pageIndex={salesOrders.pageIndex}
+                hasPrev={salesOrders.hasPrev}
+                hasNext={salesOrders.hasNext}
+                onPrev={salesOrders.onPrev}
+                onNext={salesOrders.onNext}
+                state={salesOrders.state}
+                emptyText="本公司暂无已完成销售单"
+                noResultText="无结果：没有匹配的已完成销售单"
+              />
               <select
                 value={originalSalesOrderId}
                 onChange={(event) => setOriginalSalesOrderId(event.target.value)}
                 className={FIELD_CLASS}
               >
                 <option value="">请选择原销售单</option>
-                {(salesOrders.data?.items ?? []).map((order) => (
+                {salesOrders.optionsFor(originalSalesOrderId).map((order) => (
                   <option key={order.id} value={order.id}>
                     {order.orderNo} · {order.customerName}（{order.status}）
                   </option>
                 ))}
+                {originalSalesOrderId &&
+                !salesOrders.known.has(originalSalesOrderId) ? (
+                  <option value={originalSalesOrderId}>
+                    {idLabel(originalSalesOrderId)}（已选）
+                  </option>
+                ) : null}
               </select>
             </Field>
 
@@ -407,10 +468,23 @@ export function CustomerReturnsPanel({
                 </span>
               </div>
 
+              <CandidateControls
+                keyword={products.keyword}
+                onKeywordChange={products.setKeyword}
+                placeholder="搜索商品名称 / 别名"
+                ariaLabel="搜索候选商品"
+                pageIndex={products.pageIndex}
+                hasPrev={products.hasPrev}
+                hasNext={products.hasNext}
+                onPrev={products.onPrev}
+                onNext={products.onNext}
+                state={products.state}
+                emptyText="本公司暂无商品"
+                noResultText="无结果：没有匹配的商品"
+              />
+
               {lines.map((line, index) => {
-                const rowBatches = batchOptions.filter(
-                  (batch) => !line.productId || batch.productId === line.productId,
-                );
+                const lineProducts = products.optionsFor(line.productId);
                 return (
                   <div key={index} className="line-card">
                     <div className="fm lines">
@@ -428,11 +502,17 @@ export function CustomerReturnsPanel({
                           className={FIELD_CLASS}
                         >
                           <option value="">请选择商品</option>
-                          {productOptions.map((product) => (
+                          {lineProducts.map((product) => (
                             <option key={product.id} value={product.id}>
                               {product.name}
                             </option>
                           ))}
+                          {line.productId &&
+                          !products.known.has(line.productId) ? (
+                            <option value={line.productId}>
+                              {idLabel(line.productId)}（已选）
+                            </option>
+                          ) : null}
                         </select>
                       </Field>
                       <Field label="数量">
@@ -474,43 +554,32 @@ export function CustomerReturnsPanel({
                       </button>
                     </div>
 
-                    <div className="line-batches">
-                      <span>引用批次（至少 1 个）</span>
-                      <div className="chip-row">
-                        {!line.productId ? (
-                          <span className="chip-none">先选商品，再选批次</span>
-                        ) : rowBatches.length === 0 ? (
-                          <span className="chip-none">本公司该商品暂无批次</span>
-                        ) : (
-                          rowBatches.map((batch: InventoryBatch) => {
-                            const checked = line.batchIds.includes(batch.id);
-                            return (
-                              <button
-                                key={batch.id}
-                                type="button"
-                                onClick={() =>
-                                  setLines((current) =>
-                                    current.map((item, i) =>
-                                      i === index
-                                        ? {
-                                            ...item,
-                                            batchIds: checked
-                                              ? item.batchIds.filter((id) => id !== batch.id)
-                                              : [...item.batchIds, batch.id],
-                                          }
-                                        : item,
-                                    ),
-                                  )
-                                }
-                                className={checked ? 'chip on' : 'chip'}
-                              >
-                                {batchOptionLabel(batch)}
-                              </button>
-                            );
-                          })
-                        )}
+                    {!line.productId ? (
+                      <div className="line-batches">
+                        <span>引用批次（至少 1 个）</span>
+                        <span className="chip-none">先选商品，再选批次</span>
                       </div>
-                    </div>
+                    ) : (
+                      <ReturnLineBatchPicker
+                        companyId={companyId}
+                        productId={line.productId}
+                        selectedIds={line.batchIds}
+                        onToggle={(batchId) =>
+                          setLines((current) =>
+                            current.map((item, i) =>
+                              i === index
+                                ? {
+                                    ...item,
+                                    batchIds: item.batchIds.includes(batchId)
+                                      ? item.batchIds.filter((id) => id !== batchId)
+                                      : [...item.batchIds, batchId],
+                                  }
+                                : item,
+                            ),
+                          )
+                        }
+                      />
+                    )}
                   </div>
                 );
               })}

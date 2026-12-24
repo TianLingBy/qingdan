@@ -19,6 +19,10 @@ export function maskHandlerId<T extends { handlerId: string | null }>(
   principal: Principal | null | undefined,
 ): T {
   if (canViewHandlerOf(principal)) return value;
+  // D106：经手人本人可据 handlerId 判断「这是不是我的单」；只回本人的 id，不扩大可见范围。
+  if (value.handlerId !== null && principal && value.handlerId === principal.actorId) {
+    return value;
+  }
   return { ...value, handlerId: null };
 }
 

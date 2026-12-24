@@ -117,6 +117,8 @@ interface DetailOpts {
   readonly canApprove?: boolean;
   /** 发货 / 撤销发货：`purchase.ship`。 */
   readonly canShip?: boolean;
+  readonly canCancel?: boolean;
+  readonly isOwnOrder?: boolean;
   readonly revoking?: boolean;
   readonly revokeError?: string | null;
   readonly cancelable?: PurchaseOrderDetail['cancelable'];
@@ -133,7 +135,8 @@ function renderDetail(opts: DetailOpts = {}): string {
       }}
       products={[PRODUCT]}
       handlerLabel="张明"
-      canCancel
+      canCancel={opts.canCancel ?? true}
+      isOwnOrder={opts.isOwnOrder ?? false}
       canceling={false}
       canComplete={opts.canApprove ?? true}
       completing={false}
@@ -359,6 +362,36 @@ describe('采购单详情「编辑」入口的三态（#261 同型缺陷）', ()
     expect(buttonMarkup(html, '编辑')).toContain('disabled=""');
     expect(html).toContain('只有「进行中」的采购单能编辑，当前是「已完成」');
     expect(html).not.toContain('当前身份没有 purchase.update 权限');
+  });
+
+  it('D106 经手人本人：无任何权限点，进行中仍可编辑 / 发货 / 完成 / 取消', () => {
+    const html = renderDetail({
+      canUpdate: false,
+      canApprove: false,
+      canShip: false,
+      canCancel: false,
+      isOwnOrder: true,
+    });
+    expect(buttonMarkup(html, '编辑')).not.toContain('disabled=""');
+    expect(buttonMarkup(html, '发货')).not.toContain('disabled=""');
+    expect(buttonMarkup(html, '完成采购单')).not.toContain('disabled=""');
+    expect(buttonMarkup(html, '取消采购单')).not.toContain('disabled=""');
+    expect(html).not.toContain('当前身份没有 purchase.update 权限');
+    expect(html).not.toContain('当前身份没有 purchase.ship 权限');
+  });
+
+  it('D106 非经手人且无权限点：编辑 / 发货 / 完成 / 取消仍全部禁用', () => {
+    const html = renderDetail({
+      canUpdate: false,
+      canApprove: false,
+      canShip: false,
+      canCancel: false,
+      isOwnOrder: false,
+    });
+    expect(buttonMarkup(html, '编辑')).toContain('disabled=""');
+    expect(buttonMarkup(html, '发货')).toContain('disabled=""');
+    expect(buttonMarkup(html, '完成采购单')).toContain('disabled=""');
+    expect(buttonMarkup(html, '取消采购单')).toContain('disabled=""');
   });
 });
 
@@ -711,5 +744,10 @@ describe('采购单新建/编辑弹窗（脱离背景并模糊遮罩）', () => 
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*class="sheet-close"/);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>取消<\/button>/);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>提交中…<\/button>/);
+  });
+
+  it('提交失败时错误提示显示在弹窗内（不是遮罩后的页面层）', () => {
+    const html = renderForm({ submitError: '模拟保存失败' });
+    expect(html).toContain('模拟保存失败');
   });
 });

@@ -29,13 +29,14 @@ import type {
   Processor,
 } from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError } from '../../api/client';
 import { fetchEmployees } from '../../api/platform';
 import { BatchPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { Icon } from '../../components/icons/Icon';
 import { PageAction, PageHeader } from '../../components/PageHeader';
+import { StaleConflictNotice } from '../../components/StaleConflictNotice';
 import { SuggestHint } from '../../components/SuggestHint';
 import type { SuggestCandidate } from '../../components/masterdata-suggest-api';
 import {
@@ -59,7 +60,7 @@ import {
   recoverFromStaleVersion,
   staleActionRetryText,
   staleUnrecoveredText,
-  staleVersionRecoveredText,
+  staleVersionMergedText,
 } from '../../lib/write-error';
 import {
   MASKED_AMOUNT,
@@ -187,6 +188,24 @@ function feeAmountOf(fee: FeeDraft): string {
     return multiplyDecimal(fee.qty, fee.unitPrice);
   }
   return '0';
+}
+
+/**
+ * 金额合计：任一行为 null（无看价权限被服务端脱敏，D79）就返回 null，
+ * 绝不按 0 顶替，也不对 null 调 sumDecimal（toScaled 会抛错）。
+ */
+function sumNullableDecimal(values: readonly (string | null)[]): string | null {
+  const present: string[] = [];
+  for (const value of values) {
+    if (value === null) return null;
+    present.push(value);
+  }
+  return sumDecimal(present);
+}
+
+/** 服务端脱敏时金额为 null（契约仍写 string）：表单预填按空串处理，不填 0。 */
+function nullToEmpty(value: string | null): string {
+  return value ?? '';
 }
 
 function materialTotal(materials: readonly MaterialDraft[]): string {
@@ -377,6 +396,9 @@ interface OrderFormProps {
   readonly onAttributionDocChange: (value: string) => void;
   readonly onSubmit: (event: FormEvent) => void;
   readonly onCancel: () => void;
+  readonly formNotice?: string | null;
+  readonly conflictNotice?: ReactNode;
+  readonly submitDisabled?: boolean;
 }
 
 function OrderForm({
@@ -415,6 +437,9 @@ function OrderForm({
   onAttributionDocChange,
   onSubmit,
   onCancel,
+  formNotice = null,
+  conflictNotice = null,
+  submitDisabled = false,
 }: OrderFormProps) {
   const companyLabel = useCompanyLabel();
   const inputQty = materialTotal(materials);
@@ -748,8 +773,15 @@ function OrderForm({
         </ul>
       )}
 
+      {formNotice && (
+        <p className="alert alert-warn alert-sm" role="status">
+          {formNotice}
+        </p>
+      )}
+      {conflictNotice}
+
       <div className="detail-acts">
-        <button type="submit" disabled={busy} className="btn btn-primary">
+        <button type="submit" disabled={busy || submitDisabled} className="btn btn-primary">
           {busy ? '提交中…' : editing ? '保存修改' : '开单'}
         </button>
         <button type="button" onClick={onCancel} className="btn">
@@ -887,6 +919,8 @@ interface DetailPanelProps {
   readonly canShip: boolean;
   /** 到货确认：`processing.approve`（验收动作，与发货是两拨人）。 */
   readonly canReceive: boolean;
+  /** D106：当前登录人是本单经手人时，各动作按后端 `requireScopeOrHandler` 各自放行。 */
+  readonly isOwnOrder?: boolean;
   readonly canceling: boolean;
   readonly completing: boolean;
   readonly shipping: boolean;
@@ -950,6 +984,7 @@ export function DetailPanel({
   canComplete,
   canShip,
   canReceive,
+  isOwnOrder = false,
   canceling,
   completing,
   shipping,
@@ -967,7 +1002,9 @@ export function DetailPanel({
   onRevoke,
   onReceive,
 }: DetailPanelProps) {
-  const feeTotal = sumDecimal(order.fees.map((fee) => fee.amount));
+  const feeTotal = canViewPrice
+    ? sumNullableDecimal(order.fees.map((fee) => fee.amount))
+    : null;
   const lossText = order.lossQty === null ? '待验收填入' : formatQty(order.lossQty);
   const sellableText =
     order.sellableQty === null ? '待验收填入' : formatQty(order.sellableQty);
@@ -980,18 +1017,24 @@ export function DetailPanel({
         : order.cancelable.reason === 'has_downstream'
           ? '存在下游单据，需先取消下游'
           : '当前状态不可取消';
-  const editBlocked = editBlockedText({ canUpdate, canViewPrice, status: order.status });
+  // D106：每个动作各自是「该动作 scope 或本单经手人」，不互相借用。
+  const mayUpdate = canUpdate || isOwnOrder;
+  const mayCancel = canCancel || isOwnOrder;
+  const mayComplete = canComplete || isOwnOrder;
+  const mayShip = canShip || isOwnOrder;
+  const mayReceive = canReceive || isOwnOrder;
+  const editBlocked = editBlockedText({ canUpdate: mayUpdate, canViewPrice, status: order.status });
   const printBlocked = printBlockedText(canPrint);
   /** D94 ②：三个运输动作的禁用原因，口径全在 `ship-flow`（先权限后状态，只出一句）。 */
-  const shipBlocked = shipBlockedText({ canShip, status: order.status });
-  const revokeBlocked = revokeShipBlockedText({ canShip, status: order.status });
-  const receiveBlocked = receiveBlockedText({ canApprove: canReceive, status: order.status });
+  const shipBlocked = shipBlockedText({ canShip: mayShip, status: order.status });
+  const revokeBlocked = revokeShipBlockedText({ canShip: mayShip, status: order.status });
+  const receiveBlocked = receiveBlockedText({ canApprove: mayReceive, status: order.status });
 
   /**
    * 「完成 / 验收」的禁用原因。顺序仍是先权限后状态，但「在途」要单独说 ——
    * D94 ② 之后在途的正确出口是「到货确认」，直接点完成会拿到 422，不如先把路指出来。
    */
-  const completeBlocked = !canComplete
+  const completeBlocked = !mayComplete
     ? '当前身份没有 processing.approve 权限（完成会扣材料、建产出批次，属于审批动作）'
     : order.status === '在途'
       ? '这张单在途，请点「到货确认」入库；要退回可点「撤销发货」。'
@@ -1245,7 +1288,7 @@ export function DetailPanel({
         <button
           type="button"
           onClick={onCancel}
-          disabled={!order.cancelable.allowed || !canCancel || canceling}
+          disabled={!order.cancelable.allowed || !mayCancel || canceling}
           className="btn danger act-end"
         >
           {canceling ? '取消中…' : '取消加工单'}
@@ -1259,7 +1302,7 @@ export function DetailPanel({
         {editBlocked && <span className="detail-why">{editBlocked}</span>}
         {printBlocked && <span className="detail-why">{printBlocked}</span>}
         {completeBlocked && <span className="detail-why">{completeBlocked}</span>}
-        {!canCancel && order.cancelable.allowed && (
+        {!mayCancel && order.cancelable.allowed && (
           <span className="detail-why">当前身份无取消权限（processing.delete）</span>
         )}
         {shipBlocked && order.status === '进行中' && (
@@ -1350,6 +1393,8 @@ export function ProcessingOrdersPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   /** 版本冲突后已把最新 version 接上时的提示（与红色报错互斥）。 */
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
+  /** 编辑保存撞版本冲突：保存最新详情供用户显式选择，绝不自动把草稿接上新版本。 */
+  const [staleConflict, setStaleConflict] = useState<ProcessingOrderDetail | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [detailId, setDetailId] = useState<string | null>(
     detailIdFromLocation,
@@ -1480,6 +1525,7 @@ export function ProcessingOrdersPage() {
     setClientErrors([]);
     save.reset();
     setStaleNotice(null);
+    setStaleConflict(null);
   };
 
   const save = useMutation({
@@ -1534,8 +1580,9 @@ export function ProcessingOrdersPage() {
       setDetailId(order.id);
     },
     /**
-     * 版本冲突（别人先改过）：把最新 version 接回表单，用户点一次「保存修改」就能过。
-     * 不自动重提——那等于拿旧内容覆盖别人的改动，得让用户先核对（D60）。
+     * 版本冲突（别人先改过）：保留草稿并把最新详情摆到用户面前，**不自动把
+     * version 改成最新版本**——否则用户再点保存就拿旧草稿覆盖别人的并发修改。
+     * 必须显式「重新读取最新版本」或「保留草稿并基于最新版本继续」后才能再存（D60）。
      */
     onError: async (error) => {
       if (!editing) return;
@@ -1545,8 +1592,8 @@ export function ProcessingOrdersPage() {
         if (isStaleVersionError(error)) setActionError(staleUnrecoveredText());
         return;
       }
-      setEditing({ ...editing, version: fresh.version });
-      setStaleNotice(staleVersionRecoveredText(fresh.version));
+      setStaleConflict(fresh);
+      setStaleNotice(null);
       await queryClient.invalidateQueries({ queryKey: ['processing-orders'] });
     },
   });
@@ -1737,6 +1784,8 @@ export function ProcessingOrdersPage() {
 
   const beginCreate = () => {
     setEditing(null);
+    setStaleConflict(null);
+    setStaleNotice(null);
     setFormProcessorId('');
     setNewProcessorOpen(false);
     setNewProcessor({ ...EMPTY_NEW_PROCESSOR });
@@ -1842,7 +1891,10 @@ export function ProcessingOrdersPage() {
     receiveOrder.mutate(order);
   };
 
-  const beginEdit = (order: ProcessingOrderDetail) => {    setEditing(order);
+  const beginEdit = (order: ProcessingOrderDetail) => {
+    setEditing(order);
+    setStaleConflict(null);
+    setStaleNotice(null);
     setFormProcessorId(order.processorId);
     setFormOutputProductId(order.outputProductId ?? '');
     setMaterials(
@@ -1855,8 +1907,8 @@ export function ProcessingOrdersPage() {
         ? order.fees.map((fee) => ({
             feeName: fee.feeName,
             qty: fee.qty,
-            unitPrice: fee.unitPrice,
-            amount: fee.amount,
+            unitPrice: nullToEmpty(fee.unitPrice),
+            amount: nullToEmpty(fee.amount),
             remark: fee.remark ?? '',
           }))
         : [{ ...EMPTY_FEE }],
@@ -1866,6 +1918,28 @@ export function ProcessingOrdersPage() {
     setClientErrors([]);
     save.reset();
     setFormOpen(true);
+  };
+
+  /** 冲突已展示后，用户显式点「重新读取最新版本」：再取一次最新详情并替换草稿。 */
+  const reloadLatestConflict = async () => {
+    if (!editing) return;
+    setActionError(null);
+    try {
+      const fresh = await processingApi.detail(editing.id);
+      beginEdit(fresh);
+    } catch (error) {
+      setActionError(errorText(error));
+    }
+  };
+
+  /** 用户显式选择「保留我的草稿并基于最新版本继续」；不自动提交，仍需再点保存。 */
+  const keepDraftConflict = () => {
+    if (!editing || !staleConflict) return;
+    const fresh = staleConflict;
+    setEditing(fresh);
+    setStaleConflict(null);
+    setStaleNotice(staleVersionMergedText(fresh.version));
+    save.reset();
   };
 
   const askCancel = (order: ProcessingOrderDetail) => {
@@ -2156,6 +2230,7 @@ export function ProcessingOrdersPage() {
           onAttributionDocChange={setAttributionDoc}
           onSubmit={(event) => {
             event.preventDefault();
+            if (staleConflict !== null || save.isPending) return;
             const errors = validateDraft(
               formProcessorId,
               formOutputProductId,
@@ -2170,6 +2245,18 @@ export function ProcessingOrdersPage() {
             save.mutate();
           }}
           onCancel={resetForm}
+          formNotice={staleNotice}
+          submitDisabled={staleConflict !== null}
+          conflictNotice={
+            staleConflict ? (
+              <StaleConflictNotice
+                version={staleConflict.version}
+                onReloadLatest={() => void reloadLatestConflict()}
+                onKeepDraft={keepDraftConflict}
+                busy={save.isPending}
+              />
+            ) : null
+          }
         />
       )}
 
@@ -2235,7 +2322,9 @@ export function ProcessingOrdersPage() {
                   <td className="r num">
                     {/* 列表口径照稿子 `money()`：整数加工费不补 .00（同采购单 D9 口径） */}
                     {canViewPrice
-                      ? formatMoneyCompact(sumDecimal(order.fees.map((fee) => fee.amount)))
+                      ? formatMoneyCompact(
+                          sumNullableDecimal(order.fees.map((fee) => fee.amount)),
+                        )
                       : MASKED_AMOUNT}
                   </td>
                   <td className="r num">
@@ -2349,6 +2438,9 @@ export function ProcessingOrdersPage() {
               canComplete={can('approve')}
               canShip={can('ship')}
               canReceive={can('approve')}
+              isOwnOrder={
+                detailOrder.handlerId !== null && detailOrder.handlerId === meData?.employeeId
+              }
               canceling={cancelOrder.isPending}
               completing={completeOrder.isPending}
               shipping={shipOrder.isPending}

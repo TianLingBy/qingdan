@@ -127,11 +127,20 @@ const DETAIL: InternalTradeOrderDetail = {
 };
 
 interface RenderDetailOptions {
+  readonly canUpdate?: boolean;
+  readonly canCancel?: boolean;
   readonly canReceive?: boolean;
   readonly canShip?: boolean;
+  readonly isOwnOrder?: boolean;
   readonly revoking?: boolean;
   readonly revokeReason?: string;
   readonly revokeError?: string | null;
+}
+
+function buttonOf(html: string, label: string): string {
+  const match = html.match(new RegExp(`<button[^>]*>${label}</button>`));
+  if (!match) throw new Error(`未渲染按钮：${label}`);
+  return match[0];
 }
 
 function renderDetail(order: InternalTradeOrderDetail, options: RenderDetailOptions = {}): string {
@@ -144,10 +153,11 @@ function renderDetail(order: InternalTradeOrderDetail, options: RenderDetailOpti
         order={order}
         products={[PRODUCT]}
         batches={[]}
-        canUpdate
-        canCancel
+        canUpdate={options.canUpdate ?? true}
+        canCancel={options.canCancel ?? true}
         canReceive={options.canReceive ?? true}
         canShip={options.canShip ?? true}
+        isOwnOrder={options.isOwnOrder ?? false}
         busy={false}
         receiveBusy={false}
         dispatchBusy={false}
@@ -269,6 +279,102 @@ describe('内部交易单 N 页面', () => {
     expect(inTransit).not.toContain('>撤销发货<');
   });
 
+  it('D106 经手人本人：无 update/delete/approve/ship 权限点，进行中仍可改单、发货、取消', () => {
+    const html = renderDetail(
+      { ...DETAIL, handlerId: 'e1', status: '进行中' },
+      {
+        canUpdate: false,
+        canCancel: false,
+        canReceive: false,
+        canShip: false,
+        isOwnOrder: true,
+      },
+    );
+
+    expect(buttonOf(html, '修改')).not.toContain('disabled');
+    expect(buttonOf(html, '发货')).not.toContain('disabled');
+    expect(buttonOf(html, '取消单据')).not.toContain('disabled');
+    expect(html).not.toContain('>撤销发货<');
+  });
+
+  it('D106 经手人本人：无 approve/ship 权限点，在途仍可到货确认与撤销发货，但改单仍被状态挡住', () => {
+    const html = renderDetail(
+      { ...DETAIL, handlerId: 'e1', status: '在途' },
+      {
+        canUpdate: false,
+        canCancel: false,
+        canReceive: false,
+        canShip: false,
+        isOwnOrder: true,
+      },
+    );
+
+    expect(buttonOf(html, '修改')).toContain('disabled');
+    expect(buttonOf(html, '到货确认')).not.toContain('disabled');
+    expect(buttonOf(html, '撤销发货')).not.toContain('disabled');
+    expect(html).not.toContain('>发货<');
+  });
+
+  it('非经手人且无任何权限点：所有动作禁用或不渲染', () => {
+    const html = renderDetail(
+      { ...DETAIL, handlerId: 'someone-else', status: '进行中' },
+      {
+        canUpdate: false,
+        canCancel: false,
+        canReceive: false,
+        canShip: false,
+        isOwnOrder: false,
+      },
+    );
+
+    expect(buttonOf(html, '修改')).toContain('disabled');
+    expect(buttonOf(html, '取消单据')).toContain('disabled');
+    expect(html).not.toContain('>发货<');
+    expect(html).not.toContain('>撤销发货<');
+
+    const inTransit = renderDetail(
+      { ...DETAIL, handlerId: 'someone-else', status: '在途' },
+      {
+        canUpdate: false,
+        canCancel: false,
+        canReceive: false,
+        canShip: false,
+        isOwnOrder: false,
+      },
+    );
+    expect(buttonOf(inTransit, '到货确认')).toContain('disabled');
+    expect(inTransit).not.toContain('>撤销发货<');
+  });
+
+  it('发货不能借 update：仅有 update scope 的非经手人看不到「发货」', () => {
+    const html = renderDetail(
+      { ...DETAIL, handlerId: 'someone-else', status: '进行中' },
+      { canUpdate: true, canShip: false, isOwnOrder: false },
+    );
+
+    expect(buttonOf(html, '修改')).not.toContain('disabled');
+    expect(html).not.toContain('>发货<');
+    expect(html).not.toContain('>撤销发货<');
+  });
+
+  it('状态边界仍生效：已完成即使本人且四权限点齐全也不可改/发/收/取消', () => {
+    const html = renderDetail(
+      {
+        ...DETAIL,
+        handlerId: 'e1',
+        status: '已完成',
+        cancelable: { allowed: false, reason: 'already_completed' },
+      },
+      { isOwnOrder: true },
+    );
+
+    expect(buttonOf(html, '修改')).toContain('disabled');
+    expect(buttonOf(html, '取消单据')).toContain('disabled');
+    expect(html).not.toContain('>发货<');
+    expect(html).not.toContain('>撤销发货<');
+    expect(html).not.toContain('>到货确认<');
+  });
+
   it('点开「撤销发货」只展开原因输入区（不发请求），确认按钮才提交', () => {
     const closed = renderDetail(DETAIL);
     expect(closed).toContain('>撤销发货<');
@@ -343,6 +449,17 @@ describe('内部交易单 N 页面', () => {
 
     expect(html).toContain('需要 internal_trade.create');
     expect(html).toContain('还没有内部交易单');
+  });
+
+  it('新建按钮仍只认 internal_trade.create：其它动作权限再多也不能开单', () => {
+    const html = renderPage(
+      seedClient({
+        me: meWith(['read', 'update', 'delete', 'ship', 'approve']),
+        orders: [ORDER],
+      }),
+    );
+
+    expect(html).toContain('disabled="" title="需要 internal_trade.create 权限"');
   });
 
   it('「计价」列说明内部价是手填的，系统不自动算（D68①）', () => {

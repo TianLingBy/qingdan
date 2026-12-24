@@ -78,6 +78,40 @@ export interface StocktakeListFilters {
   readonly limit?: number;
 }
 
+export interface SalesOrderCandidateFilters {
+  readonly companyId?: string;
+  readonly status?: SalesOrder['status'];
+  readonly keyword?: string;
+  readonly cursor?: string | null;
+  readonly limit?: number;
+}
+
+export interface PurchaseOrderCandidateFilters {
+  readonly companyId?: string;
+  readonly status?: PurchaseOrder['status'];
+  readonly keyword?: string;
+  readonly cursor?: string | null;
+  readonly limit?: number;
+}
+
+export interface BatchCandidateFilters {
+  readonly companyId?: string;
+  readonly productId?: string;
+  readonly keyword?: string;
+  readonly cursor?: string | null;
+  readonly limit?: number;
+}
+
+export interface ProductCandidateFilters {
+  readonly companyId?: string;
+  readonly keyword?: string;
+  readonly cursor?: string | null;
+  readonly limit?: number;
+}
+
+/** 候选批次/原单/商品默认每页 50；后端游标分页，绝不静默截成前 200 条。 */
+export const CANDIDATE_PAGE_LIMIT = 50;
+
 function ifMatch(version: number): Record<string, string> {
   return { 'If-Match': `"${version}"` };
 }
@@ -182,21 +216,49 @@ export function createReversalsApi(client: ApiClient = apiClient) {
         headers: ifMatch(version),
       }),
 
-    /* 关联下拉：都要「原单」，不能手填 id */
-    listSalesOrders: (companyId?: string) =>
+    /* 关联下拉：都要「原单」，不能手填 id；走服务端搜索 + 游标分页，不截前 200 */
+    listSalesOrders: (filters: SalesOrderCandidateFilters = {}) =>
       client.get<PageResult<SalesOrder>>('/sales-orders', {
-        query: { companyId, limit: 200 },
+        query: {
+          companyId: filters.companyId,
+          status: filters.status,
+          keyword: filters.keyword,
+          cursor: filters.cursor ?? undefined,
+          limit: filters.limit ?? CANDIDATE_PAGE_LIMIT,
+        },
       }),
-    listPurchaseOrders: (companyId?: string) =>
+    listPurchaseOrders: (filters: PurchaseOrderCandidateFilters = {}) =>
       client.get<PageResult<PurchaseOrder>>('/purchase-orders', {
-        query: { companyId, limit: 200 },
+        query: {
+          companyId: filters.companyId,
+          status: filters.status,
+          keyword: filters.keyword,
+          cursor: filters.cursor ?? undefined,
+          limit: filters.limit ?? CANDIDATE_PAGE_LIMIT,
+        },
       }),
-    listBatches: (companyId?: string) =>
-      client.get<PageResult<InventoryBatch>>('/inventory/batches', {
-        query: { companyId, limit: 200 },
+    listBatches: (filters: BatchCandidateFilters | string = {}) => {
+      const f: BatchCandidateFilters =
+        typeof filters === 'string' ? { companyId: filters } : filters;
+      return client.get<PageResult<InventoryBatch>>('/inventory/batches', {
+        query: {
+          companyId: f.companyId,
+          productId: f.productId,
+          keyword: f.keyword,
+          cursor: f.cursor ?? undefined,
+          limit: f.limit ?? CANDIDATE_PAGE_LIMIT,
+        },
+      });
+    },
+    listProducts: (filters: ProductCandidateFilters = {}) =>
+      client.get<PageResult<Product>>('/products', {
+        query: {
+          companyId: filters.companyId,
+          keyword: filters.keyword,
+          cursor: filters.cursor ?? undefined,
+          limit: filters.limit ?? CANDIDATE_PAGE_LIMIT,
+        },
       }),
-    listProducts: () =>
-      client.get<PageResult<Product>>('/products', { query: { limit: 200 } }),
   };
 }
 
@@ -216,14 +278,32 @@ export const reversalsQueryKeys = {
     ['reversals', 'supplier', 'detail', id] as const,
   stocktake: (id: string | null) =>
     ['reversals', 'stocktake', 'detail', id] as const,
-  /** 关联数据：三个分栏共用，切 tab 不重复拉。 */
-  salesOrders: (companyId: string) =>
-    ['reversals', 'refs', 'sales-orders', companyId] as const,
-  purchaseOrders: (companyId: string) =>
-    ['reversals', 'refs', 'purchase-orders', companyId] as const,
-  batches: (companyId: string) =>
-    ['reversals', 'refs', 'batches', companyId] as const,
+  /** 关联数据：搜索/分页条件进 key，切 tab 不重复拉；旧调用仍可传公司字符串。 */
+  salesOrders: (filters: SalesOrderCandidateFilters | string = {}) =>
+    [
+      'reversals',
+      'refs',
+      'sales-orders',
+      typeof filters === 'string' ? { companyId: filters } : filters,
+    ] as const,
+  purchaseOrders: (filters: PurchaseOrderCandidateFilters | string = {}) =>
+    [
+      'reversals',
+      'refs',
+      'purchase-orders',
+      typeof filters === 'string' ? { companyId: filters } : filters,
+    ] as const,
+  batches: (filters: BatchCandidateFilters | string = {}) =>
+    [
+      'reversals',
+      'refs',
+      'batches',
+      typeof filters === 'string' ? { companyId: filters } : filters,
+    ] as const,
+  /** 旧调用（inventory 盘点页）仍按原 key 属性读取；冲正候选商品用 `productCandidates`。 */
   products: ['masterdata', 'products', { limit: 200 }] as const,
+  productCandidates: (filters: ProductCandidateFilters = {}) =>
+    ['reversals', 'refs', 'products', filters] as const,
 };
 
 /* ------------------------------ 枚举 ------------------------------ */

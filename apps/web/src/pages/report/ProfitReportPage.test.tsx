@@ -43,6 +43,30 @@ function rowOf(label: string, year: number, gross: string, loss = '100', count =
   };
 }
 
+/** 金额为 null（脱敏 / 字段缺失）的月度行：金额字段全空，但月份本身有报表。 */
+function maskedReport(): ProfitReport {
+  return {
+    periodStart: '2026-11-01',
+    periodEnd: '2026-11-30',
+    grossProfit: null,
+    fullLossAmount: null,
+    netProfit: null,
+    unattributedLoss: null,
+    unattributedLossAvailable: false,
+    settledOrderCount: 0,
+  };
+}
+
+function maskedRowOf(label: string, year: number): ReportMonthRow {
+  return {
+    label,
+    year,
+    periodStart: `${year}-02-01`,
+    periodEnd: `${year}-02-28`,
+    report: maskedReport(),
+  };
+}
+
 const ROWS = [rowOf('10月', 2026, '-4200'), rowOf('11月', 2026, '42600')];
 
 function renderView(overrides: Partial<Parameters<typeof ProfitReportView>[0]> = {}) {
@@ -228,8 +252,8 @@ describe('利润报表：零结算单不是「已结算」（2026-12-02 复验�
     expect(html).toContain('data-state="empty"');
     expect(html).toContain('这段期间还没有已结算的 C 单');
     expect(html).not.toContain('>已结算<');
-    // 没有结算单的月份连金额都不画（¥0 会被读成「结算了、毛利是 0」）
-    expect(html).not.toContain('¥0');
+    // 没有结算单的月份表格里连金额都不画（¥0 会被读成「结算了、毛利是 0」）
+    expect(html).not.toContain('>¥0<');
   });
 
   it('有的月份有单、有的没有：没单的那行写「无结算」', () => {
@@ -270,5 +294,149 @@ describe('利润报表页：期间空态由结算单数决定（2026-12-02 复�
     expect(html).toContain('data-state="empty"');
     expect(html).toContain('这段期间还没有已结算的 C 单');
     expect(html).not.toContain('>已结算<');
+  });
+});
+
+describe('利润报表：无结算月份的损耗与净毛利计入合计（2026-12-24 修复）', () => {
+  it('100 + 0 损 / 0 + 30 损 => 合计 100 / 全损耗 30 / 净毛利 70', () => {
+    const html = renderView({
+      rows: [
+        rowOf('10月', 2026, '100', '0', 1),
+        rowOf('11月', 2026, '0', '30', 0),
+      ],
+    });
+
+    expect(html).toContain('期间毛利合计');
+    expect(html).toContain('共 2 条 · 合计 ¥100');
+    expect(html).toContain('全损耗 ¥30');
+    expect(html).toContain('净毛利 ¥70');
+    expect(html).toContain('参与汇总 1 张 C 单');
+    // 无结算月份那行仍写「无结算」，毛利是「—」不是 ¥0
+    expect(html).toContain('无结算');
+    expect(html).toContain('—');
+  });
+
+  it('纯损耗月（0 单、损耗 30）：filled 状态，显示全损耗 ¥30 与净毛利 −¥30', () => {
+    const html = renderView({
+      rows: [rowOf('11月', 2026, '0', '30', 0)],
+      state: 'filled',
+    });
+
+    expect(html).toContain('<div data-state="filled">');
+    expect(html).not.toContain('<div data-state="empty">');
+    expect(html).toContain('全损耗 ¥30');
+    expect(html).toContain('净毛利 \u2212¥30');
+    expect(html).toContain('无结算');
+    expect(html).not.toContain('>已结算<');
+    expect(html).not.toContain('¥0');
+  });
+
+  it('页面：六个月都是纯损耗月（0 单、损耗 30）也不当空态', () => {
+    const client = createQueryClient();
+    client.setQueryData(authKeys.me, {
+      employeeId: 'employee-1',
+      tenantId: 't1',
+      displayName: '财务',
+      companyIds: [COMPANY_ID],
+      scope: [{ domain: 'profit_report', actions: ['read', 'view_price'] }],
+    });
+    for (const filter of monthFilters(monthWindows(new Date(), '6'), '')) {
+      client.setQueryData(profitReportQueryKeys.report(filter), reportOf('0', '30', 0));
+    }
+
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <ActiveCompanyProvider>
+          <ProfitReportPage />
+        </ActiveCompanyProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(html).toContain('<div data-state="filled">');
+    expect(html).not.toContain('<div data-state="empty">');
+    // 6 个月 × 30 = 180
+    expect(html).toContain('全损耗 ¥180');
+    expect(html).toContain('净毛利 \u2212¥180');
+    expect(html).toContain('无结算');
+    expect(html).not.toContain('>已结算<');
+  });
+
+  it('真空白期间（0 单、0 损耗）仍是 data-state=empty', () => {
+    const html = renderView({
+      rows: [rowOf('10月', 2026, '0', '0', 0), rowOf('11月', 2026, '0', '0', 0)],
+      state: 'empty',
+    });
+
+    expect(html).toContain('<div data-state="empty">');
+    expect(html).toContain('这段期间还没有已结算的 C 单');
+    expect(html).not.toContain('>已结算<');
+  });
+});
+
+describe('利润报表：脱敏与 null 金额不当空态、不编 0（2026-12-24 修复）', () => {
+  it('金额为 null 的月份算有数据：filled 状态，合计画「—」而不是 0', () => {
+    const html = renderView({
+      rows: [maskedRowOf('10月', 2026), rowOf('11月', 2026, '100', '0', 1)],
+      state: 'filled',
+    });
+
+    expect(html).toContain('<div data-state="filled">');
+    expect(html).not.toContain('<div data-state="empty">');
+    // 任一行金额为 null：sumOrNull 整列回 null，不部分求和
+    expect(html).toContain('全损耗 —');
+    expect(html).toContain('净毛利 —');
+    expect(html).toContain('共 2 条 · 合计 ¥100');
+  });
+
+  it('页面：金额全为 null、0 单的 6 个月仍是 filled（不是空态，也不画 0）', () => {
+    const client = createQueryClient();
+    client.setQueryData(authKeys.me, {
+      employeeId: 'employee-1',
+      tenantId: 't1',
+      displayName: '财务',
+      companyIds: [COMPANY_ID],
+      scope: [{ domain: 'profit_report', actions: ['read', 'view_price'] }],
+    });
+    for (const filter of monthFilters(monthWindows(new Date(), '6'), '')) {
+      client.setQueryData(profitReportQueryKeys.report(filter), maskedReport());
+    }
+
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <ActiveCompanyProvider>
+          <ProfitReportPage />
+        </ActiveCompanyProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(html).toContain('<div data-state="filled">');
+    expect(html).not.toContain('<div data-state="empty">');
+    expect(html).toContain('全损耗 —');
+    expect(html).toContain('净毛利 —');
+    expect(html).not.toContain('¥0');
+  });
+
+  it('无看价权限：页面走脱敏卡 filled 状态，不当空态、不出现任何金额', () => {
+    const client = createQueryClient();
+    client.setQueryData(authKeys.me, {
+      employeeId: 'employee-1',
+      tenantId: 't1',
+      displayName: '财务',
+      companyIds: [COMPANY_ID],
+      scope: [{ domain: 'profit_report', actions: ['read'] }],
+    });
+
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <ActiveCompanyProvider>
+          <ProfitReportPage />
+        </ActiveCompanyProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(html).toContain('金额已脱敏');
+    expect(html).toContain('<div data-state="filled">');
+    expect(html).not.toContain('<div data-state="empty">');
+    expect(html).not.toContain('¥');
   });
 });

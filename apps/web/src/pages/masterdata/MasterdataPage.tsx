@@ -248,7 +248,44 @@ export function deleteErrorText(error: unknown): string {
   return errorText(error);
 }
 
-function formFromItem(item: MasterdataItem, kind: MasterdataKind): FormState {
+/**
+ * 新建表单的默认公司：优先跟随列表的公司筛选（且必须在当前账号的 companyIds 里），
+ * 否则退回第一个可用公司。编辑走 `formFromItem` 的原值，不经过这里。
+ */
+export function defaultCreateCompanyId(
+  filterCompanyId: string,
+  companyIds: readonly string[],
+): string {
+  if (filterCompanyId.length > 0 && companyIds.includes(filterCompanyId)) return filterCompanyId;
+  return companyIds[0] ?? '';
+}
+
+/**
+ * 异步拿到 companyIds 或筛选变化时补默认公司：
+ * - 编辑态绝不覆盖（保留档案自己的 companyId）；
+ * - 已有非空 companyId 视为用户显式选择，不覆盖。
+ */
+export function applyDefaultCompanyId(
+  form: FormState,
+  editing: MasterdataItem | null,
+  filterCompanyId: string,
+  companyIds: readonly string[],
+): FormState {
+  if (editing !== null || form.companyId.length > 0) return form;
+  const next = defaultCreateCompanyId(filterCompanyId, companyIds);
+  return next.length > 0 ? { ...form, companyId: next } : form;
+}
+
+/** 页脚条数：游标分页拿不到 total，只有首页且没有下一页（确实全量加载完）才写「共」。 */
+export function footerCountText(
+  pageIndex: number,
+  nextCursor: string | null,
+  rowCount: number,
+): string {
+  return `${pageIndex === 0 && nextCursor === null ? '共' : '本页'} ${rowCount} 条`;
+}
+
+export function formFromItem(item: MasterdataItem, kind: MasterdataKind): FormState {
   return {
     ...EMPTY_FORM,
     companyId: item.companyId,
@@ -1015,10 +1052,8 @@ export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
     ) ?? false;
 
   useEffect(() => {
-    if (form.companyId.length === 0 && companyIds[0]) {
-      setForm((current) => ({ ...current, companyId: companyIds[0]! }));
-    }
-  }, [companyIds, form.companyId]);
+    setForm((current) => applyDefaultCompanyId(current, editing, companyId, companyIds));
+  }, [companyIds, editing, companyId]);
 
   useEffect(() => {
     setCursors([null]);
@@ -1118,7 +1153,7 @@ export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
         : masterdataApi.createProcessor({ companyId: form.companyId, ...common });
     },
     onSuccess: async (saved) => {
-      setForm({ ...EMPTY_FORM, companyId: companyIds[0] ?? '' });
+      setForm({ ...EMPTY_FORM, companyId: defaultCreateCompanyId(companyId, companyIds) });
       setEditing(null);
       setFormOpen(false);
       setDetail((current) => mergeUpdatedDetail(current, saved));
@@ -1143,7 +1178,7 @@ export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
   const beginCreate = () => {
     setEditing(null);
     setDetail(null);
-    setForm({ ...EMPTY_FORM, companyId: companyIds[0] ?? '' });
+    setForm({ ...EMPTY_FORM, companyId: defaultCreateCompanyId(companyId, companyIds) });
     setFormOpen(true);
   };
   const beginEdit = (item: MasterdataItem) => {
@@ -1276,9 +1311,10 @@ export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
       onRetry={() => void list.refetch()}
       /*
         页脚：稿子 `tableCard()` 是「共 N 条 · <foot>」。主数据是游标分页、拿不到 total，
-        所以只有确实没有下一批时才敢写「共」。
+        所以只有首页且确实没有下一批（全量已加载完）时才敢写「共」；
+        中间页和末页（pageIndex > 0）都只写本页条数。
       */
-      footerLeft={`${nextCursor === null ? '共' : '本页'} ${rows.length} 条 · ${DETAIL_HINT[kind]}`}
+      footerLeft={`${footerCountText(pageIndex, nextCursor, rows.length)} · ${DETAIL_HINT[kind]}`}
       footerRight={
         <BatchPager
           batch={pageIndex + 1}

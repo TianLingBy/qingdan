@@ -20,9 +20,10 @@ import type {
   Product,
 } from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { ApiError } from '../../api/client';
 import { BatchPager } from '../../components/ListPager';
+import { StaleConflictNotice } from '../../components/StaleConflictNotice';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { Icon } from '../../components/icons/Icon';
 import { PageAction, PageHeader } from '../../components/PageHeader';
@@ -45,7 +46,7 @@ import {
   recoverFromStaleVersion,
   staleActionRetryText,
   staleUnrecoveredText,
-  staleVersionRecoveredText,
+  staleVersionMergedText,
 } from '../../lib/write-error';
 import {
   formatMoney,
@@ -168,6 +169,9 @@ interface OrderFormProps {
   readonly onRemoveLine: (index: number) => void;
   readonly onSubmit: (event: FormEvent) => void;
   readonly onCancel: () => void;
+  readonly formNotice?: string | null;
+  readonly conflictNotice?: ReactNode;
+  readonly submitDisabled?: boolean;
 }
 
 function OrderForm({
@@ -192,6 +196,9 @@ function OrderForm({
   onRemoveLine,
   onSubmit,
   onCancel,
+  formNotice = null,
+  conflictNotice = null,
+  submitDisabled = false,
 }: OrderFormProps) {
   const total = linesTotal(lines);
   const gap = internalPriceGap(internalPrice.trim(), lines);
@@ -202,7 +209,7 @@ function OrderForm({
       <div className="form-head">
         <h2>{editing ? `修改内部交易单 ${editing.orderNo}` : '新建内部交易单'}</h2>
         <span className="detail-why">
-          经手人 {handlerName}（当前登录人）· 单号由服务端按 D16 生成
+          经手人 {handlerName}（{editing ? '原经手人不变' : '当前登录人'}）· 单号由服务端按 D16 生成
         </span>
       </div>
 
@@ -397,8 +404,15 @@ function OrderForm({
         </ul>
       ) : null}
 
+      {formNotice ? (
+        <p className="alert alert-warn alert-sm" role="status">
+          {formNotice}
+        </p>
+      ) : null}
+      {conflictNotice}
+
       <div className="detail-acts">
-        <button type="submit" disabled={busy} className="btn btn-primary">
+        <button type="submit" disabled={busy || submitDisabled} className="btn btn-primary">
           {busy ? '提交中…' : editing ? '保存修改' : '开单'}
         </button>
         <button type="button" onClick={onCancel} className="btn">
@@ -420,6 +434,11 @@ interface DetailPanelProps {
   readonly canReceive: boolean;
   /** `internal_trade.ship`：发货与撤销发货共用这个权限点，不是 update。 */
   readonly canShip: boolean;
+  /**
+   * D106：当前登录人就是本单经手人（`handlerId !== null && handlerId === me.employeeId`）。
+   * 各动作判权 = 对应 scope **或** isOwnOrder；`handlerId` 被服务端脱敏成 null 时只能按 scope。
+   */
+  readonly isOwnOrder: boolean;
   readonly busy: boolean;
   readonly receiveBusy: boolean;
   readonly dispatchBusy: boolean;
@@ -447,6 +466,7 @@ export function DetailPanel({
   canCancel,
   canReceive,
   canShip,
+  isOwnOrder,
   busy,
   receiveBusy,
   dispatchBusy,
@@ -471,6 +491,11 @@ export function DetailPanel({
     ? null
     : sumDecimal(lineAmounts as readonly string[]);
   const cancelReason = cancelDisabledReason(order.cancelable.reason);
+  // D106：每个动作各自是「该动作 scope 或本单经手人」，不互相借用（update 不能顶 ship）。
+  const canUpdateNow = canUpdate || isOwnOrder;
+  const canCancelNow = canCancel || isOwnOrder;
+  const canReceiveNow = canReceive || isOwnOrder;
+  const canShipNow = canShip || isOwnOrder;
 
   return (
     <section className="card detail">
@@ -536,14 +561,14 @@ export function DetailPanel({
       <div className="detail-acts">
         <button
           type="button"
-          disabled={!canUpdate || !canEdit(order.status)}
+          disabled={!canUpdateNow || !canEdit(order.status)}
           onClick={onEdit}
           className="btn btn-ghost"
           title={canEdit(order.status) ? undefined : '只有「进行中」能改单（D68②）'}
         >
           修改
         </button>
-        {canShip && order.status === '进行中' ? (
+        {canShipNow && order.status === '进行中' ? (
           <button
             type="button"
             disabled={dispatchBusy}
@@ -553,7 +578,7 @@ export function DetailPanel({
             {dispatchBusy ? '发货中…' : '发货'}
           </button>
         ) : null}
-        {canShip && order.status === '在途' && !revoking ? (
+        {canShipNow && order.status === '在途' && !revoking ? (
           <button
             type="button"
             disabled={revokeBusy}
@@ -566,9 +591,9 @@ export function DetailPanel({
         {order.status === '在途' ? (
           <button
             type="button"
-            disabled={!canReceive || receiveBusy}
+            disabled={!canReceiveNow || receiveBusy}
             onClick={onReceive}
-            title={!canReceive ? '当前身份没有 internal_trade.approve 权限' : undefined}
+            title={!canReceiveNow ? '当前身份没有 internal_trade.approve 权限' : undefined}
             className="btn btn-primary"
           >
             到货确认
@@ -578,12 +603,12 @@ export function DetailPanel({
         ) : (
           <span className="detail-why">{dispatchDisabledReason(order.status)}</span>
         )}
-        {order.status === '在途' && !canReceive ? (
+        {order.status === '在途' && !canReceiveNow ? (
           <span className="detail-why">当前身份没有 internal_trade.approve 权限</span>
         ) : null}
         <button
           type="button"
-          disabled={!canCancel || !order.cancelable.allowed || busy}
+          disabled={!canCancelNow || !order.cancelable.allowed || busy}
           onClick={onCancel}
           className="btn danger act-end"
         >
@@ -716,6 +741,8 @@ export function InternalTradeOrdersPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   /** 版本冲突后已把最新 version 接上时的提示（与红色报错互斥）。 */
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
+  /** 编辑保存撞版本冲突：保存最新详情供用户显式选择，绝不自动把草稿接上新版本。 */
+  const [staleConflict, setStaleConflict] = useState<InternalTradeOrderDetail | null>(null);
   const [detailId, setDetailId] = useState<string | null>(
     detailIdFromLocation,
   );
@@ -800,9 +827,10 @@ export function InternalTradeOrdersPage() {
         amount: lineAmountOf(line),
       }));
       if (editing) {
+        // D106/契约：改单不带 handlerId 即保留原经手人（不默认写成修改者，结算归属不漂移）。
         return internalTradesApi.update(
           editing.id,
-          updateInputOf(lines, internalPrice, handlerId),
+          updateInputOf(lines, internalPrice),
           editing.version,
         );
       }
@@ -820,8 +848,9 @@ export function InternalTradeOrdersPage() {
       setDetailId(order.id);
     },
     /**
-     * 版本冲突（别人先改过）：把最新 version 接回表单，用户点一次「保存修改」就能过。
-     * 不自动重提——那等于拿旧内容覆盖别人的改动，得让用户先核对（D60）。
+     * 版本冲突（别人先改过）：保留草稿并把最新详情摆到用户面前，**不自动把
+     * version 改成最新版本**——否则用户再点保存就拿旧草稿覆盖别人的并发修改。
+     * 必须显式「重新读取最新版本」或「保留草稿并基于最新版本继续」后才能再存（D60）。
      */
     onError: async (error) => {
       if (!editing) return;
@@ -831,8 +860,8 @@ export function InternalTradeOrdersPage() {
         if (isStaleVersionError(error)) setActionError(staleUnrecoveredText());
         return;
       }
-      setEditing({ ...editing, version: fresh.version });
-      setStaleNotice(staleVersionRecoveredText(fresh.version));
+      setStaleConflict(fresh);
+      setStaleNotice(null);
       await queryClient.invalidateQueries({ queryKey: ['internal-trades'] });
     },
   });
@@ -946,10 +975,13 @@ export function InternalTradeOrdersPage() {
     setClientErrors([]);
     save.reset();
     setStaleNotice(null);
+    setStaleConflict(null);
   }
 
   const beginCreate = () => {
     setEditing(null);
+    setStaleConflict(null);
+    setStaleNotice(null);
     setFormFrom(myCompanyIds.length === 1 ? myCompanyIds[0]! : '');
     setFormTo('');
     setInternalPrice('');
@@ -962,6 +994,8 @@ export function InternalTradeOrdersPage() {
 
   const beginEdit = (order: InternalTradeOrderDetail) => {
     setEditing(order);
+    setStaleConflict(null);
+    setStaleNotice(null);
     setFormFrom(order.fromCompanyId);
     setFormTo(order.toCompanyId);
     setInternalPrice(order.internalPrice ?? '');
@@ -978,6 +1012,28 @@ export function InternalTradeOrdersPage() {
     setClientErrors([]);
     save.reset();
     setFormOpen(true);
+  };
+
+  /** 冲突已展示后，用户显式点「重新读取最新版本」：再取一次最新详情并替换草稿。 */
+  const reloadLatestConflict = async () => {
+    if (!editing) return;
+    setActionError(null);
+    try {
+      const fresh = await internalTradesApi.detail(editing.id);
+      beginEdit(fresh);
+    } catch (error) {
+      setActionError(errorText(error));
+    }
+  };
+
+  /** 用户显式选择「保留我的草稿并基于最新版本继续」；不自动提交，仍需再点保存。 */
+  const keepDraftConflict = () => {
+    if (!editing || !staleConflict) return;
+    const fresh = staleConflict;
+    setEditing(fresh);
+    setStaleConflict(null);
+    setStaleNotice(staleVersionMergedText(fresh.version));
+    save.reset();
   };
 
   /** 改单 / 取消都要先取最新详情：列表里的是旧版本，直接拿它的 version 会 409（D60）。 */
@@ -1281,7 +1337,13 @@ export function InternalTradeOrdersPage() {
           products={products.data?.items ?? []}
           batches={batches.data?.items ?? []}
           batchesError={batches.isError ? errorText(batches.error) : null}
-          handlerName={meData?.displayName ?? '当前登录人'}
+          handlerName={
+            editing
+              ? editing.handlerId
+                ? employeeLabel(editing.handlerId)
+                : '—'
+              : meData?.displayName ?? '当前登录人'
+          }
           fromCompanyId={formFrom}
           toCompanyId={formTo}
           internalPrice={internalPrice}
@@ -1310,6 +1372,7 @@ export function InternalTradeOrdersPage() {
           }
           onSubmit={(event) => {
             event.preventDefault();
+            if (staleConflict !== null || save.isPending) return;
             const errors = validateDraft({
               fromCompanyId: formFrom,
               toCompanyId: formTo,
@@ -1323,6 +1386,18 @@ export function InternalTradeOrdersPage() {
             save.mutate();
           }}
           onCancel={resetForm}
+          formNotice={staleNotice}
+          submitDisabled={staleConflict !== null}
+          conflictNotice={
+            staleConflict ? (
+              <StaleConflictNotice
+                version={staleConflict.version}
+                onReloadLatest={() => void reloadLatestConflict()}
+                onKeepDraft={keepDraftConflict}
+                busy={save.isPending}
+              />
+            ) : null
+          }
         />
       ) : null}
 
@@ -1511,6 +1586,10 @@ export function InternalTradeOrdersPage() {
               canCancel={can('delete')}
               canReceive={can('approve')}
               canShip={can('ship')}
+              isOwnOrder={
+                detailOrder.handlerId !== null &&
+                detailOrder.handlerId === me.data?.employeeId
+              }
               busy={cancelOrder.isPending}
               receiveBusy={receiveOrder.isPending}
               dispatchBusy={dispatchOrder.isPending}

@@ -19,7 +19,7 @@ import type {
   SettlementOrderStatus,
 } from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { BatchPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { Icon } from '../../components/icons/Icon';
@@ -44,6 +44,7 @@ import {
   fetchSourceDocInfoMap,
   formatCommissionRate,
   formatRate,
+  invalidateSettlementRelatedQueries,
   lossNote,
   settlementQueryKeys,
   settlementsApi,
@@ -59,6 +60,38 @@ const SETTLEMENT_STEPS = ['待确认', '已结算'] as const;
 
 function errorText(error: unknown): string {
   return describeWriteError(error);
+}
+
+/**
+ * 切公司时要清掉的页面状态：游标回第一页、关详情、清掉旧公司的操作提示。
+ * 单独抽成纯函数，方便测试「切公司首屏重置」的口径。
+ */
+export interface SettlementCompanySwitchState {
+  readonly cursors: (string | null)[];
+  readonly pageIndex: number;
+  readonly detailId: string | null;
+  readonly actionError: string | null;
+  readonly staleNotice: string | null;
+}
+
+export function settlementCompanySwitchState(): SettlementCompanySwitchState {
+  return {
+    cursors: [null],
+    pageIndex: 0,
+    detailId: null,
+    actionError: null,
+    staleNotice: null,
+  };
+}
+
+/**
+ * 异步动作回来时是否仍属于当前选中的公司。
+ *
+ * 切公司后上一家公司慢回来的列表 / 详情 / 写操作回调一律丢弃：
+ * 不能把旧公司的提示、详情或写结果写到新公司的页面上。
+ */
+export function isSameCompanyScope(actionCompanyId: string, currentCompanyId: string): boolean {
+  return actionCompanyId === currentCompanyId;
 }
 
 /** 统一走 lib/date.ts：服务端给 UTC ISO，浏览器本地时区换算会偏移（非东八区差几小时）。 */
@@ -278,6 +311,9 @@ export function DetailPanel({
 export function SettlementsPage() {
   // 顶栏公司切换器是全局筛选：选中哪家，列表就只看哪家（空串 = 全部公司）。
   const activeCompanyId = useOptionalActiveCompany()?.companyId ?? '';
+  /** 异步回调判断「请求发出时的公司是否还是当前公司」用。 */
+  const activeCompanyRef = useRef(activeCompanyId);
+  activeCompanyRef.current = activeCompanyId;
   const queryClient = useQueryClient();
   /** 列表「负责人」列 = 提成归属人（`commissionOwnerId`），id 要换成姓名。 */
   const employeeLabel = useEmployeeLabel();
@@ -293,6 +329,8 @@ export function SettlementsPage() {
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
   /** 提成比例配置面板是否展开（入口按 commission.read 显隐，见下）。 */
   const [commissionOpen, setCommissionOpen] = useState(false);
+  /** 当前状态已按哪家公司重置过；切换公司的那一帧先按「第一页 + 无详情」渲染，再落状态。 */
+  const [syncedCompanyId, setSyncedCompanyId] = useState(activeCompanyId);
 
   const scope = me.data?.scope;
   const can = (action: ScopeAction) => allows(scope, 'settlement', action);
@@ -309,14 +347,20 @@ export function SettlementsPage() {
     setPageIndex(0);
   }, [status, keyword]);
 
+  const companySynced = syncedCompanyId === activeCompanyId;
+  /** 切公司那一帧先按新公司的第一页、无详情渲染，避免旧游标 / 旧详情闪一下。 */
+  const viewCursors = companySynced ? cursors : [null];
+  const viewPageIndex = companySynced ? pageIndex : 0;
+  const viewDetailId = companySynced ? detailId : null;
+
   const filters = useMemo(
     () => ({
       status: status || undefined,
       keyword: keyword.trim() || undefined,
-      cursor: cursors[pageIndex] ?? null,
+      cursor: viewCursors[viewPageIndex] ?? null,
       companyId: activeCompanyId || undefined,
     }),
-    [status, keyword, cursors, pageIndex, activeCompanyId],
+    [status, keyword, viewCursors, viewPageIndex, activeCompanyId],
   );
 
   const list = useQuery({
@@ -325,10 +369,12 @@ export function SettlementsPage() {
   });
 
   const detail = useQuery({
-    queryKey: settlementQueryKeys.detail(detailId),
-    queryFn: () => settlementsApi.detail(detailId!),
-    enabled: detailId !== null,
+    queryKey: settlementQueryKeys.detail(viewDetailId),
+    queryFn: () => settlementsApi.detail(viewDetailId!),
+    enabled: viewDetailId !== null,
   });
+  /** 详情只认当前批次视角里的单，切公司后旧公司的详情立刻不再渲染。 */
+  const detailOrder = viewDetailId !== null ? detail.data : undefined;
 
   /**
    * 来源单单号（契约缺口补齐）：C 单只回 `sourceDocId`，没有单号。
@@ -337,20 +383,22 @@ export function SettlementsPage() {
    */
   const sourceDocNo = useQuery({
     queryKey: settlementQueryKeys.sourceDoc(
-      detail.data?.sourceDocType ?? null,
-      detail.data?.sourceDocId ?? null,
+      detailOrder?.sourceDocType ?? null,
+      detailOrder?.sourceDocId ?? null,
     ),
-    queryFn: () => fetchSourceDocNo(detail.data!.sourceDocType, detail.data!.sourceDocId),
-    enabled: detail.data !== undefined,
+    queryFn: () => fetchSourceDocNo(detailOrder!.sourceDocType, detailOrder!.sourceDocId),
+    enabled: detailOrder !== undefined,
     retry: false,
     staleTime: 60_000,
   });
 
   const confirm = useMutation({
-    mutationFn: (order: SettlementOrderDetail) =>
-      settlementsApi.confirm(order.id, order.version),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['settlements'] });
+    mutationFn: (input: { readonly order: SettlementOrderDetail; readonly companyId: string }) =>
+      settlementsApi.confirm(input.order.id, input.order.version),
+    onSuccess: async (_data, input) => {
+      if (!isSameCompanyScope(input.companyId, activeCompanyRef.current)) return;
+      await invalidateSettlementRelatedQueries(queryClient);
+      if (!isSameCompanyScope(input.companyId, activeCompanyRef.current)) return;
       setActionError(null);
       setStaleNotice(null);
     },
@@ -358,13 +406,16 @@ export function SettlementsPage() {
      * 版本冲突（极小概率：刚取的详情到点确认之间被人抢先）→ 刷新到最新状态再让用户判断。
      * 确认结算是一次性动作，刷新后 `confirmable` 会由服务端重新给出（D19），不自己猜。
      */
-    onError: async (error, order) => {
-      const fresh = await recoverFromStaleVersion(error, order.id, settlementsApi.detail);
+    onError: async (error, input) => {
+      if (!isSameCompanyScope(input.companyId, activeCompanyRef.current)) return;
+      const fresh = await recoverFromStaleVersion(error, input.order.id, settlementsApi.detail);
+      if (!isSameCompanyScope(input.companyId, activeCompanyRef.current)) return;
       if (!fresh) {
         setActionError(describeWriteError(error, '确认结算失败，请稍后重试'));
         return;
       }
-      await queryClient.invalidateQueries({ queryKey: ['settlements'] });
+      await invalidateSettlementRelatedQueries(queryClient);
+      if (!isSameCompanyScope(input.companyId, activeCompanyRef.current)) return;
       setStaleNotice(
         fresh.status === '已结算'
           ? `这张结算单已被别人先结算了（v${fresh.version}）：一期一单只结算一次（D19），不能重复确认。`
@@ -380,20 +431,28 @@ export function SettlementsPage() {
    * 差别只有一处——撤销是「把已经落定的账再翻回来」，所以原因必填且落审计。
    */
   const unsettle = useMutation({
-    mutationFn: (input: { order: SettlementOrderDetail; reason: string }) =>
-      settlementsApi.unsettle(input.order.id, input.order.version, input.reason),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['settlements'] });
+    mutationFn: (input: {
+      readonly order: SettlementOrderDetail;
+      readonly reason: string;
+      readonly companyId: string;
+    }) => settlementsApi.unsettle(input.order.id, input.order.version, input.reason),
+    onSuccess: async (_data, input) => {
+      if (!isSameCompanyScope(input.companyId, activeCompanyRef.current)) return;
+      await invalidateSettlementRelatedQueries(queryClient);
+      if (!isSameCompanyScope(input.companyId, activeCompanyRef.current)) return;
       setActionError(null);
       setStaleNotice(null);
     },
     onError: async (error, input) => {
+      if (!isSameCompanyScope(input.companyId, activeCompanyRef.current)) return;
       const fresh = await recoverFromStaleVersion(error, input.order.id, settlementsApi.detail);
+      if (!isSameCompanyScope(input.companyId, activeCompanyRef.current)) return;
       if (!fresh) {
         setActionError(describeWriteError(error, '撤销结算失败，请稍后重试'));
         return;
       }
-      await queryClient.invalidateQueries({ queryKey: ['settlements'] });
+      await invalidateSettlementRelatedQueries(queryClient);
+      if (!isSameCompanyScope(input.companyId, activeCompanyRef.current)) return;
       setStaleNotice(
         fresh.status === '待确认'
           ? `这张结算单已经回到「待确认」了（v${fresh.version}）：别人先撤过，不用重复撤。`
@@ -403,14 +462,33 @@ export function SettlementsPage() {
   });
 
   /**
+   * 切公司：首屏游标回第一页、关详情、清提示，并丢弃旧公司还没回来的操作上下文。
+   * 列表 / 详情 key 本来就带 companyId，慢回来的旧响应只会写进旧 key，不会顶掉新公司行。
+   */
+  useEffect(() => {
+    const reset = settlementCompanySwitchState();
+    setCursors(reset.cursors);
+    setPageIndex(reset.pageIndex);
+    setDetailId(reset.detailId);
+    setActionError(reset.actionError);
+    setStaleNotice(reset.staleNotice);
+    setSyncedCompanyId(activeCompanyId);
+    confirm.reset();
+    unsettle.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在公司切换时清一次，reset 函数引用无需触发
+  }, [activeCompanyId]);
+
+  /**
    * 撤销前先取最新详情——理由同 `askConfirm`：列表是旧快照，拿它的 version 会 409（D60）。
    * 状态判定也只看服务端给出的 `status`，不从列表行自己推。
    */
   const askUnsettle = async (orderId: string) => {
+    const companyAtStart = activeCompanyRef.current;
     setActionError(null);
     setStaleNotice(null);
     try {
       const fresh = await settlementsApi.detail(orderId);
+      if (!isSameCompanyScope(companyAtStart, activeCompanyRef.current)) return;
       setDetailId(orderId);
       if (fresh.status !== '已结算') {
         setActionError(`这张单当前是「${fresh.status}」，只有已结算的单能撤销。`);
@@ -440,8 +518,10 @@ export function SettlementsPage() {
       ) {
         return;
       }
-      unsettle.mutate({ order: fresh, reason: trimmed });
+      if (!isSameCompanyScope(companyAtStart, activeCompanyRef.current)) return;
+      unsettle.mutate({ order: fresh, reason: trimmed, companyId: companyAtStart });
     } catch (error) {
+      if (!isSameCompanyScope(companyAtStart, activeCompanyRef.current)) return;
       setActionError(describeWriteError(error, '读取结算单失败，请稍后重试'));
     }
   };
@@ -451,10 +531,12 @@ export function SettlementsPage() {
    * 而且 `confirmable` 只认服务端结论（D19），不拿列表状态自己推。
    */
   const askConfirm = async (orderId: string) => {
+    const companyAtStart = activeCompanyRef.current;
     setActionError(null);
     setStaleNotice(null);
     try {
       const fresh = await settlementsApi.detail(orderId);
+      if (!isSameCompanyScope(companyAtStart, activeCompanyRef.current)) return;
       setDetailId(orderId);
       /**
        * 列表可能是旧快照（别人刚结算完），服务端 `confirmable` 会拒绝。
@@ -474,8 +556,10 @@ export function SettlementsPage() {
       ) {
         return;
       }
-      confirm.mutate(fresh);
+      if (!isSameCompanyScope(companyAtStart, activeCompanyRef.current)) return;
+      confirm.mutate({ order: fresh, companyId: companyAtStart });
     } catch (error) {
+      if (!isSameCompanyScope(companyAtStart, activeCompanyRef.current)) return;
       setActionError(describeWriteError(error, '读取结算单失败，请稍后重试'));
     }
   };
@@ -488,7 +572,9 @@ export function SettlementsPage() {
     hasError: list.error !== null,
     isEmpty: rows.length === 0,
   });
-  const detailOrder = detail.data;
+  const detailBusy =
+    (confirm.isPending && confirm.variables?.companyId === activeCompanyId) ||
+    (unsettle.isPending && unsettle.variables?.companyId === activeCompanyId);
 
   /**
    * 状态统计片（稿子 `orderTools()` L1612–1614 的 `div.chips`）。
@@ -500,7 +586,7 @@ export function SettlementsPage() {
    * 只有 cursor / limit），响应没有 `total`、也没有分组计数，但「第一页 + `nextCursor === null`」
    * 等价于「一次装下了全部」；按状态筛过之后也不画——计数只剩那一档、另一档恒为 0。
    */
-  const showCounts = status === '' && pageIndex === 0 && nextCursor === null;
+  const showCounts = status === '' && viewPageIndex === 0 && nextCursor === null;
   const countOf = (value: '' | SettlementOrderStatus) =>
     value === '' ? rows.length : rows.filter((row) => row.status === value).length;
 
@@ -800,13 +886,13 @@ export function SettlementsPage() {
           <span>{`共 ${rows.length} 条`}</span>
           {/* 分页条始终画（照稿子），单个批次时两个箭头置灰、位置不动；理由同 N 页 */}
           <BatchPager
-            batch={pageIndex + 1}
-            hasPrev={pageIndex > 0}
+            batch={viewPageIndex + 1}
+            hasPrev={viewPageIndex > 0}
             hasNext={nextCursor !== null}
             onPrev={() => setPageIndex((index) => Math.max(0, index - 1))}
             onNext={() => {
               if (!nextCursor) return;
-              setCursors((items) => [...items.slice(0, pageIndex + 1), nextCursor]);
+              setCursors((items) => [...items.slice(0, viewPageIndex + 1), nextCursor]);
               setPageIndex((index) => index + 1);
             }}
             label="结算单分批翻页"
@@ -816,7 +902,7 @@ export function SettlementsPage() {
       </div>{/* #tbl */}
       </div>{/* div[data-state]（#dyn） */}
 
-      {detailId !== null ? (
+      {viewDetailId !== null ? (
         <>
           {detail.isPending ? (
             <p className="alert alert-info">正在加载结算单详情…</p>
@@ -828,7 +914,7 @@ export function SettlementsPage() {
               sourceDocNo={sourceDocNo.data ?? null}
               canViewPrice={canViewPrice}
               canApprove={can('approve')}
-              busy={confirm.isPending || unsettle.isPending}
+              busy={detailBusy}
               onClose={() => setDetailId(null)}
               onConfirm={() => void askConfirm(detailOrder.id)}
               onUnsettle={() => void askUnsettle(detailOrder.id)}

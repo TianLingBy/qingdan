@@ -21,7 +21,11 @@ import {
   getCustomerReturn,
   listCustomerReturns,
 } from './customer-returns.js';
-import { createSalesOrder } from './sales-orders.js';
+import {
+  completeSalesOrder,
+  createSalesOrder,
+  shipSalesOrder,
+} from './sales-orders.js';
 
 const CUSTOMER_ID = '01900000-0000-7000-8000-000000006101';
 const PRODUCT_ID = '01900000-0000-7000-8000-000000006111';
@@ -34,7 +38,10 @@ const CUSTOM_EMPLOYEE_ID = '01900000-0000-7000-8000-000000006151';
 const OWNER_POSITION_EMPLOYEE_ID = '01900000-0000-7000-8000-000000006152';
 
 const SALES_SCOPE: ScopeMatrix = [
-  { domain: 'sales', actions: ['read', 'create', 'update', 'delete', 'view_price'] },
+  {
+    domain: 'sales',
+    actions: ['read', 'create', 'update', 'delete', 'view_price', 'ship', 'approve'],
+  },
 ];
 const RETURN_WRITE_SCOPE: ScopeMatrix = [
   { domain: 'customer_return', actions: ['read', 'create', 'approve'] },
@@ -47,6 +54,7 @@ interface FakeRequestInput {
   readonly principal: Principal;
   readonly params?: Record<string, unknown>;
   readonly query?: Record<string, unknown>;
+  readonly headers?: Record<string, string>;
   readonly body?: unknown;
   readonly auditReason?: string | null;
 }
@@ -57,7 +65,7 @@ function makeRequest(input: FakeRequestInput): FastifyRequest {
     params: input.params ?? {},
     query: input.query ?? {},
     body: input.body,
-    headers: {},
+    headers: input.headers ?? {},
     ip: '127.0.0.1',
     auditSource: 'web',
     auditReason: input.auditReason ?? null,
@@ -72,6 +80,9 @@ function makeReply(): {
   const reply = {
     status(code: number) {
       state.statusCode = code;
+      return reply;
+    },
+    header() {
       return reply;
     },
   };
@@ -146,7 +157,15 @@ describe('sales R 客户退货用例（PGlite + seed 演示租户）', () => {
     };
   }
 
-  async function createOrder(status: '已完成' | '进行中' = '已完成'): Promise<SalesOrder> {
+  async function createOrderWithLines(
+    lines: readonly {
+      readonly batchIds: readonly string[];
+      readonly qty: string;
+      readonly unitPrice?: string;
+      readonly productId?: string;
+    }[],
+    status: '已完成' | '进行中' = '已完成',
+  ): Promise<SalesOrder> {
     const { reply } = makeReply();
     const order = await createSalesOrder({
       database: test.database,
@@ -156,27 +175,64 @@ describe('sales R 客户退货用例（PGlite + seed 演示租户）', () => {
           companyId: DEMO_IDS.companyId,
           customerId: CUSTOMER_ID,
           handlerId: DEMO_IDS.ownerEmployeeId,
-          lines: [
-            {
-              productId: PRODUCT_ID,
-              batchIds: [BATCH_ID],
-              qty: '2',
-              unitPrice: '15',
-              amount: '999',
-            },
-          ],
+          lines: lines.map((line) => ({
+            productId: line.productId ?? PRODUCT_ID,
+            batchIds: line.batchIds,
+            qty: line.qty,
+            unitPrice: line.unitPrice ?? '15',
+            amount: '999',
+          })),
           fees: [],
         },
       }),
       reply,
     });
     if (status === '已完成') {
-      await test.database.query(
-        `UPDATE sales_order SET status = '已完成' WHERE id = $1::uuid`,
-        [order.id],
-      );
+      // 走真实出库 + 签收链路，生成 E 出库库存流水（客户退货按批次核验实际出库）。
+      const salesPrincipal = principal({ scope: SALES_SCOPE });
+      const shipped = await shipSalesOrder({
+        database: test.database,
+        request: makeRequest({
+          principal: salesPrincipal,
+          params: { id: order.id },
+          headers: { 'if-match': `"${order.version}"` },
+        }),
+        reply: makeReply().reply,
+      });
+      return completeSalesOrder({
+        database: test.database,
+        request: makeRequest({
+          principal: salesPrincipal,
+          params: { id: order.id },
+          headers: { 'if-match': `"${shipped.version}"` },
+        }),
+        reply: makeReply().reply,
+      });
     }
     return order;
+  }
+
+  async function createOrder(status: '已完成' | '进行中' = '已完成'): Promise<SalesOrder> {
+    return createOrderWithLines([{ batchIds: [BATCH_ID], qty: '2' }], status);
+  }
+
+  async function insertBatch(id: string, batchNo: string, inboundQty = '1000') {
+    await test.database.query(
+      `INSERT INTO inventory_batch
+         (id, tenant_id, company_id, product_id, batch_no, locked_unit_cost,
+          inbound_qty, referenced_qty, in_transit_qty, pending_execution_qty, custodian_id)
+       VALUES ($1, $2, $3, $4, $5, '10', $6, '0', '0', '0', $7)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        id,
+        DEMO_IDS.tenantId,
+        DEMO_IDS.companyId,
+        PRODUCT_ID,
+        batchNo,
+        inboundQty,
+        DEMO_IDS.ownerEmployeeId,
+      ],
+    );
   }
 
   async function createReturn(
@@ -211,7 +267,17 @@ describe('sales R 客户退货用例（PGlite + seed 演示租户）', () => {
   beforeAll(async () => {
     test = await createTestDatabase();
     await seed(test.database);
-    registerServices(inventoryServices);
+    registerServices({
+      ...inventoryServices,
+      settlementDraft: {
+        createDraft: async () => ({
+          id: '01900000-0000-7000-8000-0000000061a1',
+          orderNo: 'C-RETURN-TEST-0001',
+          version: 1,
+          auditId: '01900000-0000-7000-8000-0000000061a2',
+        }),
+      },
+    });
     await test.database.query(
       `INSERT INTO company (id, tenant_id, name, code, level, status)
        VALUES ($1, $2, '退货二司', '0002', 1, '启用')
@@ -650,6 +716,327 @@ describe('sales R 客户退货用例（PGlite + seed 演示租户）', () => {
       }),
       'VALIDATION_FAILED',
     );
+  });
+
+  it('按批次核验实际出库：同商品 A/B 各售 5，不能只退 A 10；完成回库与流水一致', async () => {
+    const batchA = '01900000-0000-7000-8000-000000006201';
+    const batchB = '01900000-0000-7000-8000-000000006202';
+    await insertBatch(batchA, 'RETURN-AB-A');
+    await insertBatch(batchB, 'RETURN-AB-B');
+    const order = await createOrderWithLines([
+      { batchIds: [batchA, batchB], qty: '10' },
+    ]);
+    const outbound = await test.database.query<{ batch_id: string; delta: string }>(
+      `SELECT batch_id::text AS batch_id, trim_scale(delta) AS delta
+         FROM inventory_flow
+        WHERE source_doc_type = 'E' AND source_doc_id = $1::uuid
+        ORDER BY batch_id`,
+      [order.id],
+    );
+    expect(
+      Object.fromEntries(outbound.rows.map((row) => [row.batch_id, row.delta])),
+    ).toEqual({ [batchA]: '-5', [batchB]: '-5' });
+
+    const beforeStock = await test.database.query<{ id: string; inbound_qty: string }>(
+      `SELECT id::text AS id, trim_scale(inbound_qty) AS inbound_qty
+         FROM inventory_batch WHERE id IN ($1::uuid, $2::uuid) ORDER BY id`,
+      [batchA, batchB],
+    );
+    const beforeFlows = await test.database.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM inventory_flow
+        WHERE source_doc_type = 'R' AND source_doc_id = $1::uuid`,
+      [order.id],
+    );
+
+    const rejected = await createReturn(order.id, {
+      lines: [{ productId: PRODUCT_ID, batchIds: [batchA], qty: '10', unitPrice: '15', amount: '150' }],
+      refundAmount: '150',
+    }).catch((caught: unknown) => caught);
+    expect(rejected).toBeInstanceOf(AppError);
+    expect(rejected).toMatchObject({
+      code: 'VALIDATION_FAILED',
+      details: {
+        originalSalesOrderId: order.id,
+        batchId: batchA,
+        soldQty: '5',
+        returnedQty: '0',
+        requestedQty: '10',
+      },
+    });
+    const noRows = await test.database.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM customer_return
+        WHERE original_sales_order_id = $1::uuid`,
+      [order.id],
+    );
+    expect(noRows.rows[0]?.count).toBe('0');
+    expect(await test.database.query(
+      `SELECT id::text AS id, trim_scale(inbound_qty) AS inbound_qty
+         FROM inventory_batch WHERE id IN ($1::uuid, $2::uuid) ORDER BY id`,
+      [batchA, batchB],
+    )).toEqual(beforeStock);
+
+    const returnA = (await createReturn(order.id, {
+      lines: [{ productId: PRODUCT_ID, batchIds: [batchA], qty: '5', unitPrice: '15', amount: '75' }],
+      refundAmount: '75',
+    })).customerReturn;
+    const returnB = (await createReturn(order.id, {
+      lines: [{ productId: PRODUCT_ID, batchIds: [batchB], qty: '5', unitPrice: '15', amount: '75' }],
+      refundAmount: '75',
+    })).customerReturn;
+    await expectAppError(
+      createReturn(order.id, {
+        lines: [{ productId: PRODUCT_ID, batchIds: [batchA], qty: '0.000001', unitPrice: '15', amount: '0.000015' }],
+        refundAmount: '0.000015',
+      }),
+      'VALIDATION_FAILED',
+    );
+
+    await finish(returnA.id);
+    await finish(returnB.id);
+    const afterStock = await test.database.query<{ id: string; inbound_qty: string }>(
+      `SELECT id::text AS id, trim_scale(inbound_qty) AS inbound_qty
+         FROM inventory_batch WHERE id IN ($1::uuid, $2::uuid) ORDER BY id`,
+      [batchA, batchB],
+    );
+    expect(afterStock.rows).toEqual(
+      beforeStock.rows.map((row) => ({
+        id: row.id,
+        inbound_qty: String(Number(row.inbound_qty) + 5),
+      })),
+    );
+    const rFlows = await test.database.query<{ batch_id: string; delta: string }>(
+      `SELECT batch_id::text AS batch_id, trim_scale(delta) AS delta
+         FROM inventory_flow
+        WHERE source_doc_type = 'R' AND source_doc_id = ANY($1::uuid[])
+        ORDER BY batch_id`,
+      [[returnA.id, returnB.id]],
+    );
+    expect(
+      Object.fromEntries(rFlows.rows.map((row) => [row.batch_id, row.delta])),
+    ).toEqual({ [batchA]: '5', [batchB]: '5' });
+    expect(
+      (await test.database.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM inventory_flow
+          WHERE source_doc_type = 'R' AND source_doc_id = $1::uuid`,
+        [order.id],
+      )).rows[0]?.count,
+    ).toBe(beforeFlows.rows[0]?.count);
+  });
+
+  it('多行多次退货、取消释放与异常整单无副作用', async () => {
+    const batchA = '01900000-0000-7000-8000-000000006203';
+    const batchB = '01900000-0000-7000-8000-000000006204';
+    await insertBatch(batchA, 'RETURN-MULTI-A');
+    await insertBatch(batchB, 'RETURN-MULTI-B');
+    const order = await createOrderWithLines([
+      { batchIds: [batchA], qty: '5' },
+      { batchIds: [batchB], qty: '5' },
+    ]);
+
+    const first = (await createReturn(order.id, {
+      lines: [
+        { productId: PRODUCT_ID, batchIds: [batchA], qty: '2', unitPrice: '15', amount: '30' },
+        { productId: PRODUCT_ID, batchIds: [batchB], qty: '1', unitPrice: '15', amount: '15' },
+      ],
+      refundAmount: '45',
+    })).customerReturn;
+    const second = (await createReturn(order.id, {
+      lines: [
+        { productId: PRODUCT_ID, batchIds: [batchA, batchB], qty: '6', unitPrice: '15', amount: '90' },
+      ],
+      refundAmount: '90',
+    })).customerReturn;
+
+    const beforeCounts = await test.database.query<{
+      returns: string;
+      lines: string;
+      batches: string;
+      flows: string;
+    }>(
+      `SELECT (SELECT count(*)::text FROM customer_return WHERE original_sales_order_id = $1::uuid) AS returns,
+              (SELECT count(*)::text FROM customer_return_line rl
+                 JOIN customer_return r ON r.id = rl.return_id
+                WHERE r.original_sales_order_id = $1::uuid) AS lines,
+              (SELECT count(*)::text FROM customer_return_line_batch b
+                 JOIN customer_return r ON r.id = b.return_id
+                WHERE r.original_sales_order_id = $1::uuid) AS batches,
+              (SELECT count(*)::text FROM inventory_flow WHERE source_doc_id = $1::uuid) AS flows`,
+      [order.id],
+    );
+    const beforeStock = await test.database.query(
+      `SELECT id::text AS id, trim_scale(inbound_qty) AS inbound_qty
+         FROM inventory_batch WHERE id IN ($1::uuid, $2::uuid) ORDER BY id`,
+      [batchA, batchB],
+    );
+    // 第二张 R 单占用 A3/B3 后累计 A5/B4；这次 B 0.5 合法、A 0.5 超量，整单拒绝且无副作用。
+    const error = await createReturn(order.id, {
+      lines: [
+        { productId: PRODUCT_ID, batchIds: [batchB], qty: '0.5', unitPrice: '15', amount: '7.5' },
+        { productId: PRODUCT_ID, batchIds: [batchA], qty: '0.5', unitPrice: '15', amount: '7.5' },
+      ],
+      refundAmount: '15',
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AppError);
+    expect(error).toMatchObject({ code: 'VALIDATION_FAILED', details: { batchId: batchA } });
+    expect(await test.database.query(
+      `SELECT (SELECT count(*)::text FROM customer_return WHERE original_sales_order_id = $1::uuid) AS returns,
+              (SELECT count(*)::text FROM customer_return_line rl
+                 JOIN customer_return r ON r.id = rl.return_id
+                WHERE r.original_sales_order_id = $1::uuid) AS lines,
+              (SELECT count(*)::text FROM customer_return_line_batch b
+                 JOIN customer_return r ON r.id = b.return_id
+                WHERE r.original_sales_order_id = $1::uuid) AS batches,
+              (SELECT count(*)::text FROM inventory_flow WHERE source_doc_id = $1::uuid) AS flows`,
+      [order.id],
+    )).toEqual(beforeCounts);
+    expect(await test.database.query(
+      `SELECT id::text AS id, trim_scale(inbound_qty) AS inbound_qty
+         FROM inventory_batch WHERE id IN ($1::uuid, $2::uuid) ORDER BY id`,
+      [batchA, batchB],
+    )).toEqual(beforeStock);
+
+    // 取消第二张 R 单释放 A3/B3，随后 A/B 各 2.5 可以成功。
+    await test.database.query(
+      `UPDATE customer_return SET status = '已取消', version = version + 1 WHERE id = $1::uuid`,
+      [second.id],
+    );
+    const released = await createReturn(order.id, {
+      lines: [
+        { productId: PRODUCT_ID, batchIds: [batchA], qty: '2.5', unitPrice: '15', amount: '37.5' },
+        { productId: PRODUCT_ID, batchIds: [batchB], qty: '2.5', unitPrice: '15', amount: '37.5' },
+      ],
+      refundAmount: '75',
+    });
+    expect(released.customerReturn.lines).toHaveLength(2);
+    expect(first.status).toBe('进行中');
+  });
+
+  it('小数余数按 D72 末尾批次承接，逐批可退量一致', async () => {
+    const batchA = '01900000-0000-7000-8000-000000006205';
+    const batchB = '01900000-0000-7000-8000-000000006206';
+    const batchC = '01900000-0000-7000-8000-000000006207';
+    await insertBatch(batchA, 'RETURN-DEC-A');
+    await insertBatch(batchB, 'RETURN-DEC-B');
+    await insertBatch(batchC, 'RETURN-DEC-C');
+    const order = await createOrderWithLines([
+      { batchIds: [batchA, batchB, batchC], qty: '1' },
+    ]);
+    const outbound = await test.database.query<{ batch_id: string; delta: string }>(
+      `SELECT batch_id::text AS batch_id, trim_scale(delta) AS delta
+         FROM inventory_flow
+        WHERE source_doc_type = 'E' AND source_doc_id = $1::uuid
+        ORDER BY batch_id`,
+      [order.id],
+    );
+    expect(
+      Object.fromEntries(outbound.rows.map((row) => [row.batch_id, row.delta])),
+    ).toEqual({ [batchA]: '-0.333333', [batchB]: '-0.333333', [batchC]: '-0.333334' });
+
+    // 0.666667 按 [A,B] 均分 => A 0.333333、B 0.333334；B 超出实际出库 0.333333。
+    await expectAppError(
+      createReturn(order.id, {
+        lines: [{ productId: PRODUCT_ID, batchIds: [batchA, batchB], qty: '0.666667', unitPrice: '15', amount: '10.000005' }],
+        refundAmount: '10.000005',
+      }),
+      'VALIDATION_FAILED',
+    );
+    await createReturn(order.id, {
+      lines: [{ productId: PRODUCT_ID, batchIds: [batchA, batchB], qty: '0.666666', unitPrice: '15', amount: '9.99999' }],
+      refundAmount: '9.99999',
+    });
+    await createReturn(order.id, {
+      lines: [{ productId: PRODUCT_ID, batchIds: [batchC], qty: '0.333334', unitPrice: '15', amount: '5.00001' }],
+      refundAmount: '5.00001',
+    });
+    await expectAppError(
+      createReturn(order.id, {
+        lines: [{ productId: PRODUCT_ID, batchIds: [batchC], qty: '0.000001', unitPrice: '15', amount: '0.000015' }],
+        refundAmount: '0.000015',
+      }),
+      'VALIDATION_FAILED',
+    );
+  });
+
+  it('历史已完成单缺少 E 出库流水时拒绝退货，不自动补账或改历史', async () => {
+    const { reply } = makeReply();
+    const order = await createSalesOrder({
+      database: test.database,
+      request: makeRequest({
+        principal: principal({ scope: SALES_SCOPE }),
+        body: {
+          companyId: DEMO_IDS.companyId,
+          customerId: CUSTOMER_ID,
+          handlerId: DEMO_IDS.ownerEmployeeId,
+          lines: [
+            {
+              productId: PRODUCT_ID,
+              batchIds: [BATCH_ID],
+              qty: '2',
+              unitPrice: '15',
+              amount: '30',
+            },
+          ],
+          fees: [],
+        },
+      }),
+      reply,
+    });
+    await test.database.query(
+      `UPDATE sales_order SET status = '已完成' WHERE id = $1::uuid`,
+      [order.id],
+    );
+    const stockBefore = await test.database.query<{ id: string; inbound_qty: string }>(
+      `SELECT id::text AS id, trim_scale(inbound_qty) AS inbound_qty
+         FROM inventory_batch WHERE id = $1::uuid`,
+      [BATCH_ID],
+    );
+    const flowBefore = await test.database.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM inventory_flow WHERE source_doc_id = $1::uuid`,
+      [order.id],
+    );
+    const error = await createReturn(order.id).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AppError);
+    expect(error).toMatchObject({
+      code: 'VALIDATION_FAILED',
+      details: { originalSalesOrderId: order.id, batchId: BATCH_ID, soldQty: '0' },
+    });
+    expect(await test.database.query(
+      `SELECT count(*)::text AS count FROM customer_return WHERE original_sales_order_id = $1::uuid`,
+      [order.id],
+    )).toMatchObject({ rows: [{ count: '0' }] });
+    expect(await test.database.query(
+      `SELECT count(*)::text AS count FROM inventory_flow WHERE source_doc_id = $1::uuid`,
+      [order.id],
+    )).toEqual(flowBefore);
+    expect(await test.database.query(
+      `SELECT id::text AS id, trim_scale(inbound_qty) AS inbound_qty
+         FROM inventory_batch WHERE id = $1::uuid`,
+      [BATCH_ID],
+    )).toEqual(stockBefore);
+    const orderRow = await test.database.query<{ status: string; version: number }>(
+      `SELECT status, version FROM sales_order WHERE id = $1::uuid`,
+      [order.id],
+    );
+    expect(orderRow.rows[0]).toEqual({ status: '已完成', version: order.version });
+  });
+
+  it('仅退款带明细完成不回库且不生成 R 流水', async () => {
+    const order = await createOrder();
+    const { customerReturn } = await createReturn(order.id, {
+      returnType: '仅退款',
+      onlyRefundKind: '减成交额',
+      lines: [
+        { productId: PRODUCT_ID, batchIds: [BATCH_ID], qty: '1', unitPrice: '15', amount: '15' },
+      ],
+      refundAmount: '15',
+    });
+    const stockBefore = await stock();
+    expect(await finish(customerReturn.id)).toMatchObject({ status: '已完成', version: 2 });
+    expect(await stock()).toEqual(stockBefore);
+    expect((await test.database.query(
+      `SELECT id FROM inventory_flow WHERE source_doc_id = $1::uuid`,
+      [customerReturn.id],
+    )).rows).toEqual([]);
   });
 
 });

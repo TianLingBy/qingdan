@@ -3,6 +3,7 @@ import { ApiClient } from '../../api/client';
 import {
   buildCustomerDraft,
   createSalesApi,
+  feeAmountOf,
   lineAmountOf,
   orderTotalOf,
   receiptAmountText,
@@ -198,9 +199,28 @@ describe('金额与合计口径（D54 / D79）', () => {
     ).toBe('0');
   });
 
-  it('费用金额手填优先于自动计算（负数也如实返回，由校验去拦 D39）', () => {
-    const total = orderTotalOf([], [{ feeName: '折扣', qty: '1', unitPrice: '100', amount: '-50', remark: '' }]);
-    expect(total).toBe('-50');
+  it('费用金额恒按数量 × 单价计算，手填 amount 不参与（与后端落库同口径）', () => {
+    const fee = { feeName: '运费', qty: '2', unitPrice: '10', amount: '15', remark: '' };
+    // 2 × 10 手填 15：预览 / 合计都必须是 20
+    expect(feeAmountOf(fee)).toBe('20');
+    expect(orderTotalOf([], [fee])).toBe('20');
+    // 改数量立即按新值重算
+    expect(feeAmountOf({ ...fee, qty: '3' })).toBe('30');
+    expect(orderTotalOf([], [{ ...fee, qty: '3' }])).toBe('30');
+    // 手填负数 / 垃圾文本不参与金额，也绕不过数量 × 单价
+    expect(feeAmountOf({ ...fee, amount: '-50' })).toBe('20');
+    expect(orderTotalOf([], [{ ...fee, amount: '-50' }])).toBe('20');
+    // 数量或单价非法按 0（不产生 NaN）
+    expect(feeAmountOf({ ...fee, qty: 'abc' })).toBe('0');
+    expect(feeAmountOf({ ...fee, unitPrice: '-1' })).toBe('0');
+  });
+
+  it('单据合计含费用计算值：商品 125 + 费用 2×10 = 145（不是按手填 15 算的 140）', () => {
+    const total = orderTotalOf(
+      [{ productId: 'p', batchIds: ['b'], qty: '10', unitPrice: '12.5' }],
+      [{ feeName: '运费', qty: '2', unitPrice: '10', amount: '15', remark: '' }],
+    );
+    expect(total).toBe('145');
   });
 
   it('无看价时金额全为 null，合计是 null 而不是 0（D79 不用 0 顶替）', () => {
@@ -258,10 +278,25 @@ describe('开单前校验', () => {
     );
   });
 
-  it('D39：E 单费用行金额必须 ≥ 0', () => {
+  it('D39：费用金额按数量 × 单价（非负），负数数量 / 单价被拒，旧手填 amount 不拦也不放行', () => {
+    // 数量 / 单价为负 → 拒（即使旧手填 amount 填了正数，也不能放行）
     expect(
-      validateDraft('cu1', [validLine], [{ ...validFee, amount: '-50' }]),
-    ).toContain('第 1 行费用：金额必须是非负数字（D39：E 单费用行不可为负）');
+      validateDraft('cu1', [validLine], [{ ...validFee, qty: '-1', amount: '100' }]),
+    ).toContain('第 1 行费用：数量必须是非负数字');
+    expect(
+      validateDraft('cu1', [validLine], [{ ...validFee, unitPrice: '-1', amount: '100' }]),
+    ).toContain('第 1 行费用：单价必须是非负数字');
+    // 2×10 计算为 20 合法；旧手填 amount 的负数 / 非数字文本不再参与校验
+    expect(
+      validateDraft('cu1', [validLine], [{ ...validFee, qty: '2', unitPrice: '10', amount: '15' }]),
+    ).toHaveLength(0);
+    expect(
+      validateDraft('cu1', [validLine], [{ ...validFee, qty: '2', unitPrice: '10', amount: '-50' }]),
+    ).toHaveLength(0);
+    expect(
+      validateDraft('cu1', [validLine], [{ ...validFee, qty: '2', unitPrice: '10', amount: 'abc' }]),
+    ).toHaveLength(0);
+    expect(feeAmountOf({ ...validFee, qty: '2', unitPrice: '10', amount: '15' })).toBe('20');
   });
 
   it('合法单据零报错（费用选填，一条都不填也能开）', () => {

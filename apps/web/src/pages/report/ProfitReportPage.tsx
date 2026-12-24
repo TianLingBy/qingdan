@@ -115,6 +115,22 @@ function settledCountOf(row: ReportMonthRow): number {
 }
 
 /**
+ * 这一行有没有报表数据 —— 决定期间是不是空态。
+ *
+ * 不能只看 `settledOrderCount > 0`：没有结算单的月份仍可能有 B 单全损耗
+ * （后端会回 gross `0` / loss `30` / net `-30` / count `0`），那是真实数据不是空期间。
+ * 金额为 `null`（脱敏 / 字段缺失）时同样不能当空，也不能当 0。
+ */
+function rowHasReportData(row: ReportMonthRow): boolean {
+  const report = row.report;
+  if (report === null) return false;
+  if (report.settledOrderCount > 0) return true;
+  const amounts = [report.grossProfit, report.fullLossAmount, report.netProfit];
+  if (amounts.some((value) => value === null)) return true;
+  return amounts.some((value) => value !== null && compareDecimal(value, '0') !== 0);
+}
+
+/**
  * 顶栏选中的公司要不要采用：**只认授权集里有的**。
  *
  * sessionStorage 里可能留着上一会话 / 别人的公司 id（`qingdan.activeCompanyId`），
@@ -166,18 +182,22 @@ export function ProfitReportView({
   /*
   2026-12-02 验收打回的第二条：`settledOrderCount` 全是 0 时，页面照样给每个月画一行
   「已结算」—— 那是把「这个月一张结算单都没有」说成了「这个月已结算、毛利 ¥0」。
-  现在只认**该月实际结算单数**：0 张的月份进「无结算」、金额画「—」，
-  并且整个期间一张都没有时，走面板页空态（不是六行假数据）。
+  现在只认**该月实际结算单数**：0 张的月份进「无结算」、金额画「—」；
+  但 0 张单的月份仍可能带全损耗（纯损耗月），空态判定在页面层按「有没有报表数据」算，
+  只有整段期间 0 单且全损耗为 0 时才走空态（不是六行假数据）。
   */
   const settledRows = rows.filter((row) => settledCountOf(row) > 0);
   const settledCount = settledRows.reduce((sum, row) => sum + settledCountOf(row), 0);
 
   // 序列按月份升序传入（柱状图从左到右是时间），表格照稿子**倒序**（最新月在上）。
-  // KPI 只统计**有结算单**的月份：没有单的月份参与平均/合计只会稀释真实口径。
+  // 毛利合计 / 负毛利月份 / 最好月份仍只看**有结算单**的月份（排名口径不变）。
+  // 全损耗与净毛利必须把无结算单的纯损耗月也算进来：只看 settledRows 会把
+  // 「0 张 C 单 + 全损耗 30」这个月的 −30 丢掉。任一行 report/金额为 null 时
+  // sumOrNull 整列回 null，不做部分求和、不编 0。
   const gross = settledRows.map((row) => row.report?.grossProfit ?? null);
   const totalGross = sumOrNull(gross);
-  const totalNet = sumOrNull(settledRows.map((row) => row.report?.netProfit ?? null));
-  const totalLoss = sumOrNull(settledRows.map((row) => row.report?.fullLossAmount ?? null));
+  const totalNet = sumOrNull(rows.map((row) => row.report?.netProfit ?? null));
+  const totalLoss = sumOrNull(rows.map((row) => row.report?.fullLossAmount ?? null));
   const negatives = gross.filter((value) => value !== null && isNegativeDecimal(value)).length;
 
   /** 最好 / 最差月份只比较非空金额；全脱敏时两者都是 `null`。 */
@@ -395,14 +415,15 @@ export function ProfitReportPage() {
     report: reports[index]?.data ?? null,
   }));
 
-  // 一张结算单都没有的期间 = 空态，不是「六行已结算 ¥0」（2026-12-02 打回的第二条）。
-  const settledTotal = rows.reduce((sum, row) => sum + settledCountOf(row), 0);
+  // 空态不能只看结算单数：0 张 C 单的月份仍可能有全损耗（纯损耗月），那也是数据；
+  // 金额为 null（脱敏/缺字段）同样不算空。
+  const hasData = rows.some(rowHasReportData);
 
   const state = resolveListState({
     isPending: canViewPrice && reports.some((query) => query.isPending),
     hasError: reports.some((query) => query.isError),
-    // 无看价权限时不取数，settledTotal 恒为 0 —— 那时该显示脱敏卡，不能当空态。
-    isEmpty: canViewPrice && settledTotal === 0,
+    // 无看价权限时不取数，hasData 恒为 false —— 那时该显示脱敏卡，不能当空态。
+    isEmpty: canViewPrice && !hasData,
   });
 
   const firstError = reports.find((query) => query.isError)?.error ?? null;

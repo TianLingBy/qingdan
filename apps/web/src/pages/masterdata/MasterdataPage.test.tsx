@@ -11,7 +11,11 @@ import {
   ProductsPage,
   ProcessorQuotes,
   SuppliersPage,
+  applyDefaultCompanyId,
+  defaultCreateCompanyId,
   deleteErrorText,
+  footerCountText,
+  formFromItem,
   mergeUpdatedDetail,
 } from './MasterdataPage';
 import { masterdataQueryKeys } from './masterdata-api';
@@ -44,6 +48,93 @@ const CUSTOMER: Customer = {
   createdAt: PRODUCT.createdAt,
   updatedAt: PRODUCT.updatedAt,
 };
+
+const COMPANY_A = '00000000-0000-4000-8000-000000000001';
+const COMPANY_B = '00000000-0000-4000-8000-000000000002';
+
+describe('主数据筛选默认公司、编辑归属与页脚条数（⑪）', () => {
+  it('筛选公司 B 时新建默认跟随 B；筛选全部公司时默认 companyIds[0]', () => {
+    expect(defaultCreateCompanyId(COMPANY_B, [COMPANY_A, COMPANY_B])).toBe(COMPANY_B);
+    expect(defaultCreateCompanyId('', [COMPANY_A, COMPANY_B])).toBe(COMPANY_A);
+    // 筛选值不在账号可用公司里 / companyIds 尚未加载：退回第一个或空串
+    expect(defaultCreateCompanyId('other', [COMPANY_A, COMPANY_B])).toBe(COMPANY_A);
+    expect(defaultCreateCompanyId(COMPANY_B, [])).toBe('');
+
+    const emptyForm = { ...formFromItem(PRODUCT, 'products'), companyId: '' };
+    expect(applyDefaultCompanyId(emptyForm, null, COMPANY_B, [COMPANY_A, COMPANY_B]).companyId).toBe(
+      COMPANY_B,
+    );
+    expect(applyDefaultCompanyId(emptyForm, null, '', [COMPANY_A, COMPANY_B]).companyId).toBe(
+      COMPANY_A,
+    );
+  });
+
+  it('用户手动选过公司 / 异步加载 companyIds 时不覆盖显式选择', () => {
+    const explicit = { ...formFromItem(PRODUCT, 'products'), companyId: COMPANY_B };
+    expect(applyDefaultCompanyId(explicit, null, '', [COMPANY_A, COMPANY_B])).toBe(explicit);
+    // companyIds 为空时暂不回填；加载完成且有筛选时补成筛选公司
+    const emptyForm = { ...formFromItem(PRODUCT, 'products'), companyId: '' };
+    expect(applyDefaultCompanyId(emptyForm, null, COMPANY_B, [])).toBe(emptyForm);
+    expect(applyDefaultCompanyId(emptyForm, null, COMPANY_B, [COMPANY_A, COMPANY_B]).companyId).toBe(
+      COMPANY_B,
+    );
+  });
+
+  it('编辑已有档案时保留档案自己的 companyId，不被筛选公司默认值覆盖', () => {
+    const itemOfB: Product = { ...PRODUCT, companyId: COMPANY_B };
+    const form = formFromItem(itemOfB, 'products');
+    expect(form.companyId).toBe(COMPANY_B);
+
+    // 列表筛选公司 A（或全部公司），编辑公司 B 的档案：companyId 不变
+    expect(applyDefaultCompanyId(form, itemOfB, COMPANY_A, [COMPANY_A, COMPANY_B]).companyId).toBe(
+      COMPANY_B,
+    );
+    expect(applyDefaultCompanyId(form, itemOfB, '', [COMPANY_A, COMPANY_B]).companyId).toBe(
+      COMPANY_B,
+    );
+    // 即使编辑表单里 companyId 为空，编辑态也不回填默认公司
+    expect(
+      applyDefaultCompanyId(
+        { ...form, companyId: '' },
+        itemOfB,
+        COMPANY_A,
+        [COMPANY_A, COMPANY_B],
+      ).companyId,
+    ).toBe('');
+  });
+
+  it('页脚：首页且无下一页写「共 N 条」；中间页与末页（pageIndex>0）写「本页 N 条」', () => {
+    expect(footerCountText(0, null, 3)).toBe('共 3 条');
+    expect(footerCountText(1, null, 7)).toBe('本页 7 条');
+    expect(footerCountText(0, 'cursor-2', 50)).toBe('本页 50 条');
+    expect(footerCountText(2, 'cursor-3', 50)).toBe('本页 50 条');
+  });
+
+  it('单页渲染页脚写「共 N 条」，不是「本页 N 条」', () => {
+    const client = createQueryClient();
+    client.setQueryData(masterdataQueryKeys.me, {
+      employeeId: 'e1',
+      tenantId: 't1',
+      displayName: '测试员工',
+      companyIds: [PRODUCT.companyId],
+      scope: [{ domain: 'product', actions: ['read'] }],
+    });
+    client.setQueryData(
+      masterdataQueryKeys.list('products', {
+        keyword: undefined,
+        cursor: null,
+      }),
+      { items: [PRODUCT], nextCursor: null },
+    );
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <ProductsPage />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('共 1 条 · 点击行查看详情与关联批次');
+    expect(html).not.toContain('本页 1 条');
+  });
+});
 
 describe('商品资料页', () => {
   it('使用真实列表数据渲染，无看价权限时显示占位', () => {
