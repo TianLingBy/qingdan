@@ -16,6 +16,7 @@ import type {
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import type { PageResult } from '../masterdata/masterdata-api';
+import { Button, Chip, Search } from '../../ui';
 import {
   batchOptionLabel,
   idLabel,
@@ -193,30 +194,19 @@ export function CandidateControls({
 }: CandidateControlsProps) {
   return (
     <div className="candidate-tools">
-      <input
+      <Search
         value={keyword}
-        onChange={(event) => onKeywordChange(event.target.value)}
+        onChange={onKeywordChange}
         placeholder={placeholder}
-        aria-label={ariaLabel}
-        className="search"
+        label={ariaLabel}
       />
-      <button
-        type="button"
-        onClick={onPrev}
-        disabled={!hasPrev}
-        className="btn btn-row"
-      >
+      <Button onClick={onPrev} disabled={!hasPrev}>
         上一页
-      </button>
+      </Button>
       <span className="detail-why">第 {pageIndex + 1} 页</span>
-      <button
-        type="button"
-        onClick={onNext}
-        disabled={!hasNext}
-        className="btn btn-row"
-      >
+      <Button onClick={onNext} disabled={!hasNext}>
         下一页
-      </button>
+      </Button>
       {state === 'loading' ? <span role="status">{loadingText}</span> : null}
       {state === 'error' ? <span className="alert alert-bad alert-sm">加载失败</span> : null}
       {state === 'empty' ? <span className="chip-none">{emptyText}</span> : null}
@@ -308,28 +298,22 @@ export function ReturnLineBatchPicker({
             {options.map((batch) => {
               const checked = selectedIds.includes(batch.id);
               return (
-                <button
+                <Chip
                   key={batch.id}
-                  type="button"
+                  on={checked}
                   onClick={() => onToggle(batch.id)}
-                  className={checked ? 'chip on' : 'chip'}
                 >
                   {batchOptionLabel(batch)}
-                </button>
+                </Chip>
               );
             })}
             {selectedIds.map((id) => {
               if (options.some((batch) => batch.id === id)) return null;
               const known = batches.known.get(id);
               return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => onToggle(id)}
-                  className="chip on"
-                >
+                <Chip key={id} on onClick={() => onToggle(id)}>
                   {known ? batchOptionLabel(known) : idLabel(id)}
-                </button>
+                </Chip>
               );
             })}
           </>

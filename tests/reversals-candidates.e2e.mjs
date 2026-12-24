@@ -112,7 +112,8 @@ await context.route('**/api/**', async (route) => {
 });
 
 const page = await context.newPage();
-const candidateBox = (label) => page.getByLabel(label).locator('..');
+const candidateBox = (label) =>
+  page.locator('.candidate-tools').filter({ has: page.getByLabel(label) });
 
 async function nextPage(label, targetPage) {
   const box = candidateBox(label);
