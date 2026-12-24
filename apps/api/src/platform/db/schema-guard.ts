@@ -116,6 +116,13 @@ export const REQUIRED_MIGRATIONS: readonly string[] = [
   // P1-02：拆批收货依赖 inventory_batch.split_from_batch_id / split_order_id，
   // 到货确认写拆批批次、追溯查询都依赖这两列；缺列时业务路径直接 500，必须启动期拦住。
   '20261210000200_inventory_batch_split.sql',
+  // 员工内测密码登录：代码直接读写 employee_password / password_login_attempt；
+  // 缺表时密码登录与改密会 500，必须启动期拦住。
+  '20261223120000_employee_password_pilot.sql',
+  // 受控同号双身份：新触发器与双身份授权表是跨域手机号判断的硬依赖；缺迁移会直接 500/约束失效。
+  '20261224000100_developer_dual_identity.sql',
+  // 开发者内测密码登录：代码直接读写 admin_password / admin_password_login_attempt。
+  '20261224000200_developer_password_pilot.sql',
 ];
 
 export class SchemaOutOfDateError extends Error {

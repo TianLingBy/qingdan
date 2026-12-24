@@ -96,6 +96,9 @@ await context.route('**/api/**', async (route) => {
   }
   const json = (status, body) =>
     route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  if (url.pathname === '/api/v1/developer/auth/login-options' && request.method() === 'GET') {
+    return json(200, { passwordLoginEnabled: false });
+  }
   if (url.pathname === '/api/v1/developer/auth/code' && request.method() === 'POST') {
     assert.deepEqual(JSON.parse(request.postData() ?? '{}'), { phone: '18900000001' });
     return json(200, { sent: true });
@@ -164,6 +167,7 @@ try {
   await page.getByRole('button', { name: '去开发者登录' }).click();
   await page.waitForURL('**/developer/login');
   await page.getByRole('heading', { name: '开发者登录' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '使用内测密码登录' }).count(), 0, '默认关闭时不得出现密码入口');
 
   // 2) 发码 → 输码 → 登录 → 目录（不经过旧名册 mock）。
   await page.getByLabel('手机号').fill('18900000001');

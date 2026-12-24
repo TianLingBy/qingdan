@@ -1,4 +1,9 @@
-import { BUSINESS_DOMAIN_KEYS, allowsScope, type ScopeMatrix } from '@qingdan/contracts';
+import {
+  BUSINESS_DOMAIN_KEYS,
+  DEVELOPER_ONLY_DOMAIN_KEYS,
+  allowsScope,
+  type ScopeMatrix,
+} from '@qingdan/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../testing/pglite.js';
 import { computeAuthz } from './service.js';
@@ -127,10 +132,24 @@ describe('权限判定（D15 / D50 / D52.1，三层合并 + token 交集）', ()
     const result = await computeAuthz(test.database, { employeeId: EMP_OWNER, tenantId: TENANT });
     expect(result).not.toBeNull();
     expect(result!.scope.map((entry) => entry.domain).sort()).toEqual([...BUSINESS_DOMAIN_KEYS].sort());
-    expect(result!.scope.map((entry) => entry.domain)).not.toContain('developer_customer_accounts');
+    for (const domain of DEVELOPER_ONLY_DOMAIN_KEYS) {
+      expect(result!.scope.map((entry) => entry.domain)).not.toContain(domain);
+    }
     for (const entry of result!.scope) {
       expect(entry.actions).toHaveLength(11);
     }
+  });
+
+  it('老板不可下调：个人覆盖行不能削减业务全权（D15 / F8）', async () => {
+    await test.database.query(
+      `INSERT INTO employee_permission_override (tenant_id, employee_id, domain, action, granted, operator_id)
+       VALUES ($1, $2, 'sales', 'create', false, $2)`,
+      [TENANT, EMP_OWNER],
+    );
+    const result = await computeAuthz(test.database, { employeeId: EMP_OWNER, tenantId: TENANT });
+    expect(result).not.toBeNull();
+    expect(allowsScope(result!.scope, 'sales', 'create')).toBe(true);
+    expect(result!.scope.map((entry) => entry.domain).sort()).toEqual([...BUSINESS_DOMAIN_KEYS].sort());
   });
 
   it('token scope 交集：只保留 scope 内动作，且不能放大员工权限', async () => {

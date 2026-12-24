@@ -14,6 +14,11 @@ import { mountRoutes, type RouteHandlerContext } from '../../platform/http/route
 import type { SmsSender } from '../../platform/sms/tencent.js';
 import { auditDeveloper, createAdminAccount, listAdminAccounts, setAdminAccountStatus } from './accounts.js';
 import { getAdminMe, loginAdmin, logoutAdmin, requireAdminScope, sendAdminCode } from './auth.js';
+import {
+  changeDeveloperPassword,
+  developerPasswordLogin,
+  developerPasswordLoginOptions,
+} from './password-auth.js';
 import { developerBusinessRead } from './business-read.js';
 import { createCustomerAccount } from './customer-create.js';
 import { renameCustomer, renameCustomerEmployee } from './customer-rename.js';
@@ -92,6 +97,8 @@ export function registerDeveloperRoutes(app: FastifyInstance, options: {config: 
     failureObjectTypes: {
       'api_integration.admin_auth.code': 'admin_login_code',
       'api_integration.admin_auth.login': 'admin_session',
+      'api_integration.admin_auth.password_login': 'admin_session',
+      'api_integration.admin_auth.password_change': 'admin_session',
       'api_integration.admin_auth.logout': 'admin_session',
       'api_integration.admin_account.list': 'admin_account',
       'api_integration.admin_account.create': 'admin_account',
@@ -113,6 +120,11 @@ export function registerDeveloperRoutes(app: FastifyInstance, options: {config: 
       ),
       'api_integration.admin_auth.code': ({ request, reply }) => sendAdminCode({ database, config, smsSender, request, reply }),
       'api_integration.admin_auth.login': ({ request, reply }) => loginAdmin({ database, config, request, reply }),
+      'api_integration.admin_auth.password_options': () => developerPasswordLoginOptions(config),
+      'api_integration.admin_auth.password_login': ({ request, reply }) =>
+        developerPasswordLogin({ database, config, request, reply }),
+      'api_integration.admin_auth.password_change': ({ request, reply }) =>
+        changeDeveloperPassword({ database, config, request, reply }),
       'api_integration.admin_auth.me': ({ request }) => getAdminMe({ database, request }),
       'api_integration.admin_auth.logout': ({ request, reply }) => logoutAdmin({ database, config, request, reply }),
       'api_integration.admin_account.list': async (ctx) => {

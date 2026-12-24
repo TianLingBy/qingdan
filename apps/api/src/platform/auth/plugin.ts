@@ -43,6 +43,8 @@ export const OPTIONAL_AUTH_PATHS: ReadonlySet<string> = new Set([
   '/api/v1/auth/code',
   '/api/v1/auth/login',
   '/api/v1/auth/logout',
+  '/api/v1/auth/password/login',
+  '/api/v1/auth/password/change',
 ]);
 
 const UNSAFE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);

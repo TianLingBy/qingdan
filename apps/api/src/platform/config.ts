@@ -39,6 +39,18 @@ const TRUST_PROXY = z.preprocess(
   z.union([z.boolean(), z.array(z.string().min(1))]).default(false),
 );
 
+/** 员工内测密码登录：独立开关，默认关闭；只认显式 true。 */
+const EMPLOYEE_PASSWORD_LOGIN_FLAG = z.preprocess(
+  (value) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim().toLowerCase();
+    if (trimmed === '' || trimmed === 'false' || trimmed === '0') return false;
+    if (trimmed === 'true' || trimmed === '1') return true;
+    return value;
+  },
+  z.boolean(),
+).default(false);
+
 export const EnvSchema = z.object({
   NODE_ENV: z.enum(NODE_ENVS).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -49,6 +61,10 @@ export const EnvSchema = z.object({
   LOG_LEVEL: z.enum(LOG_LEVELS).default('info'),
   /** 非生产环境的固定验证码（本地 / 测试免发短信）；production 只认短信下发的真实码。 */
   LOGIN_DEV_CODE: z.string().trim().min(1).default('000000'),
+  /** 员工内测密码登录独立开关：默认关闭，需显式开启。 */
+  EMPLOYEE_PASSWORD_LOGIN_ENABLED: EMPLOYEE_PASSWORD_LOGIN_FLAG,
+  /** 开发者后台内测密码登录独立开关：默认关闭，与员工开关分离。 */
+  DEVELOPER_PASSWORD_LOGIN_ENABLED: EMPLOYEE_PASSWORD_LOGIN_FLAG,
   /**
    * 验证码哈希 pepper（D59③）：只存 sha256(phone:code:pepper)，不存明文。
    * 默认值仅供本地/测试；上线前应通过环境变量覆盖（与短信密钥一起交接）。
@@ -125,6 +141,10 @@ export interface AppConfig {
   readonly developerTenantWriteDatabaseUrl: string | undefined;
   readonly logLevel: Env['LOG_LEVEL'];
   readonly loginDevCode: string;
+  /** 员工内测密码登录开关（默认关闭）：关闭时服务端禁用密码入口且前端隐藏。 */
+  readonly employeePasswordLoginEnabled: boolean;
+  /** 开发者内测密码登录开关（默认关闭、与员工开关独立）。 */
+  readonly developerPasswordLoginEnabled: boolean;
   /** 验证码哈希 pepper；生产必须显式配置（默认值只用于本地/测试）。 */
   readonly loginCodePepper: string;
   /** 验证码有效期（分钟）。 */
@@ -202,6 +222,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     developerTenantWriteDatabaseUrl: value.DEVELOPER_TENANT_WRITE_DATABASE_URL,
     logLevel: value.LOG_LEVEL,
     loginDevCode: value.LOGIN_DEV_CODE,
+    employeePasswordLoginEnabled: value.EMPLOYEE_PASSWORD_LOGIN_ENABLED,
+    developerPasswordLoginEnabled: value.DEVELOPER_PASSWORD_LOGIN_ENABLED,
     loginCodePepper: value.LOGIN_CODE_PEPPER,
     loginCodeTtlMinutes: value.LOGIN_CODE_TTL_MINUTES,
     sms: buildSmsConfig(value),
@@ -231,6 +253,8 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     developerTenantWriteDatabaseUrl: undefined,
     logLevel: 'silent',
     loginDevCode: '000000',
+    employeePasswordLoginEnabled: false,
+    developerPasswordLoginEnabled: false,
     loginCodePepper: 'test-pepper',
     loginCodeTtlMinutes: 5,
     sms: null,

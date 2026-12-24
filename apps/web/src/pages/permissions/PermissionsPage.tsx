@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Position } from '@qingdan/contracts';
 import { platformAdminApi } from '../../api/platform-admin';
 import { ApiError } from '../../api/client';
@@ -22,6 +22,21 @@ import { Actions, Alert, Button, LoadingState, PageHeader, Seg, StateBlock, Stat
  */
 
 type MatrixSelection = Readonly<Record<string, ReadonlySet<string>>>;
+
+interface SavePositionDraft {
+  readonly positionId: string;
+  readonly name: string;
+  readonly actions: readonly { domain: string; actions: string[] }[];
+  readonly version: number;
+  readonly draftRevision: number;
+}
+
+/** 开始编辑时绑定的目标与版本；后台列表刷新重排/更新版本也不得改写。 */
+interface DraftBase {
+  readonly positionId: string;
+  readonly name: string;
+  readonly version: number;
+}
 
 /**
  * 表头读屏连读文本。稿子把每列表头写成「动作词 + 换行 + 动作键」两行
@@ -50,10 +65,16 @@ function selectionFromPosition(position: Position): MatrixSelection {
   return map;
 }
 
-function actionsFromSelection(selection: MatrixSelection): { domain: string; actions: string[] }[] {
+/** 提交给岗位模板写接口的动作：过滤只读历史看价（D4 写契约禁 view_price）与空域。 */
+export function writableActionsFromSelection(
+  selection: MatrixSelection,
+): { domain: string; actions: string[] }[] {
   return Object.entries(selection)
-    .filter(([, actions]) => actions.size > 0)
-    .map(([domain, actions]) => ({ domain, actions: [...actions] }));
+    .map(([domain, actions]) => ({
+      domain,
+      actions: [...actions].filter((action) => action !== 'view_price').sort(),
+    }))
+    .filter((entry) => entry.actions.length > 0);
 }
 
 /** 岗位显示名：presetKey 映射成稿子里的「经理 / 销售 / 仓库岗」等；自定义岗位用 name。 */
@@ -88,34 +109,92 @@ export function PermissionsPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // 脏编辑（改了还没保存）；null = 没改过，直接显示岗位当前 actions。
   const [selection, setSelection] = useState<MatrixSelection | null>(null);
+  // 草稿开始编辑时绑定的目标岗位与版本；刷新列表后仍用这份快照保存，不用新 version 搭旧草稿。
+  const [draftBase, setDraftBase] = useState<DraftBase | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(selectedId);
+  selectedIdRef.current = selectedId;
+  const draftRevisionRef = useRef(0);
 
   const positions = listQuery.data?.items ?? [];
-  const selected = positions.find((p) => p.id === selectedId) ?? positions[0] ?? null;
-  const displaySelection = selection ?? (selected ? selectionFromPosition(selected) : {});
-  const dirty = selection !== null;
+  // selectedId 为空才默认展示第一个；用户已选中的岗位若刷新后不在列表，不能悄悄落到第一个岗位。
+  const selected =
+    selectedId === null
+      ? (positions[0] ?? null)
+      : (positions.find((p) => p.id === selectedId) ?? null);
+  const selectedMissing =
+    selectedId !== null && selected === null && !listQuery.isPending && !listQuery.isError;
+  const displaySelection = selected ? (selection ?? selectionFromPosition(selected)) : {};
+  const writableActions = writableActionsFromSelection(displaySelection);
+  const hasWritableActions = writableActions.length > 0;
+  const dirty = selection !== null && draftBase !== null && selected !== null;
+  const missingWritableActions = dirty && canUpdate && !hasWritableActions;
+
+  useEffect(() => {
+    if (selectedMissing && selection !== null) {
+      draftRevisionRef.current += 1;
+      setSelection(null);
+      setDraftBase(null);
+    }
+  }, [selectedMissing, selection]);
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['admin', 'positions'] });
 
   const updateMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (draft: SavePositionDraft) =>
       platformAdminApi.updatePosition(
-        selected!.id,
-        { name: selected!.name, actions: actionsFromSelection(displaySelection) },
-        selected!.version,
+        draft.positionId,
+        { name: draft.name, actions: [...draft.actions] },
+        draft.version,
       ),
-    onSuccess: () => {
-      setSelection(null);
+    onSuccess: (_saved, draft) => {
+      // 异步完成时核对目标岗位 + 草稿快照：A 慢响应不能清掉已切到 B 后新编辑的草稿。
+      if (
+        selectedIdRef.current === draft.positionId &&
+        draftRevisionRef.current === draft.draftRevision
+      ) {
+        draftRevisionRef.current += 1;
+        setSelection(null);
+        setDraftBase(null);
+        setNotice('岗位模板已保存，生效权限立即按新模板计算。');
+      } else {
+        setNotice(`岗位「${draft.name}」已保存，生效权限立即按新模板计算。`);
+      }
       setError(null);
-      setNotice('岗位模板已保存，生效权限立即按新模板计算。');
       void invalidate();
     },
-    onError: (e) => setError(describeError(e, '保存失败')),
+    onError: (e, draft) => {
+      if (e instanceof ApiError && e.status === 409) {
+        // 冲突时不得把旧草稿套到刷新后的新版本上；清掉当前同一草稿并明确提示重读最新后重编/重试。
+        if (
+          selectedIdRef.current === draft.positionId &&
+          draftRevisionRef.current === draft.draftRevision
+        ) {
+          draftRevisionRef.current += 1;
+          setSelection(null);
+          setDraftBase(null);
+        }
+        setError(
+          `岗位「${draft.name}」保存失败：版本冲突（别人已先改过），已拒绝用旧版本覆盖；正在重新读取最新模板，请核对后重新编辑并保存。`,
+        );
+        void invalidate();
+        return;
+      }
+      setError(describeError(e, `岗位「${draft.name}」保存失败`));
+    },
   });
 
   const toggle = (domain: string, action: string) => {
-    if (!canUpdate) return;
+    if (!canUpdate || action === 'view_price' || !selected) return;
+    // 首次编辑就把目标固定下来：默认首行/任意岗位都绑定具体 positionId 与开始编辑时的 version。
+    const base: DraftBase =
+      draftBase ?? { positionId: selected.id, name: selected.name, version: selected.version };
+    if (selectedIdRef.current !== base.positionId) {
+      selectedIdRef.current = base.positionId;
+      setSelectedId(base.positionId);
+    }
+    if (draftBase === null) setDraftBase(base);
     const current = displaySelection[domain] ?? new Set<string>();
     const next = new Set(current);
     if (next.has(action)) next.delete(action);
@@ -123,6 +202,7 @@ export function PermissionsPage() {
     const map: Record<string, ReadonlySet<string>> = { ...displaySelection };
     if (next.size === 0) delete map[domain];
     else map[domain] = next;
+    draftRevisionRef.current += 1;
     setSelection(map);
   };
 
@@ -142,8 +222,13 @@ export function PermissionsPage() {
             }))}
             value={selected?.id ?? ''}
             onChange={(key) => {
+              selectedIdRef.current = key;
+              draftRevisionRef.current += 1;
               setSelectedId(key);
               setSelection(null);
+              setDraftBase(null);
+              setNotice(null);
+              setError(null);
             }}
           />
         }
@@ -151,6 +236,11 @@ export function PermissionsPage() {
 
       {notice && <Alert kind="ok">{notice}</Alert>}
       {error && <Alert kind="bad">{error}</Alert>}
+      {missingWritableActions && (
+        <Alert kind="bad">
+          岗位模板至少保留一项可写动作（看价不在模板写入范围，请到员工个人覆盖设置中调整）。
+        </Alert>
+      )}
 
       <StateBlock
         state={state}
@@ -187,6 +277,7 @@ export function PermissionsPage() {
                         </td>
                         {ACTION_WORDS.map((action) => {
                           const granted = displaySelection[domain.key]?.has(action.key) ?? false;
+                          const isReadOnlyPrice = action.key === 'view_price';
                           // yes=允许 / no=拒绝；inh=继承公司默认（岗位模板是默认层，无上层可继承，类名保留给员工覆盖矩阵）
                           const cellState = granted ? 'yes' : 'no';
                           return (
@@ -195,10 +286,14 @@ export function PermissionsPage() {
                                 type="button"
                                 className={`cell ${cellState}`}
                                 data-cell={`${domain.key}|${action.key}`}
-                                title={`${domain.key}.${action.key} · ${granted ? '允许' : '拒绝'}${
-                                  canUpdate ? '（点一下切换）' : ''
-                                }`}
-                                disabled={!canUpdate}
+                                title={
+                                  isReadOnlyPrice
+                                    ? '看价只读：不在岗位模板写入范围，请在员工个人覆盖设置中加减'
+                                    : `${domain.key}.${action.key} · ${granted ? '允许' : '拒绝'}${
+                                        canUpdate ? '（点一下切换）' : ''
+                                      }`
+                                }
+                                disabled={!canUpdate || isReadOnlyPrice}
                                 onClick={() => toggle(domain.key, action.key)}
                               >
                                 <Icon name={granted ? 'check' : 'x'} />
@@ -211,6 +306,9 @@ export function PermissionsPage() {
                   </tbody>
                 </table>
               </div>
+              <p className="mt-2 text-xs text-slate-500">
+                看价（view_price）为只读：不进岗位模板写入，请在员工个人覆盖设置中加减；保存时至少保留一项可写动作。
+              </p>
               <div className="legend">
                 <span>
                   <i style={{ background: 'var(--ok)' }} />
@@ -241,15 +339,51 @@ export function PermissionsPage() {
                 <Actions>
                   <Button
                     variant="pri"
-                    disabled={updateMutation.isPending}
-                    onClick={() => updateMutation.mutate()}
+                    disabled={updateMutation.isPending || !hasWritableActions}
+                    title={
+                      !hasWritableActions
+                        ? '岗位模板至少保留一项可写动作（看价不在模板写入范围）'
+                        : undefined
+                    }
+                    onClick={() => {
+                      if (!selected || !draftBase) return;
+                      if (!hasWritableActions) {
+                        setError(
+                          '岗位模板至少保留一项可写动作（看价不在模板写入范围，请到员工个人覆盖设置中调整）。',
+                        );
+                        return;
+                      }
+                      // 必须用开始编辑时绑定的岗位与版本；后台刷新后的 selected.version 不能搭旧草稿。
+                      updateMutation.mutate({
+                        positionId: draftBase.positionId,
+                        name: draftBase.name,
+                        actions: writableActions,
+                        version: draftBase.version,
+                        draftRevision: draftRevisionRef.current,
+                      });
+                    }}
                   >
                     {updateMutation.isPending ? '保存中…' : '保存'}
                   </Button>
-                  <Button onClick={() => setSelection(null)}>撤销修改</Button>
+                  <Button
+                    onClick={() => {
+                      draftRevisionRef.current += 1;
+                      setSelection(null);
+                      setDraftBase(null);
+                    }}
+                  >
+                    撤销修改
+                  </Button>
                 </Actions>
               )}
             </div>
+          ) : selectedMissing ? (
+            <StateCenter
+              icon="warn"
+              tone="error"
+              title="所选岗位不存在"
+              desc="该岗位可能已停用或从列表移除，请重新选择岗位。"
+            />
           ) : null
         }
         loading={<LoadingState />}
@@ -285,7 +419,7 @@ function describeError(e: unknown, fallback: string): string {
       }
       return `${fallback}：当前状态不允许该操作，请按提示调整后重试。`;
     }
-    if (e.status === 409) return `${fallback}：版本冲突（别人已先改过），请刷新后重试。`;
+    if (e.status === 409) return `${fallback}：版本冲突（别人已先改过）`;
     if (e.status === 403) return `${fallback}：缺少权限设置权限（permission.update），请联系老板开通。`;
     return `${fallback}：${e.message}（${e.code}）`;
   }

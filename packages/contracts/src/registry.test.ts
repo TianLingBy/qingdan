@@ -56,6 +56,21 @@ describe('注册表自检', () => {
     }
   });
 
+  it('权限覆盖读端点已登记：platform.permission.read（GET，permission.read）', () => {
+    const route = ROUTES.find((r) => r.operationId === 'platform.permission.read');
+    expect(route).toMatchObject({
+      method: 'GET',
+      path: '/api/v1/employees/{employeeId}/permissions',
+      module: 'platform',
+      domain: 'permission',
+      action: 'read',
+      scope: 'permission.read',
+      ai: { policy: 'forbid', reasonRequired: true },
+    });
+    expect(route?.response?.status).toBe(200);
+    expect(route?.response?.headers?.ETag).toBeDefined();
+  });
+
   it('defineRoute 推出默认值（审计必填规则）', () => {
     const r = defineRoute({ operationId: 'sales.create', method: 'POST', path: '/api/v1/x', domain: 'sales', action: 'create', summary: 'x' });
     expect(r.audit).toEqual({ kind: 'none', required: false });

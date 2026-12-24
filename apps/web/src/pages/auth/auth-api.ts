@@ -33,11 +33,37 @@ export interface LoginResult {
   readonly displayName: string;
 }
 
+export interface LoginOptionsResult {
+  readonly passwordLoginEnabled: boolean;
+}
+
+export interface PasswordLoginInput {
+  readonly phone: string;
+  readonly password: string;
+}
+
+export type PasswordLoginResult =
+  | (LoginResult & { readonly status: 'ok' })
+  | { readonly status: 'password_change_required' };
+
+export interface PasswordChangeInput {
+  readonly phone: string;
+  readonly currentPassword: string;
+  readonly newPassword: string;
+}
+
 export function createAuthApi(client: ApiClient = apiClient) {
   return {
     /** 发登录验证码：非生产固定码直通，不发短信；生产走腾讯云。 */
     sendCode: (phone: string) => client.post<{ sent: true }>('/auth/code', { phone }),
     login: (input: LoginInput) => client.post<LoginResult>('/auth/login', input),
+    /** 员工内测密码登录（默认关闭）：先查开关，关闭时前端不显示入口。 */
+    loginOptions: () => client.get<LoginOptionsResult>('/auth/login-options'),
+    passwordLogin: (input: PasswordLoginInput) =>
+      client.post<PasswordLoginResult>('/auth/password/login', input),
+    /** 首次/重置后改密：成功后服务端下发正常会话 Cookie。 */
+    passwordChange: (input: PasswordChangeInput) =>
+      client.post<LoginResult>('/auth/password/change', input),
     me: () => client.get<MeResponse>('/auth/me'),
     /** 幂等：重复登出也成功（服务端 204）。 */
     logout: () => client.post<void>('/auth/logout'),
@@ -84,11 +110,64 @@ export function normalizePhoneInput(raw: string): string {
   return stripped.slice(0, 11);
 }
 
-export type LoginField = 'phone' | 'code';
+export type LoginField = 'phone' | 'code' | 'password' | 'newPassword';
 
 export interface LoginFieldErrors {
   readonly phone?: string;
   readonly code?: string;
+}
+
+export interface PasswordLoginFieldErrors {
+  readonly phone?: string;
+  readonly password?: string;
+}
+
+export interface PasswordChangeFieldErrors {
+  readonly newPassword?: string;
+  readonly confirmPassword?: string;
+}
+
+export const PASSWORD_MIN_LENGTH = 8;
+export const PASSWORD_MAX_LENGTH = 128;
+
+/** 密码登录：手机号 11 位 + 密码非空（长度/格式服务端再校验）。 */
+export function validatePasswordLoginForm(input: PasswordLoginInput): PasswordLoginFieldErrors {
+  const errors: { phone?: string; password?: string } = {};
+  if (input.phone.length === 0) {
+    errors.phone = '请输入手机号';
+  } else if (!PHONE_PATTERN.test(input.phone)) {
+    errors.phone = '手机号需为 11 位数字';
+  }
+  if (input.password.length === 0) {
+    errors.password = '请输入密码';
+  }
+  return errors;
+}
+
+/** 改密表单：8–128 位、两次一致、不能与当前（临时）密码相同。 */
+export function validatePasswordChangeForm(input: {
+  readonly currentPassword: string;
+  readonly newPassword: string;
+  readonly confirmPassword: string;
+}): PasswordChangeFieldErrors {
+  const errors: { newPassword?: string; confirmPassword?: string } = {};
+  if (input.newPassword.length === 0) {
+    errors.newPassword = '请输入新密码';
+  } else if (
+    input.newPassword.length < PASSWORD_MIN_LENGTH ||
+    input.newPassword.length > PASSWORD_MAX_LENGTH ||
+    input.newPassword.trim().length < PASSWORD_MIN_LENGTH
+  ) {
+    errors.newPassword = `新密码需为 ${PASSWORD_MIN_LENGTH}–${PASSWORD_MAX_LENGTH} 位`;
+  } else if (input.newPassword === input.currentPassword) {
+    errors.newPassword = '新密码不能与当前密码相同';
+  }
+  if (input.confirmPassword.length === 0) {
+    errors.confirmPassword = '请再次输入新密码';
+  } else if (input.confirmPassword !== input.newPassword) {
+    errors.confirmPassword = '两次输入的新密码不一致';
+  }
+  return errors;
 }
 
 /** 纯前端校验：只挡明显错误，真正的判定交给服务端（422 / 401）。 */
@@ -128,7 +207,9 @@ function readField(details: unknown): LoginField | null {
   if (typeof details !== 'object' || details === null) return null;
   const record = details as Record<string, unknown>;
   const direct = record.field;
-  if (direct === 'phone' || direct === 'code') return direct;
+  if (direct === 'phone' || direct === 'code' || direct === 'password' || direct === 'newPassword') {
+    return direct;
+  }
   // 服务端另一种形态：details.issues[].path
   const issues = record.issues;
   if (Array.isArray(issues)) {
@@ -198,4 +279,83 @@ export function describeLoginError(error: unknown): LoginErrorView {
   }
 
   return { message: error.message.length > 0 ? error.message : FALLBACK_ERROR.message, field: null, requestId };
+}
+
+/**
+ * 员工内测密码登录错误文案：
+ *   - 401 统一「手机号或密码不正确」，不暴露账号是否存在/是否停用；
+ *   - 429 限流、403 开关未开启、422 指到具体输入框。
+ */
+export function describePasswordLoginError(error: unknown): LoginErrorView {
+  if (!(error instanceof ApiError)) {
+    if (error instanceof Error && error.message.length > 0) {
+      return { message: error.message, field: null, requestId: null };
+    }
+    return FALLBACK_ERROR;
+  }
+  const requestId = error.requestId;
+  if (error.code === 'UNAUTHENTICATED' || error.status === 401) {
+    return { message: '手机号或密码不正确，请重新输入', field: null, requestId };
+  }
+  if (error.code === 'RATE_LIMITED' || error.status === 429) {
+    return { message: '尝试次数过多，请稍后再试', field: null, requestId };
+  }
+  if (error.code === 'FORBIDDEN' || error.status === 403) {
+    return { message: '内测密码登录暂未开启，请使用验证码登录', field: null, requestId };
+  }
+  if (error.code === 'VALIDATION_FAILED' || error.status === 422) {
+    const field = readField(error.details);
+    if (field === 'phone') {
+      return { message: '手机号格式不正确（11 位数字）', field, requestId };
+    }
+    if (field === 'password') {
+      return { message: '请输入密码', field, requestId };
+    }
+    return { message: '提交内容不合法，请检查后重试', field: null, requestId };
+  }
+  if (error.code === 'TIMEOUT') return { message: '请求超时，请重试', field: null, requestId };
+  if (error.code === 'NETWORK_ERROR') {
+    return { message: '网络异常，请检查网络后重试', field: null, requestId };
+  }
+  return {
+    message: error.message.length > 0 ? error.message : FALLBACK_ERROR.message,
+    field: null,
+    requestId,
+  };
+}
+
+/** 改密错误文案：当前密码错/过期提示重新走登录；422 指到新密码规则。 */
+export function describePasswordChangeError(error: unknown): LoginErrorView {
+  if (!(error instanceof ApiError)) {
+    if (error instanceof Error && error.message.length > 0) {
+      return { message: error.message, field: null, requestId: null };
+    }
+    return FALLBACK_ERROR;
+  }
+  const requestId = error.requestId;
+  if (error.code === 'UNAUTHENTICATED' || error.status === 401) {
+    return { message: '当前密码不正确或已过期，请重新登录', field: null, requestId };
+  }
+  if (error.code === 'RATE_LIMITED' || error.status === 429) {
+    return { message: '尝试次数过多，请稍后再试', field: null, requestId };
+  }
+  if (error.code === 'FORBIDDEN' || error.status === 403) {
+    return { message: '内测密码登录暂未开启', field: null, requestId };
+  }
+  if (error.code === 'VALIDATION_FAILED' || error.status === 422) {
+    return {
+      message: '新密码需为 8–128 位，且不能与当前密码相同',
+      field: 'newPassword',
+      requestId,
+    };
+  }
+  if (error.code === 'TIMEOUT') return { message: '请求超时，请重试', field: null, requestId };
+  if (error.code === 'NETWORK_ERROR') {
+    return { message: '网络异常，请检查网络后重试', field: null, requestId };
+  }
+  return {
+    message: error.message.length > 0 ? error.message : FALLBACK_ERROR.message,
+    field: null,
+    requestId,
+  };
 }

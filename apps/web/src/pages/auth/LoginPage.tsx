@@ -7,13 +7,18 @@ import {
   authApi,
   authKeys,
   describeLoginError,
+  describePasswordChangeError,
+  describePasswordLoginError,
   normalizePhoneInput,
   PHONE_PATTERN,
   validateLoginForm,
+  validatePasswordChangeForm,
+  validatePasswordLoginForm,
   type LoginErrorView,
   type LoginField,
   type LoginFieldErrors,
   type LoginInput,
+  type PasswordLoginResult,
 } from './auth-api';
 
 /**
@@ -123,9 +128,11 @@ export interface LoginFormProps {
   readonly onSendCode?: (phone: string) => Promise<void>;
   /** 登录成功、提示已显示之后的回调（由外层负责跳转）。 */
   readonly onSucceeded?: () => void;
+  /** 内测密码登录入口；开关关闭/未传入时不渲染（默认隐藏）。 */
+  readonly passwordEntry?: ReactNode;
 }
 
-export function LoginForm({ onLogin, onSendCode, onSucceeded }: LoginFormProps) {
+export function LoginForm({ onLogin, onSendCode, onSucceeded, passwordEntry }: LoginFormProps) {
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
@@ -302,6 +309,8 @@ export function LoginForm({ onLogin, onSendCode, onSucceeded }: LoginFormProps) 
         )}
       </button>
 
+      {passwordEntry}
+
       {succeeded && (
         <p className="lg-hint" role="status">
           登录成功，正在进入工作台…
@@ -324,23 +333,360 @@ export function LoginForm({ onLogin, onSendCode, onSucceeded }: LoginFormProps) 
   );
 }
 
+/** 内测密码登录入口：开关关闭时返回空（前端隐藏入口）。 */
+export function PasswordLoginEntry({
+  enabled,
+  onSwitch,
+}: {
+  readonly enabled: boolean;
+  readonly onSwitch: () => void;
+}) {
+  if (!enabled) return null;
+  return (
+    <div className="lg-alt">
+      <Icon name="key" size={14} />
+      <button type="button" onClick={onSwitch}>
+        使用内测密码登录
+      </button>
+    </div>
+  );
+}
+
+export interface LoginPasswordFormProps {
+  readonly onLogin: (input: {
+    readonly phone: string;
+    readonly password: string;
+  }) => Promise<PasswordLoginResult['status']>;
+  readonly onChangeRequired?: (input: {
+    readonly phone: string;
+    readonly currentPassword: string;
+  }) => void;
+  readonly onSucceeded?: () => void;
+  readonly onSwitchToSms?: () => void;
+}
+
+/** 员工内测密码登录表单：只复用既有的 lg-* 样式与三态壳，不改视觉底座。 */
+export function LoginPasswordForm({
+  onLogin,
+  onChangeRequired,
+  onSucceeded,
+  onSwitchToSms,
+}: LoginPasswordFormProps) {
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<{ phone?: string; password?: string }>({});
+  const [formError, setFormError] = useState<LoginErrorView | null>(null);
+  const [pending, setPending] = useState(false);
+  const [succeeded, setSucceeded] = useState(false);
+
+  const busy = pending || succeeded;
+  const formState = busy ? 'loading' : formError ? 'error' : 'idle';
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const input = { phone: phone.trim(), password };
+    const errors = validatePasswordLoginForm(input);
+    setFormError(null);
+    if (errors.phone || errors.password) {
+      setFieldErrors(errors);
+      const message = errors.phone ?? errors.password ?? '';
+      setFormError({
+        message,
+        field: errors.phone ? 'phone' : 'password',
+        requestId: null,
+      });
+      return;
+    }
+    setFieldErrors({});
+    setPending(true);
+    try {
+      const status = await onLogin(input);
+      if (status === 'password_change_required') {
+        onChangeRequired?.({ phone: input.phone, currentPassword: input.password });
+        return;
+      }
+      setSucceeded(true);
+      onSucceeded?.();
+    } catch (error) {
+      setFormError(describePasswordLoginError(error));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <form className="lg-form" data-state={formState} onSubmit={handleSubmit} noValidate>
+      <h2>密码登录</h2>
+      <p className="lg-hint">员工内测密码登录 · 首次或重置后需先改密</p>
+
+      {formError && <LoginErrorAlert error={formError} />}
+
+      <div className="lg-field">
+        <label htmlFor="phone">手机号</label>
+        <input
+          id="phone"
+          name="phone"
+          type="tel"
+          inputMode="numeric"
+          autoComplete="tel"
+          placeholder="11 位手机号"
+          value={phone}
+          disabled={busy}
+          aria-invalid={Boolean(fieldErrors.phone)}
+          className={fieldClass(Boolean(fieldErrors.phone))}
+          onChange={(event) => {
+            setPhone(normalizePhoneInput(event.target.value));
+            setFieldErrors((current) => ({ ...current, phone: undefined }));
+            setFormError(null);
+          }}
+          onBlur={(event) => setPhone(normalizePhoneInput(event.target.value))}
+        />
+      </div>
+
+      <div className="lg-field">
+        <label htmlFor="login-password">密码</label>
+        <input
+          id="login-password"
+          name="password"
+          type="password"
+          autoComplete="current-password"
+          placeholder="临时密码"
+          value={password}
+          disabled={busy}
+          aria-invalid={Boolean(fieldErrors.password)}
+          className={fieldClass(Boolean(fieldErrors.password))}
+          onChange={(event) => {
+            setPassword(event.target.value);
+            setFieldErrors((current) => ({ ...current, password: undefined }));
+            setFormError(null);
+          }}
+        />
+      </div>
+
+      <button type="submit" className="lg-submit" disabled={busy} aria-busy={pending || undefined}>
+        {pending ? (
+          <>
+            <Icon name="refresh" size={16} className="spin" />
+            登录中…
+          </>
+        ) : (
+          '登 录'
+        )}
+      </button>
+
+      {succeeded && (
+        <p className="lg-hint" role="status">
+          登录成功，正在进入工作台…
+        </p>
+      )}
+
+      {onSwitchToSms && (
+        <div className="lg-alt">
+          <button type="button" onClick={onSwitchToSms}>
+            返回验证码登录
+          </button>
+        </div>
+      )}
+
+      <p className="lg-hint">账号由管理员统一创建，不开放注册。</p>
+    </form>
+  );
+}
+
+export interface PasswordChangeFormProps {
+  readonly phone: string;
+  readonly currentPassword?: string;
+  readonly onSubmit: (newPassword: string) => Promise<void>;
+  readonly onSucceeded?: () => void;
+  readonly onBack?: () => void;
+}
+
+/** 首次/重置后的强制改密表单：服务端确认改密成功后才签发业务会话。 */
+export function PasswordChangeForm({
+  currentPassword = '',
+  onSubmit,
+  onSucceeded,
+  onBack,
+}: PasswordChangeFormProps) {
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<{ newPassword?: string; confirmPassword?: string }>(
+    {},
+  );
+  const [formError, setFormError] = useState<LoginErrorView | null>(null);
+  const [pending, setPending] = useState(false);
+  const [succeeded, setSucceeded] = useState(false);
+
+  const busy = pending || succeeded;
+  const formState = busy ? 'loading' : formError ? 'error' : 'idle';
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const errors = validatePasswordChangeForm({ currentPassword, newPassword, confirmPassword });
+    setFormError(null);
+    if (errors.newPassword || errors.confirmPassword) {
+      setFieldErrors(errors);
+      setFormError({
+        message: errors.newPassword ?? errors.confirmPassword ?? '',
+        field: errors.newPassword ? 'newPassword' : null,
+        requestId: null,
+      });
+      return;
+    }
+    setFieldErrors({});
+    setPending(true);
+    try {
+      await onSubmit(newPassword);
+      setSucceeded(true);
+      onSucceeded?.();
+    } catch (error) {
+      setFormError(describePasswordChangeError(error));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <form className="lg-form" data-state={formState} onSubmit={handleSubmit} noValidate>
+      <h2>设置新密码</h2>
+      <p className="lg-hint">
+        首次登录或重置后需先设置新密码（8–128 位，不能与临时密码相同）。
+      </p>
+
+      {formError && <LoginErrorAlert error={formError} />}
+
+      <div className="lg-field">
+        <label htmlFor="new-password">新密码</label>
+        <input
+          id="new-password"
+          name="newPassword"
+          type="password"
+          autoComplete="new-password"
+          placeholder="8–128 位新密码"
+          value={newPassword}
+          disabled={busy}
+          aria-invalid={Boolean(fieldErrors.newPassword)}
+          className={fieldClass(Boolean(fieldErrors.newPassword))}
+          onChange={(event) => {
+            setNewPassword(event.target.value);
+            setFieldErrors((current) => ({ ...current, newPassword: undefined }));
+            setFormError(null);
+          }}
+        />
+      </div>
+
+      <div className="lg-field">
+        <label htmlFor="confirm-password">确认新密码</label>
+        <input
+          id="confirm-password"
+          name="confirmPassword"
+          type="password"
+          autoComplete="new-password"
+          placeholder="再输入一遍新密码"
+          value={confirmPassword}
+          disabled={busy}
+          aria-invalid={Boolean(fieldErrors.confirmPassword)}
+          className={fieldClass(Boolean(fieldErrors.confirmPassword))}
+          onChange={(event) => {
+            setConfirmPassword(event.target.value);
+            setFieldErrors((current) => ({ ...current, confirmPassword: undefined }));
+            setFormError(null);
+          }}
+        />
+      </div>
+
+      <button type="submit" className="lg-submit" disabled={busy} aria-busy={pending || undefined}>
+        {pending ? (
+          <>
+            <Icon name="refresh" size={16} className="spin" />
+            提交中…
+          </>
+        ) : (
+          '确认修改'
+        )}
+      </button>
+
+      {succeeded && (
+        <p className="lg-hint" role="status">
+          密码已更新，正在进入工作台…
+        </p>
+      )}
+
+      {onBack && (
+        <div className="lg-alt">
+          <button type="button" onClick={onBack}>
+            返回密码登录
+          </button>
+        </div>
+      )}
+    </form>
+  );
+}
+
 /** 页面接线：登录成功 → 写回 me 缓存 → 已绑公司进工作台；未绑公司停在空态。 */
 export function LoginPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [noCompany, setNoCompany] = useState(false);
+  const [passwordEnabled, setPasswordEnabled] = useState(false);
+  const [mode, setMode] = useState<'sms' | 'password' | 'change'>('sms');
+  const [pendingCredentials, setPendingCredentials] = useState<{
+    readonly phone: string;
+    readonly currentPassword: string;
+  } | null>(null);
 
-  const handleLogin = async (input: LoginInput) => {
+  useEffect(() => {
+    let active = true;
+    void authApi
+      .loginOptions()
+      .then((result) => {
+        if (active) setPasswordEnabled(result.passwordLoginEnabled === true);
+      })
+      .catch(() => {
+        if (active) setPasswordEnabled(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const completeLogin = async () => {
     // Cookie 落地后再取 /auth/me，一次拿全 companyIds / scope / entries。
-    await authApi.login(input);
     const me = await authApi.me();
     queryClient.setQueryData(authKeys.me, me);
     // 入企降级（#435）：没绑任何公司 → 停在空态，不跳工作台（工作台对空公司没有意义）。
     if (me.companyIds.length === 0) setNoCompany(true);
   };
 
+  const handleLogin = async (input: LoginInput) => {
+    await authApi.login(input);
+    await completeLogin();
+  };
+
   const handleSendCode = async (phone: string) => {
     await authApi.sendCode(phone);
+  };
+
+  const handlePasswordLogin = async (input: {
+    readonly phone: string;
+    readonly password: string;
+  }): Promise<PasswordLoginResult['status']> => {
+    const result = await authApi.passwordLogin(input);
+    if (result.status === 'password_change_required') return 'password_change_required';
+    await completeLogin();
+    return 'ok';
+  };
+
+  const handlePasswordChange = async (newPassword: string) => {
+    if (!pendingCredentials) throw new Error('缺少当前登录信息，请重新登录');
+    await authApi.passwordChange({
+      phone: pendingCredentials.phone,
+      currentPassword: pendingCredentials.currentPassword,
+      newPassword,
+    });
+    await completeLogin();
   };
 
   const handleSucceeded = () => {
@@ -364,7 +710,40 @@ export function LoginPage() {
 
   return (
     <LoginBrandShell>
-      <LoginForm onLogin={handleLogin} onSendCode={handleSendCode} onSucceeded={handleSucceeded} />
+      {mode === 'password' ? (
+        <LoginPasswordForm
+          onLogin={handlePasswordLogin}
+          onChangeRequired={(credentials) => {
+            setPendingCredentials(credentials);
+            setMode('change');
+          }}
+          onSucceeded={handleSucceeded}
+          onSwitchToSms={() => setMode('sms')}
+        />
+      ) : mode === 'change' && pendingCredentials ? (
+        <PasswordChangeForm
+          phone={pendingCredentials.phone}
+          currentPassword={pendingCredentials.currentPassword}
+          onSubmit={handlePasswordChange}
+          onSucceeded={handleSucceeded}
+          onBack={() => {
+            setPendingCredentials(null);
+            setMode('password');
+          }}
+        />
+      ) : (
+        <LoginForm
+          onLogin={handleLogin}
+          onSendCode={handleSendCode}
+          onSucceeded={handleSucceeded}
+          passwordEntry={
+            <PasswordLoginEntry
+              enabled={passwordEnabled}
+              onSwitch={() => setMode('password')}
+            />
+          }
+        />
+      )}
     </LoginBrandShell>
   );
 }

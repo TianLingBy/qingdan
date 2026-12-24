@@ -29,6 +29,10 @@ import {
   updateEmployee,
 } from './usecases/employees.js';
 import { login } from './usecases/login.js';
+import {
+  changeEmployeePassword,
+  passwordLogin,
+} from './usecases/employee-password-login.js';
 import { logout } from './usecases/logout.js';
 import { me } from './usecases/me.js';
 import { sendLoginCode } from './usecases/send-code.js';
@@ -38,7 +42,10 @@ import {
   listPositions,
   updatePosition,
 } from './usecases/positions.js';
-import { updatePermissionOverrides } from './usecases/permission-overrides.js';
+import {
+  readPermissionOverrides,
+  updatePermissionOverrides,
+} from './usecases/permission-overrides.js';
 import { getSettingsOverview } from './usecases/settings-overview.js';
 import { confirmPhoneChange, requestPhoneChange } from './usecases/settings-phone.js';
 import { updateSettingsProfile } from './usecases/settings-profile.js';
@@ -91,6 +98,8 @@ function requireDatabase(instance: FastifyInstance, route: RouteDef): Database {
 
 const FAILURE_OBJECT_TYPES: Readonly<Record<string, string>> = {
   'platform.auth.login': 'session',
+  'platform.auth.password_login': 'session',
+  'platform.auth.password_change': 'session',
   'platform.code.send': 'login_code',
   'platform.auth.logout': 'session',
   'platform.audit.read': 'audit_log',
@@ -147,6 +156,18 @@ export function registerPlatformRoutes(app: FastifyInstance, options: PlatformRo
     // 拒绝会绕过失败审计。
     'platform.auth.login': ({ app: instance, request, reply }) =>
       login({ database: instance.database, config: options.config, request, reply }),
+    'platform.auth.login_options': () => ({
+      passwordLoginEnabled: options.config.employeePasswordLoginEnabled,
+    }),
+    'platform.auth.password_login': ({ app: instance, request, reply }) =>
+      passwordLogin({ database: instance.database, config: options.config, request, reply }),
+    'platform.auth.password_change': ({ app: instance, request, reply }) =>
+      changeEmployeePassword({
+        database: instance.database,
+        config: options.config,
+        request,
+        reply,
+      }),
     'platform.code.send': ({ app: instance, request }) =>
       sendLoginCode({
         database: instance.database,
@@ -181,6 +202,8 @@ export function registerPlatformRoutes(app: FastifyInstance, options: PlatformRo
       revokeApiToken({ database: instance.database, request, reply }),
     'platform.audit.read': ({ app: instance, request }) =>
       listAuditLogs({ database: instance.database, request }),
+    'platform.permission.read': ({ app: instance, request, reply }) =>
+      readPermissionOverrides({ database: instance.database, request, reply }),
     'platform.permission.update': ({ app: instance, request, reply }) =>
       updatePermissionOverrides({ database: instance.database, request, reply }),
     'platform.company.list': ({ app: instance, request }) =>

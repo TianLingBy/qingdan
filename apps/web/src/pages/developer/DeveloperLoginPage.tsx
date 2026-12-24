@@ -1,17 +1,23 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError } from '../../api/client';
-import { createDeveloperAuthApi, type DeveloperAuthApi } from '../../api/developer-auth';
+import {
+  createDeveloperAuthApi,
+  type DeveloperAuthApi,
+  type DeveloperPasswordLoginInput,
+  type DeveloperPasswordLoginResult,
+} from '../../api/developer-auth';
 import { Alert, Button, Card, CardHeader, Field, FormGrid, Input, PageHeader } from '../../ui';
 import './CustomerDirectoryPage.css';
 
 /**
  * 开发者后台独立登录（/developer/login）。
  *
- * - 只用开发者 auth 契约的 code/login（独立 HttpOnly Cookie），不发员工会话或 bearer；
+ * - 只用开发者 auth 契约（独立 HttpOnly Cookie），不发员工会话或 bearer；
  * - 成功后直接进入真实客户目录 /developer/customers，不做可控外站 returnTo；
- * - 不在页面输出验证码/凭据；401 与 403 文案分开。
+ * - 内测密码登录默认关闭：开关加载中 / 失败 / 关闭都隐藏入口；
+ * - 不在页面输出验证码/密码/凭据；401 与 403 文案分开。
  */
 export function validateDeveloperLoginInput(input: {
   readonly phone: string;
@@ -20,6 +26,60 @@ export function validateDeveloperLoginInput(input: {
   if (!/^1[0-9]{10}$/.test(input.phone)) return '手机号必须是 11 位数字、以 1 开头';
   if (!/^\d{6}$/.test(input.code)) return '验证码必须是 6 位数字';
   return null;
+}
+
+export const DEVELOPER_PASSWORD_MIN_LENGTH = 8;
+export const DEVELOPER_PASSWORD_MAX_LENGTH = 128;
+
+export interface DeveloperPasswordLoginErrors {
+  readonly phone?: string;
+  readonly password?: string;
+}
+
+export interface DeveloperPasswordChangeErrors {
+  readonly newPassword?: string;
+  readonly confirmPassword?: string;
+}
+
+/** 内测密码登录表单校验：11 位手机号 + 非空密码。 */
+export function validateDeveloperPasswordLoginInput(input: {
+  readonly phone: string;
+  readonly password: string;
+}): DeveloperPasswordLoginErrors {
+  const errors: { phone?: string; password?: string } = {};
+  if (!/^1[0-9]{10}$/.test(input.phone)) {
+    errors.phone = '手机号必须是 11 位数字、以 1 开头';
+  }
+  if (input.password.length === 0) {
+    errors.password = '请输入密码';
+  }
+  return errors;
+}
+
+/** 首次登录 / 重置后的改密校验：8–128 位、两次一致、不能与临时密码相同。 */
+export function validateDeveloperPasswordChangeInput(input: {
+  readonly currentPassword: string;
+  readonly newPassword: string;
+  readonly confirmPassword: string;
+}): DeveloperPasswordChangeErrors {
+  const errors: { newPassword?: string; confirmPassword?: string } = {};
+  if (input.newPassword.length === 0) {
+    errors.newPassword = '请输入新密码';
+  } else if (
+    input.newPassword.length < DEVELOPER_PASSWORD_MIN_LENGTH ||
+    input.newPassword.length > DEVELOPER_PASSWORD_MAX_LENGTH ||
+    input.newPassword.trim().length < DEVELOPER_PASSWORD_MIN_LENGTH
+  ) {
+    errors.newPassword = `新密码需为 ${DEVELOPER_PASSWORD_MIN_LENGTH}–${DEVELOPER_PASSWORD_MAX_LENGTH} 位`;
+  } else if (input.newPassword === input.currentPassword) {
+    errors.newPassword = '新密码不能与临时密码相同';
+  }
+  if (input.confirmPassword.length === 0) {
+    errors.confirmPassword = '请再次输入新密码';
+  } else if (input.confirmPassword !== input.newPassword) {
+    errors.confirmPassword = '两次输入的新密码不一致';
+  }
+  return errors;
 }
 
 export interface DeveloperAuthProblem {
@@ -45,6 +105,352 @@ export function describeDeveloperAuthError(error: unknown): DeveloperAuthProblem
   return { title: '登录失败', desc: '请稍后重试。' };
 }
 
+function readDeveloperErrorField(details: unknown): string | null {
+  if (typeof details !== 'object' || details === null) return null;
+  const record = details as Record<string, unknown>;
+  const direct = record.field;
+  if (
+    direct === 'phone' ||
+    direct === 'password' ||
+    direct === 'currentPassword' ||
+    direct === 'newPassword' ||
+    direct === 'confirmPassword'
+  ) {
+    return direct;
+  }
+  const issues = record.issues;
+  if (Array.isArray(issues)) {
+    for (const issue of issues) {
+      if (typeof issue === 'object' && issue !== null) {
+        const path = (issue as Record<string, unknown>).path;
+        if (
+          path === 'phone' ||
+          path === 'password' ||
+          path === 'currentPassword' ||
+          path === 'newPassword' ||
+          path === 'confirmPassword'
+        ) {
+          return path;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * 内测密码登录错误文案：
+ *   - 401 统一「手机号或密码不正确」，不暴露账号是否存在；
+ *   - 403 说明开关未开启或无权限；429 提示稍后再试；422 指到具体输入。
+ */
+export function describeDeveloperPasswordLoginError(error: unknown): DeveloperAuthProblem {
+  if (!(error instanceof ApiError)) {
+    if (error instanceof Error && error.message.length > 0) {
+      return { title: '登录失败', desc: error.message };
+    }
+    return { title: '登录失败', desc: '请稍后重试。' };
+  }
+  if (error.code === 'UNAUTHENTICATED' || error.status === 401) {
+    return { title: '手机号或密码不正确', desc: '请确认手机号和密码后重试；连续输错会暂时无法登录。' };
+  }
+  if (error.code === 'FORBIDDEN' || error.status === 403) {
+    return {
+      title: '内测密码登录未开启或无权限',
+      desc: '内测密码登录暂未开启，或当前账号没有权限；请改用验证码登录。',
+    };
+  }
+  if (error.code === 'RATE_LIMITED' || error.status === 429) {
+    return { title: '操作太频繁', desc: '尝试次数过多，请稍后再试。' };
+  }
+  if (error.code === 'VALIDATION_FAILED' || error.status === 422) {
+    const field = readDeveloperErrorField(error.details);
+    if (field === 'phone') {
+      return { title: '手机号不正确', desc: '请输入 11 位数字手机号。' };
+    }
+    if (field === 'password') {
+      return { title: '请输入密码', desc: '密码不能为空。' };
+    }
+    return { title: '输入内容不合法', desc: '请检查手机号与密码后重试。' };
+  }
+  if (error.status === 0) {
+    return { title: '无法连接服务', desc: error.message };
+  }
+  return { title: '登录失败', desc: '请稍后重试。' };
+}
+
+/** 改密错误文案：401 同样不暴露账号是否存在；422 指向新密码规则。 */
+export function describeDeveloperPasswordChangeError(error: unknown): DeveloperAuthProblem {
+  if (!(error instanceof ApiError)) {
+    if (error instanceof Error && error.message.length > 0) {
+      return { title: '修改密码失败', desc: error.message };
+    }
+    return { title: '修改密码失败', desc: '请稍后重试。' };
+  }
+  if (error.code === 'UNAUTHENTICATED' || error.status === 401) {
+    return {
+      title: '手机号或密码不正确',
+      desc: '请确认手机号与当前密码是否正确，或返回验证码登录重试。',
+    };
+  }
+  if (error.code === 'FORBIDDEN' || error.status === 403) {
+    return {
+      title: '内测密码登录未开启或无权限',
+      desc: '内测密码登录暂未开启，或当前账号没有权限；请改用验证码登录。',
+    };
+  }
+  if (error.code === 'RATE_LIMITED' || error.status === 429) {
+    return { title: '操作太频繁', desc: '尝试次数过多，请稍后再试。' };
+  }
+  if (error.code === 'VALIDATION_FAILED' || error.status === 422) {
+    const field = readDeveloperErrorField(error.details);
+    if (field === 'confirmPassword') {
+      return { title: '两次输入的新密码不一致', desc: '请重新确认新密码。' };
+    }
+    return {
+      title: '新密码不符合要求',
+      desc: '新密码需为 8–128 位，且不能与临时密码相同。',
+    };
+  }
+  if (error.status === 0) {
+    return { title: '无法连接服务', desc: error.message };
+  }
+  return { title: '修改密码失败', desc: '请稍后重试。' };
+}
+
+/** 内测密码登录入口：开关关闭时返回空（前端隐藏入口）。 */
+export function DeveloperPasswordEntry({
+  enabled,
+  onSwitch,
+}: {
+  readonly enabled: boolean;
+  readonly onSwitch: () => void;
+}) {
+  if (!enabled) return null;
+  return (
+    <div className="dev-cust__section-h">
+      <Button variant="sm" onClick={onSwitch}>
+        使用内测密码登录
+      </Button>
+    </div>
+  );
+}
+
+export interface DeveloperPasswordLoginFormProps {
+  readonly onLogin: (input: DeveloperPasswordLoginInput) => Promise<
+    DeveloperPasswordLoginResult['status']
+  >;
+  readonly onChangeRequired?: (credentials: {
+    readonly phone: string;
+    readonly currentPassword: string;
+  }) => void;
+  readonly onSwitchToSms?: () => void;
+}
+
+/** 开发者内测密码登录表单：手机号 + 密码，无验证码字段。 */
+export function DeveloperPasswordLoginForm({
+  onLogin,
+  onChangeRequired,
+  onSwitchToSms,
+}: DeveloperPasswordLoginFormProps) {
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<DeveloperPasswordLoginErrors>({});
+  const [problem, setProblem] = useState<DeveloperAuthProblem | null>(null);
+  const [pending, setPending] = useState(false);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (pending) return;
+    const input = { phone: phone.trim(), password };
+    const errors = validateDeveloperPasswordLoginInput(input);
+    setProblem(null);
+    if (errors.phone || errors.password) {
+      setFieldErrors(errors);
+      return;
+    }
+    setFieldErrors({});
+    setPending(true);
+    try {
+      const status = await onLogin(input);
+      if (status === 'password_change_required') {
+        onChangeRequired?.({ phone: input.phone, currentPassword: input.password });
+      }
+    } catch (error) {
+      setProblem(describeDeveloperPasswordLoginError(error));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader
+        title="内测密码登录"
+        hint="请使用管理员提供的临时密码；首次登录或重置后需先设置新密码"
+      />
+      <form className="dev-cust__section" onSubmit={handleSubmit} noValidate>
+        <FormGrid>
+          <Field label="手机号" required error={fieldErrors.phone}>
+            <Input
+              name="phone"
+              type="tel"
+              value={phone}
+              onChange={(value) => {
+                setPhone(value);
+                setFieldErrors((current) => ({ ...current, phone: undefined }));
+                setProblem(null);
+              }}
+              placeholder="11 位手机号"
+              disabled={pending}
+              error={Boolean(fieldErrors.phone)}
+            />
+          </Field>
+          <Field label="密码" required error={fieldErrors.password}>
+            <Input
+              name="password"
+              type="password"
+              value={password}
+              onChange={(value) => {
+                setPassword(value);
+                setFieldErrors((current) => ({ ...current, password: undefined }));
+                setProblem(null);
+              }}
+              placeholder="临时密码"
+              disabled={pending}
+              error={Boolean(fieldErrors.password)}
+            />
+          </Field>
+        </FormGrid>
+        {problem && (
+          <Alert kind="warn">
+            <div>{problem.title}</div>
+            <div className="muted">{problem.desc}</div>
+          </Alert>
+        )}
+        <div className="dev-cust__section-h">
+          <Button type="submit" variant="pri" disabled={pending}>
+            {pending ? '登录中…' : '登录并进入客户目录'}
+          </Button>
+          {onSwitchToSms && (
+            <Button variant="sm" onClick={onSwitchToSms}>
+              返回验证码登录
+            </Button>
+          )}
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+export interface DeveloperPasswordChangeFormProps {
+  readonly currentPassword: string;
+  readonly onSubmit: (newPassword: string) => Promise<void>;
+  readonly onBack?: () => void;
+}
+
+/** 首次 / 重置后的强制改密表单：新密码 + 确认新密码。 */
+export function DeveloperPasswordChangeForm({
+  currentPassword,
+  onSubmit,
+  onBack,
+}: DeveloperPasswordChangeFormProps) {
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<DeveloperPasswordChangeErrors>({});
+  const [problem, setProblem] = useState<DeveloperAuthProblem | null>(null);
+  const [pending, setPending] = useState(false);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (pending) return;
+    const errors = validateDeveloperPasswordChangeInput({
+      currentPassword,
+      newPassword,
+      confirmPassword,
+    });
+    setProblem(null);
+    if (errors.newPassword || errors.confirmPassword) {
+      setFieldErrors(errors);
+      return;
+    }
+    setFieldErrors({});
+    setPending(true);
+    try {
+      await onSubmit(newPassword);
+    } catch (error) {
+      setProblem(describeDeveloperPasswordChangeError(error));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader
+        title="设置新密码"
+        hint="首次登录或重置后需先设置新密码（8–128 位，不能与临时密码相同）"
+      />
+      <form className="dev-cust__section" onSubmit={handleSubmit} noValidate>
+        <FormGrid>
+          <Field label="新密码" required error={fieldErrors.newPassword}>
+            <Input
+              name="newPassword"
+              type="password"
+              value={newPassword}
+              onChange={(value) => {
+                setNewPassword(value);
+                setFieldErrors((current) => ({ ...current, newPassword: undefined }));
+                setProblem(null);
+              }}
+              placeholder="8–128 位新密码"
+              disabled={pending}
+              error={Boolean(fieldErrors.newPassword)}
+            />
+          </Field>
+          <Field label="确认新密码" required error={fieldErrors.confirmPassword}>
+            <Input
+              name="confirmPassword"
+              type="password"
+              value={confirmPassword}
+              onChange={(value) => {
+                setConfirmPassword(value);
+                setFieldErrors((current) => ({ ...current, confirmPassword: undefined }));
+                setProblem(null);
+              }}
+              placeholder="再输入一遍新密码"
+              disabled={pending}
+              error={Boolean(fieldErrors.confirmPassword)}
+            />
+          </Field>
+        </FormGrid>
+        {problem && (
+          <Alert kind="warn">
+            <div>{problem.title}</div>
+            <div className="muted">{problem.desc}</div>
+          </Alert>
+        )}
+        <div className="dev-cust__section-h">
+          <Button type="submit" variant="pri" disabled={pending}>
+            {pending ? '提交中…' : '确认修改'}
+          </Button>
+          {onBack && (
+            <Button variant="sm" onClick={onBack}>
+              返回验证码登录
+            </Button>
+          )}
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+type DeveloperLoginMode = 'sms' | 'password' | 'change';
+
+interface PendingDeveloperCredentials {
+  readonly phone: string;
+  readonly currentPassword: string;
+}
+
 export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonly api?: DeveloperAuthApi }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -53,6 +459,33 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
   const [problem, setProblem] = useState<DeveloperAuthProblem | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [inputError, setInputError] = useState<string | null>(null);
+  const [passwordEnabled, setPasswordEnabled] = useState(false);
+  const [mode, setMode] = useState<DeveloperLoginMode>('sms');
+  const [pendingCredentials, setPendingCredentials] = useState<PendingDeveloperCredentials | null>(
+    null,
+  );
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .loginOptions()
+      .then((result) => {
+        if (active) setPasswordEnabled(result.passwordLoginEnabled === true);
+      })
+      .catch(() => {
+        if (active) setPasswordEnabled(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const completeLogin = async () => {
+    setProblem(null);
+    // 登录身份变了：清掉旧开发者数据缓存再进真实客户目录。
+    queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+    await navigate({ to: '/developer/customers', replace: true });
+  };
 
   const sendCode = useMutation({
     mutationFn: () => api.sendCode(phone),
@@ -68,17 +501,29 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
 
   const login = useMutation({
     mutationFn: () => api.login({ phone, code }),
-    onSuccess: async () => {
-      setProblem(null);
-      // 登录身份变了：清掉旧开发者数据缓存再进真实客户目录。
-      queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
-      await navigate({ to: '/developer/customers', replace: true });
-    },
+    onSuccess: completeLogin,
     onError: (error) => {
       setNotice(null);
       setProblem(describeDeveloperAuthError(error));
     },
   });
+
+  const handlePasswordLogin = async (input: DeveloperPasswordLoginInput) => {
+    const result = await api.passwordLogin(input);
+    if (result.status === 'password_change_required') return result.status;
+    await completeLogin();
+    return result.status;
+  };
+
+  const handlePasswordChange = async (newPassword: string) => {
+    if (pendingCredentials === null) throw new Error('缺少当前登录信息，请重新登录');
+    await api.passwordChange({
+      phone: pendingCredentials.phone,
+      currentPassword: pendingCredentials.currentPassword,
+      newPassword,
+    });
+    await completeLogin();
+  };
 
   return (
     <div className="main">
@@ -86,60 +531,90 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
         <main className="page">
           <PageHeader
             title="开发者登录"
-            subtitle="仅限平台开发者后台账号；与员工登录相互独立，不会读取或使用员工会话。"
+            subtitle="仅限平台开发者后台账号；使用独立后台会话，不会读取或使用其他登录态。"
           />
-          <Card>
-            <CardHeader title="手机号验证码登录" hint="验证码只通过短信下发给开发者账号绑定的手机号" />
-            <div className="dev-cust__section">
-              <FormGrid>
-                <Field label="手机号" required>
-                  <Input value={phone} onChange={setPhone} placeholder="11 位手机号" />
-                </Field>
-                <Field label="验证码" required>
-                  <Input value={code} onChange={setCode} placeholder="6 位数字" />
-                </Field>
-              </FormGrid>
-              {inputError && <Alert kind="warn">{inputError}</Alert>}
-              {notice && <Alert kind="ok">{notice}</Alert>}
-              {problem && (
-                <Alert kind="warn">
-                  <div>{problem.title}</div>
-                  <div className="muted">{problem.desc}</div>
-                </Alert>
-              )}
-              <div className="dev-cust__section-h">
-                <Button
-                  variant="sm"
-                  disabled={sendCode.isPending || !/^1[0-9]{10}$/.test(phone)}
-                  onClick={() => {
-                    if (!/^1[0-9]{10}$/.test(phone)) {
-                      setInputError('手机号必须是 11 位数字、以 1 开头');
-                      return;
-                    }
-                    setInputError(null);
-                    sendCode.mutate();
-                  }}
-                >
-                  {sendCode.isPending ? '发送中…' : '发送验证码'}
-                </Button>
-                <Button
-                  variant="pri"
-                  disabled={login.isPending}
-                  onClick={() => {
-                    const message = validateDeveloperLoginInput({ phone, code });
-                    if (message !== null) {
-                      setInputError(message);
-                      return;
-                    }
-                    setInputError(null);
-                    login.mutate();
-                  }}
-                >
-                  {login.isPending ? '登录中…' : '登录并进入客户目录'}
-                </Button>
+          {mode === 'password' ? (
+            <DeveloperPasswordLoginForm
+              onLogin={handlePasswordLogin}
+              onChangeRequired={(credentials) => {
+                setPendingCredentials(credentials);
+                setMode('change');
+              }}
+              onSwitchToSms={() => {
+                setPendingCredentials(null);
+                setMode('sms');
+              }}
+            />
+          ) : mode === 'change' && pendingCredentials ? (
+            <DeveloperPasswordChangeForm
+              currentPassword={pendingCredentials.currentPassword}
+              onSubmit={handlePasswordChange}
+              onBack={() => {
+                setPendingCredentials(null);
+                setMode('sms');
+              }}
+            />
+          ) : (
+            <Card>
+              <CardHeader
+                title="手机号验证码登录"
+                hint="验证码只通过短信下发给开发者账号绑定的手机号"
+              />
+              <div className="dev-cust__section">
+                <FormGrid>
+                  <Field label="手机号" required>
+                    <Input value={phone} onChange={setPhone} placeholder="11 位手机号" />
+                  </Field>
+                  <Field label="验证码" required>
+                    <Input value={code} onChange={setCode} placeholder="6 位数字" />
+                  </Field>
+                </FormGrid>
+                {inputError && <Alert kind="warn">{inputError}</Alert>}
+                {notice && <Alert kind="ok">{notice}</Alert>}
+                {problem && (
+                  <Alert kind="warn">
+                    <div>{problem.title}</div>
+                    <div className="muted">{problem.desc}</div>
+                  </Alert>
+                )}
+                <div className="dev-cust__section-h">
+                  <Button
+                    variant="sm"
+                    disabled={sendCode.isPending || !/^1[0-9]{10}$/.test(phone)}
+                    onClick={() => {
+                      if (!/^1[0-9]{10}$/.test(phone)) {
+                        setInputError('手机号必须是 11 位数字、以 1 开头');
+                        return;
+                      }
+                      setInputError(null);
+                      sendCode.mutate();
+                    }}
+                  >
+                    {sendCode.isPending ? '发送中…' : '发送验证码'}
+                  </Button>
+                  <Button
+                    variant="pri"
+                    disabled={login.isPending}
+                    onClick={() => {
+                      const message = validateDeveloperLoginInput({ phone, code });
+                      if (message !== null) {
+                        setInputError(message);
+                        return;
+                      }
+                      setInputError(null);
+                      login.mutate();
+                    }}
+                  >
+                    {login.isPending ? '登录中…' : '登录并进入客户目录'}
+                  </Button>
+                </div>
+                <DeveloperPasswordEntry
+                  enabled={passwordEnabled}
+                  onSwitch={() => setMode('password')}
+                />
               </div>
-            </div>
-          </Card>
+            </Card>
+          )}
         </main>
       </div>
     </div>

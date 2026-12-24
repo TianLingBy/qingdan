@@ -28,6 +28,8 @@ const PUBLIC_BASE_URL = 'https://qingdan.example';
 const SALES_POSITION_ID = '01900000-0000-7000-8000-000000000013';
 const UNASSIGNED_POSITION_ID = '01900000-0000-7000-8000-000000000017';
 const UNKNOWN_UUID = '01900000-0000-7000-8000-00000000ffff';
+const VIEW_PRICE_POSITION_ID = '01900000-0000-7000-8000-0000000000f1';
+const EMPTY_POSITION_ID = '01900000-0000-7000-8000-0000000000f2';
 
 interface PositionBody {
   id: string;
@@ -304,6 +306,116 @@ describe('platform 岗位（权限模板）端点（PGlite + seed 演示租户�
       payload: { name: '老板' },
     });
     expect(nameTaken.statusCode).toBe(422);
+  });
+
+  it('读回真实模板：空权限岗为 []、既有 view_price 可见；改其它动作保留 view_price，写校验不放宽', async () => {
+    await test.database.query(
+      `INSERT INTO position (id, tenant_id, name, kind, is_system, scope, status, preset_key)
+       VALUES ($1, $3, '含看价历史岗', '自定义', false, '租户级', '启用', NULL),
+              ($2, $3, '空权限开户口', '自定义', false, '租户级', '启用', NULL)`,
+      [VIEW_PRICE_POSITION_ID, EMPTY_POSITION_ID, DEMO_IDS.tenantId],
+    );
+    await test.database.query(
+      `INSERT INTO position_permission (tenant_id, position_id, domain, action, granted)
+       VALUES ($1, $2, 'inventory_qty', 'read', true),
+              ($1, $2, 'inventory_qty', 'view_price', true)`,
+      [DEMO_IDS.tenantId, VIEW_PRICE_POSITION_ID],
+    );
+
+    // 读响应能如实表达空模板与既有 view_price。
+    const listed = await app.inject({
+      method: 'GET',
+      url: '/api/v1/positions',
+      headers: { cookie: ownerCookie, 'x-request-id': 'req-position-read-real' },
+    });
+    expect(listed.statusCode).toBe(200);
+    const items = (listed.json() as { items: PositionBody[] }).items;
+    const viewPrice = items.find((item) => item.id === VIEW_PRICE_POSITION_ID);
+    const empty = items.find((item) => item.id === EMPTY_POSITION_ID);
+    expect(empty?.actions).toEqual([]);
+    expect(viewPrice?.actions).toEqual([
+      { domain: 'inventory_qty', actions: ['read', 'view_price'] },
+    ]);
+
+    // 更新其它动作：成功保存且既有看价保留；写入口仍不允许提交看价或空模板。
+    const update = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/positions/${VIEW_PRICE_POSITION_ID}`,
+      headers: {
+        cookie: ownerCookie,
+        origin: PUBLIC_BASE_URL,
+        'if-match': '"1"',
+        'x-request-id': 'req-position-update-preserve-viewprice',
+      },
+      payload: {
+        actions: [
+          { domain: 'inventory_qty', actions: ['read', 'export'] },
+          { domain: 'sales', actions: ['read'] },
+        ],
+      },
+    });
+    expect(update.statusCode).toBe(200);
+    const updated = update.json() as PositionBody;
+    expect(updated.actions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ domain: 'inventory_qty', actions: expect.arrayContaining(['export', 'read', 'view_price']) }),
+        expect.objectContaining({ domain: 'sales', actions: ['read'] }),
+      ]),
+    );
+    const readback = await app.inject({
+      method: 'GET',
+      url: '/api/v1/positions',
+      headers: { cookie: ownerCookie, 'x-request-id': 'req-position-readback-viewprice' },
+    });
+    const reread = (readback.json() as { items: PositionBody[] }).items.find(
+      (item) => item.id === VIEW_PRICE_POSITION_ID,
+    );
+    expect(reread?.actions.find((entry) => entry.domain === 'inventory_qty')?.actions).toEqual(
+      expect.arrayContaining(['read', 'export', 'view_price']),
+    );
+
+    // 空模板读回不被误报/写坏；写入其它动作成功且不会凭空增加看价。
+    const emptyUpdate = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/positions/${EMPTY_POSITION_ID}`,
+      headers: {
+        cookie: ownerCookie,
+        origin: PUBLIC_BASE_URL,
+        'if-match': '"1"',
+        'x-request-id': 'req-position-update-empty-read',
+      },
+      payload: { actions: [{ domain: 'sales', actions: ['read'] }] },
+    });
+    expect(emptyUpdate.statusCode).toBe(200);
+    const emptyUpdated = emptyUpdate.json() as PositionBody;
+    expect(emptyUpdated.actions).toEqual([{ domain: 'sales', actions: ['read'] }]);
+    expect(emptyUpdated.actions.some((entry) => entry.actions.includes('view_price'))).toBe(false);
+
+    // 写契约不放宽：空模板或提交 view_price 仍 422。
+    const emptyRejected = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/positions/${EMPTY_POSITION_ID}`,
+      headers: {
+        cookie: ownerCookie,
+        origin: PUBLIC_BASE_URL,
+        'if-match': `"${emptyUpdated.version}"`,
+        'x-request-id': 'req-position-update-empty-reject',
+      },
+      payload: { actions: [] },
+    });
+    expect(emptyRejected.statusCode).toBe(422);
+    const viewPriceRejected = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/positions/${EMPTY_POSITION_ID}`,
+      headers: {
+        cookie: ownerCookie,
+        origin: PUBLIC_BASE_URL,
+        'if-match': `"${emptyUpdated.version}"`,
+        'x-request-id': 'req-position-update-viewprice-reject',
+      },
+      payload: { actions: [{ domain: 'sales', actions: ['read', 'view_price'] }] },
+    });
+    expect(viewPriceRejected.statusCode).toBe(422);
   });
 
   it('delete：未占用岗位停用 → 200 + 新 ETag + 审计带快照；已停用再删幂等', async () => {

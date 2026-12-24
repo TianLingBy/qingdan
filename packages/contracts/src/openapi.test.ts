@@ -62,4 +62,12 @@ describe('OpenAPI 3.1 发射', () => {
     const audit = doc.paths['/api/v1/audit-logs']!.get as Record<string, unknown>;
     expect(audit.security).toHaveLength(2);
   });
+
+  it('权限覆盖读端点声明强 ETag 响应头', () => {
+    const op = doc.paths['/api/v1/employees/{employeeId}/permissions']!.get as {
+      responses?: Record<string, { headers?: Record<string, { schema?: { type?: string; pattern?: string } }> }>;
+    };
+    const header = op.responses?.['200']?.headers?.ETag;
+    expect(header?.schema).toMatchObject({ type: 'string', pattern: '^"\\d+"$' });
+  });
 });

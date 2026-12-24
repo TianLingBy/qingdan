@@ -39,6 +39,8 @@ export interface RouteDef {
   readonly response?: {
     readonly status: number;
     readonly schema: z.ZodTypeAny;
+    /** 成功响应头（如 ETag）；键为头名，值为 Zod 校验/文档形态。 */
+    readonly headers?: Readonly<Record<string, z.ZodTypeAny>>;
   };
 }
 

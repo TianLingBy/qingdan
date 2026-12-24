@@ -26,7 +26,8 @@ import { requestIdFor } from '../../../platform/http/request-id.js';
  * 口径（契约注释为准）：
  * - 岗位归 `permission` 功能域（D44），scope = `permission.<动作>`；不新增 position 功能域；
  * - 权限模板 = 功能域 × 动作（D4），落 `position_permission`（granted=true 行）；
- *   `view_price` 是数据可见性开关、不进动作勾选表（契约层已拒）；
+ *   `view_price` 是数据可见性开关、写入口仍拒绝；但历史/预设岗位已含的 `view_price`
+ *   在读响应如实返回，更新其它动作时保留、不误删；
  * - `presetKey` 只接受服务端预设值或 null（D60②），且不可改（更新入参没有它）；
  * - **停用 = 软删除**（status='停用'），不物理删；已停用再删幂等成功
  *   （与 employee.disable / token.revoke 同口径）；**被员工占用的岗位不允许删**
@@ -177,17 +178,21 @@ async function loadPositionEntity(
   };
 }
 
-/** 模板落库：全量替换该岗位的 granted=true 行（与员工绑定替换同口径）。 */
+/**
+ * 模板落库：全量替换该岗位的可写动作行。
+ * 历史/预设已有的 `view_price` 行不在写入口允许范围内，更新其它动作时原样保留，避免误删既有看价授权。
+ */
 async function replaceActions(
   tx: SqlClient,
   positionId: string,
   tenantId: string,
   actions: Position['actions'],
 ): Promise<void> {
-  await tx.query('DELETE FROM position_permission WHERE position_id = $1 AND tenant_id = $2', [
-    positionId,
-    tenantId,
-  ]);
+  await tx.query(
+    `DELETE FROM position_permission
+      WHERE position_id = $1 AND tenant_id = $2 AND action <> 'view_price'`,
+    [positionId, tenantId],
+  );
   for (const entry of actions) {
     for (const action of entry.actions) {
       await tx.query(

@@ -65,6 +65,27 @@ const SendCodeInput = z.object({
 const SendCodeOutput = z.object({
   sent: z.literal(true),
 });
+const LoginOptionsOutput = z.object({
+  passwordLoginEnabled: z.boolean(),
+});
+const PasswordLoginInput = z.object({
+  phone: z.string().min(6).max(32),
+  password: z.string().min(1).max(128),
+});
+const PasswordLoginOutput = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('ok'),
+    employeeId: z.string(),
+    tenantId: z.string(),
+    displayName: z.string(),
+  }),
+  z.object({ status: z.literal('password_change_required') }),
+]);
+const PasswordChangeInput = z.object({
+  phone: z.string().min(6).max(32),
+  currentPassword: z.string().min(1).max(128),
+  newPassword: z.string().min(8).max(128),
+});
 const MeOutput = z.object({
   employeeId: z.string(),
   tenantId: z.string(),
@@ -85,14 +106,21 @@ const CreateApiTokenInput = z.object({
   ipAllowlist: z.array(z.string()).optional(),
 });
 
+export const PermissionOverrideEntrySchema = z.object({
+  domain: z.enum(DOMAIN_KEYS as [string, ...string[]]),
+  action: z.enum(ACTION_KEYS as [string, ...string[]]),
+  granted: z.boolean(),
+});
+
+export const PermissionOverrideListSchema = z.object({
+  items: z.array(PermissionOverrideEntrySchema),
+});
+
+/** 员工权限读回/写回的强版本 ETag（`"<employee.version>"`）。 */
+export const ETagHeaderSchema = z.string().regex(/^"\d+"$/, 'ETag 必须是强版本 "\\"<version>\\""');
+
 const PermissionOverrideInput = z.object({
-  overrides: z.array(
-    z.object({
-      domain: z.enum(DOMAIN_KEYS as [string, ...string[]]),
-      action: z.enum(ACTION_KEYS as [string, ...string[]]),
-      granted: z.boolean(),
-    }),
-  ),
+  overrides: z.array(PermissionOverrideEntrySchema),
 });
 
 const IdParam = z.object({ id: z.string() });
@@ -174,6 +202,42 @@ export const ROUTES: readonly RouteDef[] = [
     audit: { kind: 'none' },
     response: { status: 200, schema: MeOutput },
   }),
+  // —— 员工内测密码登录（本地候选，默认关闭；原短信登录/开发者登录不变）——
+  defineRoute({
+    operationId: 'platform.auth.login_options',
+    method: 'GET',
+    path: '/api/v1/auth/login-options',
+    domain: 'employee',
+    action: 'read',
+    summary: '登录方式开关（员工内测密码登录是否启用）',
+    audit: { kind: 'none' },
+    publicAccess: true,
+    response: { status: 200, schema: LoginOptionsOutput },
+  }),
+  defineRoute({
+    operationId: 'platform.auth.password_login',
+    method: 'POST',
+    path: '/api/v1/auth/password/login',
+    domain: 'employee',
+    action: 'read',
+    summary: '员工内测密码登录（临时密码首次必须改密，改密前不发业务会话）',
+    audit: { kind: 'write' },
+    ai: { policy: 'forbid' },
+    request: { body: PasswordLoginInput },
+    response: { status: 200, schema: PasswordLoginOutput },
+  }),
+  defineRoute({
+    operationId: 'platform.auth.password_change',
+    method: 'POST',
+    path: '/api/v1/auth/password/change',
+    domain: 'employee',
+    action: 'read',
+    summary: '员工内测密码首次/重置后改密（成功后签发业务会话）',
+    audit: { kind: 'write' },
+    ai: { policy: 'forbid' },
+    request: { body: PasswordChangeInput },
+    response: { status: 200, schema: LoginOutput },
+  }),
   defineRoute({
     operationId: 'platform.employee.read',
     method: 'GET',
@@ -237,6 +301,21 @@ export const ROUTES: readonly RouteDef[] = [
     requiresIfMatch: true,
   }),
   defineRoute({
+    operationId: 'platform.permission.read',
+    method: 'GET',
+    path: '/api/v1/employees/{employeeId}/permissions',
+    domain: 'permission',
+    action: 'read',
+    summary: '读取员工个人级权限覆盖（D50；只返回已落库的差异项，无覆盖返回空 items，响应头 ETag 为员工当前强版本）',
+    audit: { kind: 'none' },
+    ai: { policy: 'forbid', reasonRequired: true },
+    response: {
+      status: 200,
+      schema: PermissionOverrideListSchema,
+      headers: { ETag: ETagHeaderSchema },
+    },
+  }),
+  defineRoute({
     operationId: 'platform.permission.update',
     method: 'PATCH',
     path: '/api/v1/employees/{employeeId}/permissions',
@@ -245,8 +324,8 @@ export const ROUTES: readonly RouteDef[] = [
     summary: '员工个人级权限覆盖（D50；经理不可改老板/财务/其他经理）',
     audit: { kind: 'write' },
     ai: { policy: 'forbid', reasonRequired: true },
-    // If-Match 选填（员工 version 暂无读接口）：缺省跳过版本校验并审计 versionChecked=false；
-    // 传入则仍按强 ETag 校验。见 permission-overrides.ts 用例注释。
+    // 历史 PATCH 兼容口径：If-Match 仍选填（缺省跳过版本校验并审计 versionChecked=false）；
+    // 传入则按强 ETag 校验。读端点已回 ETag，新客户端应带其首次提交。见 permission-overrides.ts 用例注释。
     requiresIfMatch: false,
     dryRun: true,
     request: { body: PermissionOverrideInput },

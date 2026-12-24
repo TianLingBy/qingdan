@@ -22,10 +22,11 @@ import { requestIdFor } from '../../../platform/http/request-id.js';
  *   - 不一致 ⇒ upsert 覆盖行。
  *
  * 边界（服务端判定，前端隐藏不算数）：
+ *   - 读回端点要求 `permission.read`，返回 `{ items }` 并在 ETag 头带员工当前版本（便于首次提交做并发校验）；
  *   - 调用者必须有 `permission.update`；
  *   - 非老板不可改老板（is_owner=true）、经理岗位、财务岗位持有者 —— 403，原因进 details；
- *     「经理 / 财务」按岗位 `preset_key` 判定（改名不可绕过）；自定义岗位（preset_key IS NULL）
- *     过渡期保留名称包含兜底；
+ *     边界只认岗位 `preset_key`（manager / finance）；自定义岗位（preset_key IS NULL）
+ *     不按名称兜底，改岗位名不影响判定；
  *   - 非老板不可改自己（防自我提权）—— 403 `SELF_ESCALATION_DENIED`；
  *   - 非老板每条 `granted=true` 的权限必须 ⊆ 调用者自己的生效 scope，任一项超出 → 403，
  *     details.denied 列出被拒项，整单不落库；`granted=false`（减权）不受此限；
@@ -42,6 +43,7 @@ type DryRunChange = DryRunResult['changes'][number];
 type DryRunIssue = DryRunResult['errors'][number];
 
 const ACTION = 'platform.permission.update';
+const READ_ACTION = 'platform.permission.read';
 const OBJECT_TYPE = 'employee';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -106,10 +108,10 @@ function requirePrincipal(request: FastifyRequest): Principal {
   return principal;
 }
 
-function requireDatabase(ctx: PermissionOverrideContext): Database {
+function requireDatabase(ctx: PermissionOverrideContext, action: string = ACTION): Database {
   const database = ctx.database;
   if (!database) {
-    throw new AppError('NOT_IMPLEMENTED', `数据库未配置，${ACTION} 不可用`, { operationId: ACTION });
+    throw new AppError('NOT_IMPLEMENTED', `数据库未配置，${action} 不可用`, { operationId: action });
   }
   return database;
 }
@@ -217,9 +219,8 @@ async function loadCallerIsOwner(
 }
 
 async function loadTarget(tx: SqlClient, employeeId: string, tenantId: string): Promise<TargetRow> {
-  // 经理 / 财务边界优先按岗位 preset_key 判定（改名不可绕过）。
-  // 过渡兼容：preset_key IS NULL 的自定义岗位仍按名称包含「经理 / 财务」兜底，
-  // 避免旧库（0003 迁移不回填）里未重跑 seed 的预设岗位失去保护。
+  // 经理 / 财务边界只认岗位 preset_key（改名不可绕过）；自定义岗位（preset_key IS NULL）
+  // 不按名称兜底，哪怕岗位名里带「经理 / 财务」也不享有特权。
   const result = await tx.query<TargetRow>(
     `SELECT e.is_owner,
             e.version,
@@ -229,10 +230,7 @@ async function loadTarget(tx: SqlClient, employeeId: string, tenantId: string): 
                 JOIN position p ON p.id = ecp.position_id AND p.tenant_id = ecp.tenant_id
                WHERE ecp.employee_id = e.id
                  AND ecp.tenant_id = e.tenant_id
-                 AND (
-                   p.preset_key = 'manager'
-                   OR (p.preset_key IS NULL AND p.name LIKE '%经理%')
-                 )
+                 AND p.preset_key = 'manager'
             ) AS is_manager,
             EXISTS (
               SELECT 1
@@ -240,10 +238,7 @@ async function loadTarget(tx: SqlClient, employeeId: string, tenantId: string): 
                 JOIN position p ON p.id = ecp.position_id AND p.tenant_id = ecp.tenant_id
                WHERE ecp.employee_id = e.id
                  AND ecp.tenant_id = e.tenant_id
-                 AND (
-                   p.preset_key = 'finance'
-                   OR (p.preset_key IS NULL AND p.name LIKE '%财务%')
-                 )
+                 AND p.preset_key = 'finance'
             ) AS is_finance
        FROM employee e
       WHERE e.id = $1 AND e.tenant_id = $2`,
@@ -552,6 +547,42 @@ async function executeDryRun(input: {
     );
     return { dryRun: true, valid: false, changes: [], errors };
   }
+}
+
+/** 读员工个人权限覆盖：只返回已落库的差异项；无覆盖返回空数组，缺 permission.read → 403。 */
+export async function readPermissionOverrides(
+  ctx: PermissionOverrideContext,
+): Promise<{ items: OverrideItem[] }> {
+  const database = requireDatabase(ctx, READ_ACTION);
+  const principal = requirePrincipal(ctx.request);
+  if (!allowsScope(principal.scope, 'permission', 'read')) {
+    throw new AppError('FORBIDDEN', '缺少 permission.read 权限');
+  }
+
+  const targetId = parseEmployeeId(ctx.request);
+  const result = await withTenant(database, principal.tenantId, (tx) =>
+    // 单条 SQL 同一快照读取 employee.version 与覆盖项；跨租户/不存在一律 404。
+    tx.query<{ version: number; items: OverrideItem[] | null }>(
+      `SELECT e.version,
+              COALESCE((
+                SELECT json_agg(
+                         json_build_object('domain', o.domain, 'action', o.action, 'granted', o.granted)
+                         ORDER BY o.domain, o.action
+                       )
+                  FROM employee_permission_override o
+                 WHERE o.employee_id = e.id AND o.tenant_id = e.tenant_id
+              ), '[]'::json) AS items
+         FROM employee e
+        WHERE e.id = $1 AND e.tenant_id = $2`,
+      [targetId, principal.tenantId],
+    ),
+  );
+  const row = result.rows[0];
+  if (!row) throw new AppError('NOT_FOUND', '目标员工不存在');
+  const snapshot = { version: Number(row.version), items: row.items ?? [] };
+  // 读回带员工当前版本 ETag（响应体仍是 { items }）；客户端首次提交即可带 If-Match 识别并发修改。
+  ctx.reply.header('ETag', etagOf(snapshot.version));
+  return { items: snapshot.items };
 }
 
 export async function updatePermissionOverrides(

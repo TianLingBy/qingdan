@@ -10,7 +10,7 @@ import { createTestDatabase, type TestDatabase } from '../../testing/pglite.js';
  * M1-E 员工个人级权限覆盖（D50 / D54③ / D59）：
  *   - 老板可增可减，生效权限立刻反映在 computeAuthz；
  *   - 经理边界：老板 / 经理 / 财务一律 403；普通员工可改；
- *   - 经理边界按 preset_key 判定：岗位改名成「店长」仍被拦；preset_key IS NULL 的旧岗位按名称兜底；
+ *   - 经理边界只认 preset_key：预设岗位改名仍被拦；preset_key IS NULL 的自定义岗位不按名称兜底；
  *   - 非老板不可改自己；授予项必须 ⊆ 调用者自身权限（减权不受限）；
  *   - 无 permission.update → 403；
  *   - If-Match 选填：缺省跳过版本校验并审计 versionChecked=false；非法 / 不匹配仍 409；
@@ -28,6 +28,11 @@ const FINANCE_EMPLOYEE_ID = '01900000-0000-7000-8000-000000000025';
 /** 预设经理岗，但展示名改成了「店长」：验证边界不再靠名称子串。 */
 const RENAMED_MANAGER_POSITION_ID = '01900000-0000-7000-8000-000000000019';
 const RENAMED_MANAGER_EMPLOYEE_ID = '01900000-0000-7000-8000-000000000026';
+/** 自定义岗位（preset_key IS NULL），名称故意同时含「经理 / 财务」：不受边界保护。 */
+const CUSTOM_NAMED_POSITION_ID = '01900000-0000-7000-8000-000000000020';
+const CUSTOM_NAMED_EMPLOYEE_ID = '01900000-0000-7000-8000-000000000027';
+const OTHER_TENANT_ID = '01900000-0000-7000-8000-000000000030';
+const OTHER_TENANT_EMPLOYEE_ID = '01900000-0000-7000-8000-000000000031';
 
 interface OverrideRow {
   domain: string;
@@ -94,6 +99,16 @@ describe('platform 员工个人级权限覆盖（PGlite + seed 演示租户）',
     });
   }
 
+  function getPermissions(cookie: string | undefined, employeeId: string, requestId: string) {
+    const headers: Record<string, string> = { 'x-request-id': requestId };
+    if (cookie) headers.cookie = cookie;
+    return app.inject({
+      method: 'GET',
+      url: `/api/v1/employees/${employeeId}/permissions`,
+      headers,
+    });
+  }
+
   async function overridesOf(employeeId: string): Promise<OverrideRow[]> {
     const result = await test.database.query<OverrideRow>(
       `SELECT domain, action, granted, operator_id
@@ -134,10 +149,10 @@ describe('platform 员工个人级权限覆盖（PGlite + seed 演示租户）',
   beforeAll(async () => {
     test = await createTestDatabase();
     await seed(test.database);
-    // seed 只有 老板/经理/销售/纯仓管；补一个「财务」岗位与员工来验经理边界。
+    // seed 只有 老板/经理/销售/纯仓管；补一个预设财务岗（展示名改成「出纳」）与员工来验 preset_key 边界。
     await test.database.query(
-      `INSERT INTO position (id, tenant_id, name, kind, is_system, scope, status)
-       VALUES ($1, $2, '财务', '预设', true, '租户级', '启用')`,
+      `INSERT INTO position (id, tenant_id, name, kind, is_system, scope, status, preset_key)
+       VALUES ($1, $2, '出纳', '预设', true, '租户级', '启用', 'finance')`,
       [FINANCE_POSITION_ID, DEMO_IDS.tenantId],
     );
     await test.database.query(
@@ -181,6 +196,34 @@ describe('platform 员工个人级权限覆盖（PGlite + seed 演示租户）',
         DEMO_IDS.companyId,
         RENAMED_MANAGER_POSITION_ID,
       ],
+    );
+
+    // 自定义岗位 preset_key IS NULL，名称包含经理/财务也不应触发边界保护。
+    await test.database.query(
+      `INSERT INTO position (id, tenant_id, name, kind, is_system, scope, status, preset_key)
+       VALUES ($1, $2, '财务经理（自定义）', '自定义', false, '租户级', '启用', NULL)`,
+      [CUSTOM_NAMED_POSITION_ID, DEMO_IDS.tenantId],
+    );
+    await test.database.query(
+      `INSERT INTO employee (id, tenant_id, employee_no, phone, name, status, is_owner)
+       VALUES ($1, $2, '000007', '10000000007', '钱名', '在职', false)`,
+      [CUSTOM_NAMED_EMPLOYEE_ID, DEMO_IDS.tenantId],
+    );
+    await test.database.query(
+      `INSERT INTO employee_company_position (tenant_id, employee_id, company_id, position_id)
+       VALUES ($1, $2, $3, $4)`,
+      [DEMO_IDS.tenantId, CUSTOM_NAMED_EMPLOYEE_ID, DEMO_IDS.companyId, CUSTOM_NAMED_POSITION_ID],
+    );
+
+    // 另一个租户的同名目标员工，用于验证跨租户 GET 一律 404。
+    await test.database.query(
+      `INSERT INTO tenant (id, name, status) VALUES ($1, '另一租户', '启用')`,
+      [OTHER_TENANT_ID],
+    );
+    await test.database.query(
+      `INSERT INTO employee (id, tenant_id, employee_no, phone, name, status, is_owner)
+       VALUES ($1, $2, '000001', '10000000091', '别户员工', '在职', false)`,
+      [OTHER_TENANT_EMPLOYEE_ID, OTHER_TENANT_ID],
     );
 
     app = buildApp({
@@ -256,7 +299,7 @@ describe('platform 员工个人级权限覆盖（PGlite + seed 演示租户）',
         requestId: 'req-perm-manager-self',
       },
       {
-        // 财务岗 preset_key IS NULL（模拟旧库），名称含「财务」→ 过渡兜底仍拦。
+        // 预设财务岗展示名改成「出纳」，preset_key=finance → 仍拦。
         target: FINANCE_EMPLOYEE_ID,
         reason: 'TARGET_IS_FINANCE',
         requestId: 'req-perm-manager-finance',
@@ -295,6 +338,25 @@ describe('platform 员工个人级权限覆盖（PGlite + seed 演示租户）',
     );
     expect(allowed.statusCode).toBe(204);
     expect(await overridesOf(DEMO_IDS.warehouseEmployeeId)).toEqual([
+      {
+        domain: 'sales',
+        action: 'read',
+        granted: true,
+        operator_id: DEMO_IDS.managerEmployeeId,
+      },
+    ]);
+  });
+
+  it('自定义岗位 preset_key IS NULL 名称含经理/财务也不受保护：经理可正常改', async () => {
+    const version = await versionOf(CUSTOM_NAMED_EMPLOYEE_ID);
+    const response = await patch(
+      managerCookie,
+      CUSTOM_NAMED_EMPLOYEE_ID,
+      [{ domain: 'sales', action: 'read', granted: true }],
+      { requestId: 'req-perm-manager-custom-name', ifMatch: String(version) },
+    );
+    expect(response.statusCode).toBe(204);
+    expect(await overridesOf(CUSTOM_NAMED_EMPLOYEE_ID)).toEqual([
       {
         domain: 'sales',
         action: 'read',
@@ -589,5 +651,83 @@ describe('platform 员工个人级权限覆盖（PGlite + seed 演示租户）',
     expect(response.statusCode).toBe(422);
     const rows = await overridesOf(DEMO_IDS.salesEmployeeId);
     expect(rows.some((row) => row.domain === 'developer_customer_accounts')).toBe(false);
+  });
+
+  it('GET 个人覆盖：空 items / 保存后读回加/减差异项 / ETag 支持首次提交识别并发冲突', async () => {
+    const financeVersion = await versionOf(FINANCE_EMPLOYEE_ID);
+    const empty = await getPermissions(ownerCookie, FINANCE_EMPLOYEE_ID, 'req-perm-get-empty');
+    expect(empty.statusCode).toBe(200);
+    expect(empty.json()).toEqual({ items: [] });
+    expect(empty.headers.etag).toBe(`"${financeVersion}"`);
+
+    const version = await versionOf(RENAMED_MANAGER_EMPLOYEE_ID);
+    const saved = await patch(
+      ownerCookie,
+      RENAMED_MANAGER_EMPLOYEE_ID,
+      [
+        { domain: 'audit', action: 'read', granted: true },
+        { domain: 'sales', action: 'read', granted: false },
+      ],
+      { requestId: 'req-perm-get-save', ifMatch: String(version) },
+    );
+    expect(saved.statusCode).toBe(204);
+
+    const read = await getPermissions(ownerCookie, RENAMED_MANAGER_EMPLOYEE_ID, 'req-perm-get-owner');
+    expect(read.statusCode).toBe(200);
+    expect(read.json()).toEqual({
+      items: [
+        { domain: 'audit', action: 'read', granted: true },
+        { domain: 'sales', action: 'read', granted: false },
+      ],
+    });
+    expect(read.headers.etag).toBe(`"${version + 1}"`);
+
+    // A 读走 ETag 后 B 修改员工；A 首次提交用该 ETag 仍必须识别冲突，不能静默覆盖。
+    const later = await patch(
+      ownerCookie,
+      RENAMED_MANAGER_EMPLOYEE_ID,
+      [{ domain: 'product', action: 'read', granted: true }],
+      { requestId: 'req-perm-get-later-writer' },
+    );
+    expect(later.statusCode).toBe(204);
+    const staleFirstSubmit = await patch(
+      ownerCookie,
+      RENAMED_MANAGER_EMPLOYEE_ID,
+      [{ domain: 'audit', action: 'read', granted: false }],
+      {
+        requestId: 'req-perm-get-first-submit-conflict',
+        ifMatch: String(read.headers.etag).replace(/"/g, ''),
+      },
+    );
+    expect(staleFirstSubmit.statusCode).toBe(409);
+    expect(staleFirstSubmit.json()).toMatchObject({ code: 'VERSION_CONFLICT' });
+
+    // 有 permission.read 的经理也可读；读端点不改变任何写入语义。
+    const managerRead = await getPermissions(managerCookie, RENAMED_MANAGER_EMPLOYEE_ID, 'req-perm-get-manager');
+    expect(managerRead.statusCode).toBe(200);
+    expect(managerRead.json().items.length).toBe(3);
+  });
+
+  it('GET 个人覆盖：401 未认证 / 403 缺 permission.read / 跨租户与不存在 404', async () => {
+    const anonymous = await getPermissions(undefined, FINANCE_EMPLOYEE_ID, 'req-perm-get-anon');
+    expect(anonymous.statusCode).toBe(401);
+
+    const forbidden = await getPermissions(salesCookie, FINANCE_EMPLOYEE_ID, 'req-perm-get-forbidden');
+    expect(forbidden.statusCode).toBe(403);
+    expect(forbidden.json()).toMatchObject({ code: 'FORBIDDEN' });
+
+    const crossTenant = await getPermissions(
+      ownerCookie,
+      OTHER_TENANT_EMPLOYEE_ID,
+      'req-perm-get-cross-tenant',
+    );
+    expect(crossTenant.statusCode).toBe(404);
+
+    const missing = await getPermissions(
+      ownerCookie,
+      '01900000-0000-7000-8000-0000000000ff',
+      'req-perm-get-missing',
+    );
+    expect(missing.statusCode).toBe(404);
   });
 });
