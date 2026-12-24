@@ -12,6 +12,7 @@ import {
   TableScroll,
 } from '../../components/TableChrome';
 import { ExportButton } from '../../components/ExportButton';
+import { DetailMetaDot } from '../../components/OrderDetailUI';
 import { Icon, type IconName } from '../../components/icons/Icon';
 import { useActiveCompany } from '../../layouts/company-switcher';
 import { allows } from '../../lib/access';
@@ -429,6 +430,67 @@ function StateRows({
   );
 }
 
+export interface SplitTraceView {
+  readonly orderId: string | null;
+  readonly orderNo: string | null;
+  readonly fromBatchNo: string | null;
+}
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function splitOrderLabel(value: string | null): string | null {
+  const trimmed = value?.trim() ?? '';
+  if (!trimmed || UUID_RE.test(trimmed)) return null;
+  if (
+    /^N-(?:[^-]+-)?\d{8}-\d{4}$/i.test(trimmed) ||
+    /^N-\d{4}-\d{3,4}$/i.test(trimmed)
+  ) {
+    return sourceDocLabel('N', '', trimmed);
+  }
+  return trimmed;
+}
+
+/**
+ * 拆批来源（#619）：只画后端真实可读的 N 单号与原批批次号。
+ * 双 null（存量批次）或两项都不可读时整行不渲染；不用 UUID / 前 200 条列表兜底。
+ */
+export function SplitTraceMeta({
+  splitTrace,
+}: {
+  readonly splitTrace: SplitTraceView;
+}) {
+  const orderLabel = splitOrderLabel(splitTrace.orderNo);
+  const batchNo = splitTrace.fromBatchNo?.trim() ?? '';
+  const batchLabel =
+    batchNo && !UUID_RE.test(batchNo) ? displayBatchNo(batchNo) : null;
+  if (!orderLabel && !batchLabel) return null;
+  const orderHref =
+    orderLabel && splitTrace.orderId
+      ? sourceDocHref('N', splitTrace.orderId)
+      : null;
+  return (
+    <p className="detail-meta">
+      <span>拆批来源：</span>
+      {orderLabel ? (
+        orderHref ? (
+          <a
+            className="link"
+            href={orderHref}
+            title={`打开拆批来源 N 单 ${splitTrace.orderNo?.trim() ?? ''}`}
+          >
+            {orderLabel}
+          </a>
+        ) : (
+          <span>{orderLabel}</span>
+        )
+      ) : null}
+      {orderLabel && batchLabel ? <DetailMetaDot /> : null}
+      {batchLabel ? <span title={batchNo}>{batchLabel}</span> : null}
+    </p>
+  );
+}
+
 export interface InventoryFlowsPageViewProps {
   readonly state: ReturnType<typeof resolveListState>;
   readonly rows: readonly InventoryFlow[];
@@ -446,6 +508,7 @@ export interface InventoryFlowsPageViewProps {
    */
   readonly filterCounts: Readonly<Record<FlowDirectionFilter, number>>;
   readonly batchLabel?: string;
+  readonly splitTrace?: SplitTraceView | null;
   readonly canExport: boolean;
   readonly pageIndex: number;
   readonly hasNext: boolean;
@@ -470,6 +533,7 @@ export function InventoryFlowsPageView({
   direction,
   filterCounts,
   batchLabel,
+  splitTrace,
   canExport,
   pageIndex,
   hasNext,
@@ -545,6 +609,8 @@ export function InventoryFlowsPageView({
             只追加，不允许改历史流水
           </span>
         </Toolbar>
+
+        {splitTrace ? <SplitTraceMeta splitTrace={splitTrace} /> : null}
 
         <div id="tbl">
           <div
@@ -733,6 +799,131 @@ export function InventoryFlowsPage() {
   const canReadSales = allows(me.data?.scope, 'sales', 'read');
   const canReadInternalTrade = allows(me.data?.scope, 'internal_trade', 'read');
   const canReadStocktake = allows(me.data?.scope, 'stocktake', 'read');
+  const canReadInventoryQty = allows(me.data?.scope, 'inventory_qty', 'read');
+  const canReadAllInternalTrades = allows(
+    me.data?.scope,
+    'internal_trade',
+    'read_all',
+  );
+  const myCompanyIds = me.data?.companyIds ?? [];
+
+  // #619：批次详情带拆批回溯字段。只认后端详情接口，权限 / 公司 / 批次 / 身份校验
+  // 全部在展示前做；任何一步失败都静默隐藏，不影响主流水。
+  const splitBatchDetail = useQuery({
+    queryKey: inventoryQueryKeys.batch(batchId ?? null),
+    queryFn: () => inventoryApi.getBatch(batchId!),
+    enabled: Boolean(batchId) && me.isSuccess && canReadInventoryQty,
+    retry: false,
+  });
+  const currentSplitBatch =
+    me.isSuccess &&
+    canReadInventoryQty &&
+    batchId &&
+    splitBatchDetail.isSuccess &&
+    splitBatchDetail.data &&
+    splitBatchDetail.data.id === batchId &&
+    myCompanyIds.includes(splitBatchDetail.data.companyId) &&
+    (!companyId || splitBatchDetail.data.companyId === companyId)
+      ? splitBatchDetail.data
+      : null;
+  const splitOrderId = currentSplitBatch?.splitOrderId ?? null;
+  const splitFromBatchId = currentSplitBatch?.splitFromBatchId ?? null;
+  const splitOrder = useQuery({
+    queryKey: internalTradeQueryKeys.detail(splitOrderId),
+    queryFn: () => internalTradesApi.detail(splitOrderId!),
+    enabled:
+      splitOrderId !== null &&
+      currentSplitBatch !== null &&
+      me.isSuccess &&
+      canReadInternalTrade,
+    retry: false,
+  });
+  const readableSplitOrder = (() => {
+    const data = splitOrder.data;
+    if (
+      !data ||
+      !splitOrder.isSuccess ||
+      !splitOrderId ||
+      !currentSplitBatch ||
+      !me.isSuccess ||
+      !canReadInternalTrade ||
+      data.id !== splitOrderId
+    ) {
+      return null;
+    }
+    if (
+      !myCompanyIds.includes(data.fromCompanyId) &&
+      !myCompanyIds.includes(data.toCompanyId)
+    ) {
+      return null;
+    }
+    if (
+      data.fromCompanyId !== currentSplitBatch.companyId &&
+      data.toCompanyId !== currentSplitBatch.companyId
+    ) {
+      return null;
+    }
+    if (!canReadAllInternalTrades && data.handlerId !== me.data?.employeeId) {
+      return null;
+    }
+    return data;
+  })();
+  const orderSettled =
+    splitOrderId === null ||
+    !canReadInternalTrade ||
+    !me.isSuccess ||
+    splitOrder.isError ||
+    splitOrder.isSuccess;
+  const canResolveSourceBatch =
+    readableSplitOrder !== null
+      ? myCompanyIds.includes(readableSplitOrder.fromCompanyId)
+      : currentSplitBatch !== null &&
+        myCompanyIds.some((id) => id !== currentSplitBatch.companyId);
+  const splitSourceBatch = useQuery({
+    queryKey: inventoryQueryKeys.batch(splitFromBatchId),
+    queryFn: () => inventoryApi.getBatch(splitFromBatchId!),
+    enabled:
+      splitFromBatchId !== null &&
+      currentSplitBatch !== null &&
+      me.isSuccess &&
+      canReadInventoryQty &&
+      orderSettled &&
+      canResolveSourceBatch,
+    retry: false,
+  });
+  const readableSourceBatch = (() => {
+    const data = splitSourceBatch.data;
+    if (
+      !data ||
+      !splitSourceBatch.isSuccess ||
+      !splitFromBatchId ||
+      !currentSplitBatch ||
+      !me.isSuccess ||
+      !canReadInventoryQty ||
+      data.id !== splitFromBatchId ||
+      !myCompanyIds.includes(data.companyId)
+    ) {
+      return null;
+    }
+    if (
+      readableSplitOrder &&
+      data.companyId !== readableSplitOrder.fromCompanyId
+    ) {
+      return null;
+    }
+    return data;
+  })();
+  const splitOrderNo = readableSplitOrder?.orderNo?.trim() || null;
+  const splitSourceBatchNo = readableSourceBatch?.batchNo?.trim() || null;
+  const splitTrace: SplitTraceView | null =
+    splitOrderNo || splitSourceBatchNo
+      ? {
+          orderId:
+            splitOrderNo && readableSplitOrder ? readableSplitOrder.id : null,
+          orderNo: splitOrderNo,
+          fromBatchNo: splitSourceBatchNo,
+        }
+      : null;
   const products = useQuery({
     queryKey: PRODUCT_DIRECTORY_KEY,
     queryFn: () => masterdataApi.listProducts({ limit: 200 }),
@@ -992,6 +1183,7 @@ export function InventoryFlowsPage() {
             shortId(batchId))
           : undefined
       }
+      splitTrace={splitTrace}
       canExport={canExport}
       pageIndex={pageIndex}
       hasNext={Boolean(flows.data?.nextCursor)}
