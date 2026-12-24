@@ -48,6 +48,16 @@ jobs:
           hit=""
           for path in "${FROZEN[@]}"; do
             while IFS= read -r file; do
+              # #636（候选 #637）：仅 4 个已批准冻结文件，逐路径比对候选提交 f13a64a785a22997c509f8cfe048f0f86ca9fd04。
+              if [[ "$PR_NUMBER" == 637 && "$BASE_REF" == main ]]; then
+                case "$file" in
+                  apps/api/src/modules/sales/repo.ts|\
+                  apps/api/src/modules/sales/usecases/customer-returns.test.ts|\
+                  apps/api/src/platform/authz/handler-mask.ts|\
+                  apps/api/src/platform/authz/handler-mask.test.ts)
+                    if git diff --quiet f13a64a785a22997c509f8cfe048f0f86ca9fd04 HEAD -- "$file"; then continue; fi ;;
+                esac
+              fi
               # #600 收尾：仅 #606 → main 的 12 个已批准文件，逐路径比对已审查版本。
               if [[ "$PR_NUMBER" == 606 && "$BASE_REF" == main ]]; then
                 case "$file" in
