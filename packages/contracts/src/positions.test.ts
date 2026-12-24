@@ -7,6 +7,7 @@ import {
   PositionActionsSchema,
   PositionCreateInputSchema,
   PositionListQuerySchema,
+  PositionReadActionsSchema,
   PositionSchema,
   PositionUpdateInputSchema,
 } from './positions.js';
@@ -26,6 +27,18 @@ const ID = '00000000-0000-4000-8000-000000000002';
 const validActions = [{ domain: 'sales', actions: ['read', 'create'] }];
 
 const validCreate = { name: '销售', actions: validActions };
+
+const positionBase = {
+  id: ID,
+  tenantId: '00000000-0000-4000-8000-000000000001',
+  name: '岗位',
+  presetKey: null,
+  actions: validActions,
+  status: '启用',
+  version: 1,
+  createdAt: '2026-11-09T00:00:00.000Z',
+  updatedAt: '2026-11-09T00:00:00.000Z',
+};
 
 describe('岗位契约（platform / permission 功能域，D4/D44/D60②）', () => {
   it('4 条端点全部登记并汇总进 ROUTES，归属 platform、域为 permission', () => {
@@ -97,6 +110,40 @@ describe('岗位契约（platform / permission 功能域，D4/D44/D60②）', ()
     ).toBe(false);
     expect(PositionActionsSchema.safeParse([{ domain: 'sales', actions: [] }]).success).toBe(false);
     expect(PositionActionsSchema.safeParse([]).success).toBe(false);
+  });
+
+  it('读响应动作可表达真实结果：空模板与既有 view_price，但写入口仍禁空/禁 view_price', () => {
+    // 读响应：新开户零权限岗位 actions=[]、既有预设岗位含 view_price 都能表达。
+    expect(PositionReadActionsSchema.safeParse([]).success).toBe(true);
+    expect(
+      PositionReadActionsSchema.safeParse([
+        { domain: 'sales', actions: ['read', 'view_price'] },
+        { domain: 'inventory_qty', actions: ['read'] },
+      ]).success,
+    ).toBe(true);
+    expect(PositionSchema.safeParse({ ...positionBase, actions: [] }).success).toBe(true);
+    expect(
+      PositionSchema.safeParse({
+        ...positionBase,
+        actions: [{ domain: 'sales', actions: ['read', 'view_price'] }],
+      }).success,
+    ).toBe(true);
+    // 读响应仍拒绝未知域/动作与重复域。
+    expect(PositionReadActionsSchema.safeParse([{ domain: 'not_a_domain', actions: ['read'] }]).success).toBe(false);
+    expect(PositionReadActionsSchema.safeParse([{ domain: 'sales', actions: ['view_price_forever'] }]).success).toBe(false);
+    expect(
+      PositionReadActionsSchema.safeParse([
+        { domain: 'sales', actions: ['read'] },
+        { domain: 'sales', actions: ['update'] },
+      ]).success,
+    ).toBe(false);
+    // 写入口不放宽：空模板与 view_price 仍被拒绝。
+    expect(PositionActionsSchema.safeParse([]).success).toBe(false);
+    expect(PositionActionsSchema.safeParse([{ domain: 'sales', actions: ['view_price'] }]).success).toBe(false);
+    expect(PositionCreateInputSchema.safeParse({ name: '空岗', actions: [] }).success).toBe(false);
+    expect(
+      PositionUpdateInputSchema.safeParse({ actions: [{ domain: 'sales', actions: ['view_price'] }] }).success,
+    ).toBe(false);
   });
 
   it('presetKey 白名单 = D60② 八个预设，或 null（自定义岗位）', () => {

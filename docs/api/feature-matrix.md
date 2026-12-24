@@ -14,9 +14,9 @@
 
 ## 总览
 
-- 端点合计 **169** 个，分布在 **26** 个域。
-- 前端源码命中 **150** 个（粗判，不代表已接线）；
-  **19** 个源码未命中，其中 **17** 个列于文末（排除健康检查、支付和规范文档；不是派修清单）。
+- 端点合计 **187** 个，分布在 **27** 个域。
+- 前端源码命中 **160** 个（粗判，不代表已接线）；
+  **27** 个源码未命中，其中 **25** 个列于文末（排除健康检查、支付和规范文档；不是派修清单）。
 
 ## A 采购单（`purchase`，10 个端点）
 
@@ -208,7 +208,7 @@
 | --- | --- | --- | --- | --- | --- |
 | GET | `/inventory/flows` | `inventory_flow.read` | — | ✓ | 库存流水列表（按公司/批次/来源单据检索；只追加流水，普通读不记审计，D2①/D67④） |
 
-## 员工（`employee`，13 个端点）
+## 员工（`employee`，16 个端点）
 
 | 方法 | 路径 | 权限 | If-Match | 前端源码命中（粗判） | 说明 |
 | --- | --- | --- | --- | --- | --- |
@@ -216,17 +216,20 @@
 | POST | `/auth/login` | `employee.read` | — | ✓ | 手机号 + 验证码登录（验证码由 /auth/code 下发，非生产固定码直通） |
 | POST | `/auth/logout` | `employee.read` | — | ✓ | 登出（只失效当前会话） |
 | GET | `/auth/me` | `employee.read` | — | ✓ | 当前登录主体与生效权限 |
+| GET | `/auth/login-options` | `employee.read` | — | ✓ | 登录方式开关（员工内测密码登录是否启用） |
+| POST | `/auth/password/login` | `employee.read` | — | ✓ | 员工内测密码登录（临时密码首次必须改密，改密前不发业务会话） |
+| POST | `/auth/password/change` | `employee.read` | — | ✓ | 员工内测密码首次/重置后改密（成功后签发业务会话） |
 | GET | `/employees` | `employee.read` | — | ✓ | 员工列表（普通读不记审计；老板见全租户，非老板仅绑定公司集合） |
 | POST | `/employees` | `employee.create` | — | ✓ | 创建员工（工号由服务端按 D48 自动发放；建账号属危险动作，AI 默认禁止） |
 | PATCH | `/employees/{id}` | `employee.update` | 是 | ✓ | 修改员工（强 ETag If-Match；不可改 id / 工号；改 isOwner 仅限人类） |
 | DELETE | `/employees/{id}` | `employee.delete` | 是 | ✓ | 停用员工（软删除，不做物理删除；危险动作，AI 默认禁止） |
 | PATCH | `/employees/me` | `employee.update` | 是 | ✓ | 保存我的资料（只改本人；name 免业务 scope，公司四字段需 company.update） |
-| POST | `/employees/me/phone/request` | `employee.update` | — | **未命中** | 申请换手机号（向新号发 6 位码；同号 60 秒一条、24 小时最多 10 条） |
-| POST | `/employees/me/phone/confirm` | `employee.update` | — | **未命中** | 确认换手机号（码一次性；成功后改手机号并吊销本人全部会话） |
+| POST | `/employees/me/phone/request` | `employee.update` | — | ✓ | 申请换手机号（向新号发 6 位码；同号 60 秒一条、24 小时最多 10 条） |
+| POST | `/employees/me/phone/confirm` | `employee.update` | — | ✓ | 确认换手机号（码一次性；成功后改手机号并吊销本人全部会话） |
 | GET | `/employees/me/sessions` | `employee.read` | — | ✓ | 我的登录会话（只回设备标识与时间，不回 token / UA 原文） |
 | DELETE | `/employees/me/sessions/{id}` | `employee.update` | — | ✓ | 踢掉我的一条会话（只限本人；id 不属于本人 → 403） |
 
-## 权限设置（`permission`，5 个端点）
+## 权限设置（`permission`，6 个端点）
 
 | 方法 | 路径 | 权限 | If-Match | 前端源码命中（粗判） | 说明 |
 | --- | --- | --- | --- | --- | --- |
@@ -234,6 +237,7 @@
 | POST | `/positions` | `permission.create` | — | ✓ | 新建岗位（权限模板；presetKey 仅限服务端预设值或 null；AI 默认禁止） |
 | PATCH | `/positions/{id}` | `permission.update` | 是 | ✓ | 修改岗位权限模板（强 ETag If-Match；不可改 presetKey；AI 默认禁止） |
 | DELETE | `/positions/{id}` | `permission.delete` | 是 | ✓ | 停用岗位（软删除；被员工占用的岗位不允许删；危险动作，AI 默认禁止） |
+| GET | `/employees/{employeeId}/permissions` | `permission.read` | — | ✓ | 读取员工个人级权限覆盖（D50；只返回已落库的差异项，无覆盖返回空 items，响应头 ETag 为员工当前强版本） |
 | PATCH | `/employees/{employeeId}/permissions` | `permission.update` | — | ✓ | 员工个人级权限覆盖（D50；经理不可改老板/财务/其他经理） |
 
 ## 公司管理（`company`，4 个端点）
@@ -258,7 +262,7 @@
 | --- | --- | --- | --- | --- | --- |
 | GET | `/audit-logs` | `audit.read` | — | ✓ | 操作日志查询（敏感读，必记审计；保留 180 天在线） |
 
-## API 与集成（`api_integration`，12 个端点）
+## API 与集成（`api_integration`，15 个端点）
 
 | 方法 | 路径 | 权限 | If-Match | 前端源码命中（粗判） | 说明 |
 | --- | --- | --- | --- | --- | --- |
@@ -269,11 +273,14 @@
 | DELETE | `/api-tokens/{id}` | `api_integration.delete` | 是 | ✓ | 撤销 Token（危险动作，AI 默认禁止） |
 | POST | `/developer/auth/code` | `api_integration.read` | — | ✓ | 发送开发者后台短信验证码（仅独立名册） |
 | POST | `/developer/auth/login` | `api_integration.read` | — | ✓ | 短信登录开发者后台（只签发独立 Cookie） |
+| GET | `/developer/auth/login-options` | `api_integration.read` | — | ✓ | 开发者内测密码登录开关 |
+| POST | `/developer/auth/password/login` | `api_integration.read` | — | ✓ | 开发者内测密码登录（临时密码首次必须改密，改密前不发业务会话） |
+| POST | `/developer/auth/password/change` | `api_integration.read` | — | ✓ | 开发者内测密码首次/重置后改密（成功后签发独立会话） |
 | GET | `/developer/auth/me` | `api_integration.read` | — | ✓ | 当前开发者会话身份 |
 | POST | `/developer/auth/logout` | `api_integration.read` | — | ✓ | 注销当前开发者后台会话 |
 | GET | `/admin-accounts` | `api_integration.read` | — | ✓ | 平台开发者管理员名册（分页、手机号掩码） |
 | POST | `/admin-accounts` | `api_integration.create` | — | ✓ | 创建默认只读的开发者管理员账号 |
-| PATCH | `/admin-accounts/{id}` | `api_integration.update` | 是 | **未命中** | 启用或停用开发者管理员账号 |
+| PATCH | `/admin-accounts/{id}` | `api_integration.update` | 是 | ✓ | 启用或停用开发者管理员账号 |
 
 ## 在线支付（客户扫码 / 回调）（`payment`，4 个端点）
 
@@ -321,6 +328,24 @@
 | PATCH | `/developer/customers/{tenantId}/status` | `developer_tenants.update` | 是 | ✓ | 整户暂停/恢复（独立 update 授予；强 If-Match；全户撤销且不改个人状态） |
 | PATCH | `/developer/customers/{tenantId}/name` | `developer_tenants.update` | 是 | ✓ | 改客户姓名（与首位 owner 姓名同事务；沿用 developer_tenants.update；强 If-Match） |
 
+## 开发者业务只读（唯一主账号按已选公司读销售 / 采购 / 库存批次）（`developer_business`，11 个端点）
+
+> 平台开发者专用：scope 不属于员工权限体系，**不代表任何员工可调用**，员工端界面不展示。
+
+| 方法 | 路径 | 权限 | If-Match | 前端源码命中（粗判） | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/developer/business/tenants` | `developer_business.read` | — | **未命中** | 开发者主账号可选客户（来自授权记录，只回 id 与名称） |
+| POST | `/developer/business/tenant` | `developer_business.read` | — | **未命中** | 选择客户（只改平台会话选择；切换即清除原公司） |
+| GET | `/developer/business/companies` | `developer_business.read` | — | **未命中** | 已选客户内获准公司（只回 id 与名称，来自授权记录） |
+| POST | `/developer/business/company` | `developer_business.read` | — | **未命中** | 选择公司（只改平台会话选择；客户与选择标识必须匹配） |
+| POST | `/developer/business/clear` | `developer_business.read` | — | **未命中** | 清除平台会话上的选户 / 选公司（只回 ok） |
+| GET | `/developer/business/sales` | `developer_business.read` | — | **未命中** | 已选公司的销售单列表（只回 id / 单号 / 状态） |
+| GET | `/developer/business/sales/{id}` | `developer_business.read` | — | **未命中** | 销售单详情（单号 / 状态 / 行号与数量；不含价格、经手人、联系人） |
+| GET | `/developer/business/purchase` | `developer_business.read` | — | **未命中** | 已选公司的采购单列表（只回 id / 单号 / 状态） |
+| GET | `/developer/business/purchase/{id}` | `developer_business.read` | — | **未命中** | 采购单详情（单号 / 状态 / 行号与数量；不含金额、成本、供应商联系人） |
+| GET | `/developer/business/batches` | `developer_business.read` | — | **未命中** | 已选公司的库存批次列表（只回 id / 批次号 / 可用数量） |
+| GET | `/developer/business/batches/{id}` | `developer_business.read` | — | **未命中** | 库存批次详情（可用 / 剩余数量；不含锁价成本、商品名、保管人） |
+
 ## 前端源码未命中的端点（粗判，不是派修清单）
 
 > 本节只表示在 `apps/web/src/**` 里没搜到该 URL，**不代表页面缺失，也不能据此直接派修**。
@@ -342,9 +367,17 @@
 | DELETE | `/processor-contacts/{contactId}` | `processor.delete` | 档案页 → 对接人抽屉（推测） |
 | GET | `/billing/subscription` | `billing.read` | 设置中心 → 订阅套餐（推测） |
 | PATCH | `/billing/subscription` | `billing.update` | 设置中心 → 订阅套餐（推测） |
-| POST | `/employees/me/phone/request` | `employee.update` | 设置中心 → 我的账号 → 换手机号（推测） |
-| POST | `/employees/me/phone/confirm` | `employee.update` | 设置中心 → 我的账号 → 换手机号（推测） |
-| PATCH | `/admin-accounts/{id}` | `api_integration.update` | 未定 |
+| GET | `/developer/business/tenants` | `developer_business.read` | 未定 |
+| POST | `/developer/business/tenant` | `developer_business.read` | 未定 |
+| GET | `/developer/business/companies` | `developer_business.read` | 未定 |
+| POST | `/developer/business/company` | `developer_business.read` | 未定 |
+| POST | `/developer/business/clear` | `developer_business.read` | 未定 |
+| GET | `/developer/business/sales` | `developer_business.read` | 未定 |
+| GET | `/developer/business/sales/{id}` | `developer_business.read` | 未定 |
+| GET | `/developer/business/purchase` | `developer_business.read` | 未定 |
+| GET | `/developer/business/purchase/{id}` | `developer_business.read` | 未定 |
+| GET | `/developer/business/batches` | `developer_business.read` | 未定 |
+| GET | `/developer/business/batches/{id}` | `developer_business.read` | 未定 |
 
 ## 联想端点：封装已写、页面未挂（现状记录，本期不派修）
 

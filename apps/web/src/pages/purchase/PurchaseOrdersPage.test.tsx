@@ -12,6 +12,7 @@ import { authKeys } from '../auth/auth-api';
 import {
   DetailPanel,
   NewSupplierInlineForm,
+  OrderForm,
   PurchaseOrdersPage,
   validateDraft,
 } from './PurchaseOrdersPage';
@@ -645,5 +646,70 @@ describe('采购单详情：状态轨道', () => {
     expect(html).toContain('aria-label="单据流程"');
     expect(html).not.toContain('stp cur');
     expect(html).not.toContain('aria-current');
+  });
+});
+
+describe('采购单新建/编辑弹窗（脱离背景并模糊遮罩）', () => {
+  const renderForm = (overrides: Partial<Parameters<typeof OrderForm>[0]> = {}) => {
+    const client = seedClient({ me: ME_WITH_PRICE, orders: [] });
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <OrderForm
+          editing={null}
+          companyIds={[COMPANY_ID]}
+          suppliers={[]}
+          products={[PRODUCT]}
+          handlerName="张明"
+          lines={[{ productId: '', qty: '', unitPrice: '' }]}
+          fees={[]}
+          companyId={COMPANY_ID}
+          supplierId=""
+          newSupplierOpen={false}
+          newSupplier={{ name: '', contactName: '', contactPhone: '' }}
+          onNewSupplierToggle={() => {}}
+          onNewSupplierChange={() => {}}
+          onNewSupplierPick={() => {}}
+          busy={false}
+          errors={[]}
+          serverIssues={[]}
+          onCompanyChange={() => {}}
+          onSupplierChange={() => {}}
+          onLineChange={() => {}}
+          onAddLine={() => {}}
+          onRemoveLine={() => {}}
+          onFeeChange={() => {}}
+          onAddFee={() => {}}
+          onRemoveFee={() => {}}
+          onSubmit={() => {}}
+          onCancel={() => {}}
+          {...overrides}
+        />
+      </QueryClientProvider>,
+    );
+  };
+
+  it('新建态渲染为带模糊遮罩的模态对话框', () => {
+    const html = renderForm();
+    expect(html).toContain('class="mask-scroll mask-blur"');
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+    expect(html).toContain('aria-label="新建采购单"');
+    expect(html).toContain('class="sheet sheet-wide"');
+    expect(html).toContain('class="sheet-close"');
+    expect(html).toContain('>开单</button>');
+  });
+
+  it('编辑态标题/aria-label 带单号，保存按钮为保存修改', () => {
+    const editing = { ...ORDER, version: 1 } as PurchaseOrderDetail;
+    const html = renderForm({ editing });
+    expect(html).toContain('aria-label="编辑采购单 A-BJ01-20261108-0001"');
+    expect(html).toContain('>保存修改</button>');
+  });
+
+  it('busy 时关闭/取消/提交按钮均禁用（防误关）', () => {
+    const html = renderForm({ busy: true });
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*class="sheet-close"/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>取消<\/button>/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>提交中…<\/button>/);
   });
 });

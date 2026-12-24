@@ -112,7 +112,10 @@ export async function computeAuthz(db: SqlClient, input: AuthzInput): Promise<Au
 
   const companyIds = (row.company_ids ?? []).map(String).sort();
 
-  // 老板 = 全权限免配（D15 / F8）：不依赖岗位绑定，直接给全量域 × 动作。
+  // 老板 = 免配全权、不可下调（D15 / F8；2026-12-06 负责人拍板）：
+  // 不依赖岗位绑定与个人覆盖，直接给全量业务域 × 动作；覆盖表对老板不生效
+  // （前端已按此隐藏编辑入口，PR #577）。只发业务域，不把平台/开发者专属域授给业务账号。
+  // 保留全量分支，避免后人当缺陷改掉。
   if (row.is_owner) {
     const ownerScope = BUSINESS_DOMAIN_KEYS.map((domain) => ({
       domain,

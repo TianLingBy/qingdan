@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../api/query';
 import { authKeys } from '../auth/auth-api';
 import { DOMAIN_WORDS, ACTION_WORDS } from '../employees/domain-words';
-import { PermissionsPage } from './PermissionsPage';
+import { PermissionsPage, writableActionsFromSelection } from './PermissionsPage';
 
 /**
  * #434 权限设置页 v3.0：25 域 × 11 动作矩阵（照 design/v3.0 PG.permissions）。
@@ -71,12 +71,52 @@ describe('权限设置页 v3.0 矩阵（#434）', () => {
   it('无 permission.update：格子 disabled，不出保存按钮', () => {
     const html = render(['read'], [POSITION]);
     expect(html).toContain('disabled');
-    expect(html).not.toContain('保存');
+    expect(html).not.toMatch(/保存<\/button>/);
   });
 
-  it('有 permission.update：格子可点', () => {
+  it('有 permission.update：非看价格子可点，仅看价列只读 disabled', () => {
     const html = render(['read', 'update'], [POSITION]);
-    expect(html).not.toContain('disabled');
+    const disabled = html.match(/disabled=""/g) ?? [];
+    expect(disabled).toHaveLength(DOMAIN_WORDS.length);
+    expect(html).toContain('data-cell="inventory_qty|read"');
+    expect(html).not.toMatch(/data-cell="inventory_qty\|read"[^>]*disabled/);
+    expect(html).toContain('title="看价只读：不在岗位模板写入范围，请在员工个人覆盖设置中加减"');
+    expect(html).toContain('看价（view_price）为只读：不进岗位模板写入，请在员工个人覆盖设置中加减');
+  });
+
+  it('含既有 view_price 的岗位只读显示 yes；空模板不凭空出现看价', () => {
+    const viewPricePosition: Position = {
+      ...POSITION,
+      id: 'pos-view',
+      name: '看价岗',
+      actions: [{ domain: 'inventory_qty', actions: ['read', 'view_price'] }],
+    };
+    const html = render(['read', 'update'], [viewPricePosition]);
+    expect(html).toMatch(/class="cell yes" data-cell="inventory_qty\|view_price"[^>]*disabled=""/);
+    expect(html).not.toMatch(/data-cell="inventory_qty\|view_price"[^>]*title="[^"]*点一下切换/);
+
+    const emptyPosition: Position = {
+      ...POSITION,
+      id: 'pos-empty',
+      name: '开户空岗',
+      actions: [],
+    };
+    const emptyHtml = render(['read', 'update'], [emptyPosition]);
+    expect(emptyHtml).toContain('data-cell="inventory_qty|view_price"');
+    expect(emptyHtml).not.toMatch(/class="cell yes" data-cell="[^"]*\|view_price"/);
+    expect(emptyHtml.match(/class="cell yes"/g) ?? []).toHaveLength(0);
+  });
+
+  it('writableActionsFromSelection 过滤只读 view_price 与空域，保留其它合法动作', () => {
+    const out = writableActionsFromSelection({
+      inventory_qty: new Set(['read', 'view_price']),
+      sales: new Set(['view_price']),
+      customer: new Set(['update', 'read']),
+    });
+    expect(out).toEqual([
+      { domain: 'inventory_qty', actions: ['read'] },
+      { domain: 'customer', actions: ['read', 'update'] },
+    ]);
   });
 
   it('勾选态用 yes，未勾选用 no', () => {

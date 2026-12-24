@@ -293,6 +293,7 @@ export function V30InventoryShell({
   );
   const [viewState, setViewState] = useState<ViewState>('filled');
   const navRef = useRef<HTMLElement>(null);
+  const previousPathRef = useRef(currentPath);
   const [highlight, setHighlight] = useState<{
     readonly top: number;
     readonly left: number;
@@ -300,6 +301,8 @@ export function V30InventoryShell({
     readonly height: number;
   } | null>(null);
 
+  // openGroups 存的是“折叠组”的 key（open = !openGroups.has(key)）；
+  // 当前页所在组初始化时不在集合内；手工折叠允许保留，只有路径真正变化时才自动展开。
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(
     () =>
       new Set(
@@ -318,9 +321,10 @@ export function V30InventoryShell({
     const activeGroup = groups.find((group) =>
       group.routes.some((route) => isActiveRoute(route.path, currentPath)),
     );
-    if (!activeGroup) return;
+    if (!activeGroup || previousPathRef.current === currentPath) return;
+    previousPathRef.current = currentPath;
     setOpenGroups((previous) => {
-      if (previous.has(activeGroup.key)) return previous;
+      if (!previous.has(activeGroup.key)) return previous;
       const next = new Set(previous);
       next.delete(activeGroup.key);
       return next;
@@ -331,34 +335,111 @@ export function V30InventoryShell({
     const nav = navRef.current;
     if (!nav) return;
     let frame = 0;
+    let stopped = false;
 
-    const update = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const active = nav.querySelector<HTMLElement>('a.on');
-        if (!active) {
-          setHighlight(null);
-          return;
-        }
-        const navRect = nav.getBoundingClientRect();
-        const linkRect = active.getBoundingClientRect();
-        setHighlight({
-          top: linkRect.top - navRect.top + nav.scrollTop,
-          left: linkRect.left - navRect.left,
-          right: navRect.right - linkRect.right,
-          height: linkRect.height,
-        });
-      });
+    const activeLink = () => nav.querySelector<HTMLElement>('a.on');
+
+    const isVisible = (active: HTMLElement) => {
+      const app = nav.closest<HTMLElement>('.app');
+      const sidebarCollapsed = app?.classList.contains('collapsed') ?? false;
+      const group = active.closest<HTMLElement>('.grp');
+      // 分组收起时当前项仍在 DOM 里，但不应保留悬空高亮；侧栏折叠模式例外（所有子项仍显示）。
+      if (group && !sidebarCollapsed && !group.classList.contains('open')) return false;
+      const subIn = active.closest<HTMLElement>('.sub-in');
+      if (!sidebarCollapsed && subIn && getComputedStyle(subIn).visibility === 'hidden') return false;
+      const style = getComputedStyle(active);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      const rect = active.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
     };
 
-    update();
-    const observer = new ResizeObserver(update);
+    const sync = () => {
+      const active = activeLink();
+      if (!active || !isVisible(active)) {
+        setHighlight((previous) => (previous === null ? previous : null));
+        return;
+      }
+      const navRect = nav.getBoundingClientRect();
+      const linkRect = active.getBoundingClientRect();
+      const next = {
+        top: linkRect.top - navRect.top + nav.scrollTop,
+        left: linkRect.left - navRect.left,
+        right: navRect.right - linkRect.right,
+        height: linkRect.height,
+      };
+      setHighlight((previous) =>
+        previous &&
+        previous.top === next.top &&
+        previous.left === next.left &&
+        previous.right === next.right &&
+        previous.height === next.height
+          ? previous
+          : next,
+      );
+    };
+
+    // 只跟踪会改变链接位置/可见高度的过渡，避免 hover 背景色或无关动画驱动全子树读取。
+    const isRelevantAnimation = (animation: Animation) => {
+      if (animation.playState !== 'running') return false;
+      const effect = animation.effect;
+      const target = effect instanceof KeyframeEffect ? effect.target : null;
+      if (!(target instanceof HTMLElement)) return false;
+      const property = (animation as Animation & { transitionProperty?: string }).transitionProperty;
+      if (target.classList.contains('sub') && property === 'grid-template-rows') return true;
+      return target.matches('.sub a') && property === 'transform';
+    };
+
+    const hasRelevantAnimations = () =>
+      typeof nav.getAnimations === 'function' &&
+      nav.getAnimations({ subtree: true }).some(isRelevantAnimation);
+
+    const tick = () => {
+      frame = 0;
+      sync();
+      if (!stopped && hasRelevantAnimations()) frame = requestAnimationFrame(tick);
+    };
+
+    const schedule = () => {
+      if (stopped || frame !== 0) return;
+      frame = requestAnimationFrame(tick);
+    };
+
+    const isRelevantTransition = (event: TransitionEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return false;
+      if (event.propertyName === 'grid-template-rows' && target.classList.contains('sub')) {
+        return true;
+      }
+      return event.propertyName === 'transform' && target.matches('.sub a');
+    };
+
+    schedule();
+    const observer = new ResizeObserver(schedule);
     observer.observe(nav);
-    nav.addEventListener('scroll', update, { passive: true });
+    for (const element of nav.querySelectorAll<HTMLElement>('.grp, .sub')) {
+      observer.observe(element);
+    }
+    nav.addEventListener('scroll', schedule, { passive: true });
+    const onTransition = (event: Event) => {
+      if (isRelevantTransition(event as TransitionEvent)) schedule();
+    };
+    const transitionEvents = [
+      'transitionrun',
+      'transitionstart',
+      'transitionend',
+      'transitioncancel',
+    ] as const;
+    for (const eventName of transitionEvents) {
+      nav.addEventListener(eventName, onTransition, true);
+    }
     return () => {
-      cancelAnimationFrame(frame);
+      stopped = true;
+      if (frame !== 0) cancelAnimationFrame(frame);
       observer.disconnect();
-      nav.removeEventListener('scroll', update);
+      nav.removeEventListener('scroll', schedule);
+      for (const eventName of transitionEvents) {
+        nav.removeEventListener(eventName, onTransition, true);
+      }
     };
   }, [collapsed, currentPath, openGroups, routes]);
 

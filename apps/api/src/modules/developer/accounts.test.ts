@@ -108,7 +108,9 @@ it('应用 DB 角色不能访问号码占位表或授予自己维护权限，但
   }
 });
 
-it('员工与管理员双向互斥，覆盖绑定手机号修改', async () => {
+// 原 #600 互斥断言保留：未授权同号仍双向拒绝；受控运维显式开通双身份后的放行/换号失效
+// 见 dual-identity.test.ts，这里只改测试名避免误解为“任何情况下都永远互斥”。
+it('未授权员工与管理员仍双向互斥，覆盖绑定手机号修改', async () => {
   const db = test.database,
     tenant = randomUUID(),
     employee = randomUUID();

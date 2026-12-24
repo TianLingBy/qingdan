@@ -1826,3 +1826,23 @@ a.node,
 .co:disabled{opacity:.55;cursor:not-allowed}
 .co-pop{position:fixed;top:var(--top,104px);left:var(--left,16px);width:var(--w,216px);min-width:0;z-index:70}
 @media (max-width:900px){.co-pop{max-width:calc(100vw - 24px)}}
+
+/* 采购单新建/编辑弹窗：脱离文档流并模糊背景（高于侧栏与抽屉）。 */
+.mask-scroll.mask-blur{
+  z-index:60;
+  padding:24px 16px;
+  background:rgba(15,14,10,.38);
+  backdrop-filter:blur(var(--modal-blur,6px));
+  -webkit-backdrop-filter:blur(var(--modal-blur,6px));
+}
+.sheet.sheet-wide{
+  max-width:860px;
+  margin:auto;
+}
+.sheet.sheet-wide .sheet-b{
+  padding-top:16px;
+}
+.sheet.sheet-wide .sheet-f{
+  border-top:1px solid var(--line);
+  margin-top:16px;
+}

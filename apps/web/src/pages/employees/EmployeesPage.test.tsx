@@ -1,4 +1,4 @@
-import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../api/query';
@@ -63,16 +63,31 @@ function render(input: {
   readonly companyIds?: readonly string[];
   /** `null` = 不预置列表数据，模拟首屏 pending。 */
   readonly employees?: readonly EmployeeSummary[] | null;
+  readonly meState?: 'ok' | 'loading' | 'error';
 }): string {
   const client = createQueryClient();
   const companyIds = input.companyIds ?? [C1, C2];
-  client.setQueryData(authKeys.me, {
-    employeeId: 'e1',
-    tenantId: 't1',
-    displayName: '张明',
-    companyIds: [...companyIds],
-    scope: input.scope,
-  } satisfies MeResult);
+  if ((input.meState ?? 'ok') === 'ok') {
+    client.setQueryData(authKeys.me, {
+      employeeId: 'e1',
+      tenantId: 't1',
+      displayName: '张明',
+      companyIds: [...companyIds],
+      scope: input.scope,
+    } satisfies MeResult);
+  } else if (input.meState === 'error') {
+    const query = client.getQueryCache().build(client, {
+      queryKey: authKeys.me,
+      queryFn: async () => {
+        throw new Error('身份信息加载失败');
+      },
+    });
+    query.setState({
+      status: 'error',
+      error: new Error('身份信息加载失败'),
+      fetchStatus: 'idle',
+    });
+  }
   client.setQueryData(companyDirectoryQueryKey, {
     items: [
       { id: C1, name: '华南分公司', code: '0001' },
@@ -88,6 +103,10 @@ function render(input: {
   }
   client.setQueryData(['positions'], { items: [], nextCursor: null });
 
+  return renderWithClient(client);
+}
+
+function renderWithClient(client: QueryClient): string {
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <EmployeesPage />
@@ -169,18 +188,18 @@ describe('员工页：列表骨架', () => {
 });
 
 describe('员工页：权限三态（F3 / F4）', () => {
-  it('F3：有 employee.update 但无 permission.update 时「权限」按钮禁用并提示 permission.update', () => {
+  it('无 permission.read/update 时「权限」按钮禁用并提示读或写权限', () => {
     const html = render({
       scope: [{ domain: 'employee', actions: ['read', 'update'] }],
     });
 
     const match = permissionButtonTag(html);
     expect(match).toContain('disabled');
-    expect(match).toContain('需要 permission.update 才能改个人权限覆盖');
+    expect(match).toContain('需要 permission.read 查看或 permission.update 修改个人权限覆盖');
     expect(match).not.toContain('employee.update');
   });
 
-  it('F3：有 permission.update 时「权限」按钮可点', () => {
+  it('只有 permission.update（无 read）：按钮可点，保留独立写授权并提示读覆盖不可用', () => {
     const html = render({
       scope: [
         { domain: 'employee', actions: ['read'] },
@@ -190,7 +209,38 @@ describe('员工页：权限三态（F3 / F4）', () => {
 
     const match = permissionButtonTag(html);
     expect(match).not.toContain('disabled');
-    expect(match).toContain('title="个人权限覆盖"');
+    expect(match).toContain('缺少 permission.read：无法读取当前覆盖，但仍可凭 permission.update 写入');
+  });
+
+  it('有 employee.read + permission.read 但无 update：按钮可点，只读查看不能写', () => {
+    const html = render({
+      scope: [
+        { domain: 'employee', actions: ['read'] },
+        { domain: 'permission', actions: ['read'] },
+      ],
+    });
+
+    const match = permissionButtonTag(html);
+    expect(match).not.toContain('disabled');
+    expect(match).toContain('只读查看个人权限覆盖（缺少 permission.update，不能修改）');
+  });
+
+  it('只有 employee.read（无 permission.read/update）时按钮禁用，不能点开当空覆盖', () => {
+    const html = render({
+      scope: [{ domain: 'employee', actions: ['read'] }],
+    });
+
+    const match = permissionButtonTag(html);
+    expect(match).toContain('disabled');
+    expect(match).toContain('permission.read');
+  });
+
+  it('me 加载中：显示 loading（不是空态），不显示列表旧数据或人数', () => {
+    const html = render({ scope: READ, meState: 'loading' });
+    expect(html).toContain('data-state="loading"');
+    expect(html).not.toContain('data-state="empty"');
+    expect(html).not.toContain('李四');
+    expect(html).not.toContain('共 3 人');
   });
 
   it('F4：公司筛选下拉来自 me.companyIds + 公司目录，员工列表为空时也不卸载下拉', () => {

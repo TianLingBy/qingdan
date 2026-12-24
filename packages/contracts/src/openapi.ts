@@ -86,12 +86,23 @@ export function buildOpenApiDocument(routes: readonly RouteDef[]): OpenApiDocume
     ];
     const responses: Json = {};
     const successStatus = route.response?.status ?? (route.method === 'POST' ? 201 : 200);
-    responses[String(successStatus)] = route.response
+    const successResponse: Json = route.response
       ? {
           description: '成功',
           content: { 'application/json': { schema: toJsonSchema(route.response.schema, hoisted) } },
         }
       : { description: '成功' };
+    if (route.response?.headers) {
+      const headers: Json = {};
+      for (const [name, schema] of Object.entries(route.response.headers)) {
+        headers[name] = {
+          description: `${name} 响应头`,
+          schema: toJsonSchema(schema, hoisted),
+        };
+      }
+      successResponse.headers = headers;
+    }
+    responses[String(successStatus)] = successResponse;
     responses.default = {
       description: '错误（统一错误体）',
       content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiErrorBody' } } },

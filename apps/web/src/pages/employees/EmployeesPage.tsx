@@ -81,8 +81,25 @@ export function EmployeesPage() {
   });
 
   /**
+   * `/auth/me` 的 `scope` 在 `api/platform.ts` 里还是宽类型（`{ domain: string }[]`），
+   * 与服务端实际返回的 `ScopeMatrix` 一致，这里窄化一次再交给 `allows()`；
+   * 宽类型收敛进契约另开 issue，页面不自己放宽判定。
+   */
+  const meQuery = useQuery({
+    queryKey: authKeys.me,
+    queryFn: fetchMe,
+  });
+  const scope = meQuery.data?.scope as ScopeMatrix | undefined;
+  const meReady = meQuery.isSuccess;
+  const canRead = meReady && allows(scope, 'employee', 'read');
+  const canReadPermission = meReady && allows(scope, 'permission', 'read');
+  const canUpdatePermission = meReady && allows(scope, 'permission', 'update');
+  const canOpenOverrides = canRead && (canReadPermission || canUpdatePermission);
+
+  /**
    * 筛选参数进 queryKey：换一次筛选就换一次请求。
    * key 的形状与 `EmployeesPage.test.tsx` 一致，别随手改名 —— 单测靠它预置数据。
+   * `me` 未就绪 / 失败 / 无 employee.read 时不发员工列表请求，避免把失败当成空列表。
    */
   const employeesQuery = useQuery({
     queryKey: ['employees', { keyword, statusFilter, companyFilter, positionFilter }],
@@ -93,10 +110,7 @@ export function EmployeesPage() {
         companyId: companyFilter || undefined,
         positionId: positionFilter || undefined,
       }),
-  });
-  const meQuery = useQuery({
-    queryKey: authKeys.me,
-    queryFn: fetchMe,
+    enabled: meReady && canRead,
   });
   // 岗位目录（已上线）：既用于覆盖面板的基线列，也用于工具条上的岗位筛选。
   const positionsQuery = useQuery({
@@ -108,26 +122,25 @@ export function EmployeesPage() {
   const employees = employeesQuery.data?.items ?? [];
   /** 游标分页：还有下一批时页脚不能说「共 N 人」（`PageQuerySchema` 没有 total）。 */
   const hasMore = (employeesQuery.data?.nextCursor ?? null) !== null;
-  /**
-   * `/auth/me` 的 `scope` 在 `api/platform.ts` 里还是宽类型（`{ domain: string }[]`），
-   * 与服务端实际返回的 `ScopeMatrix` 一致，这里窄化一次再交给 `allows()`；
-   * 宽类型收敛进契约另开 issue，页面不自己放宽判定。
-   */
-  const scope = meQuery.data?.scope as ScopeMatrix | undefined;
 
   /**
-   * 权限三态（#432 第 2 关「权限态」）：没 `employee.read` 时整页只剩提示页，
-   * 没 `permission.update` 时「权限」按钮禁用并把缺的 scope 写进 `title`。
-   * 判的是 `permission.update` 而不是 `employee.update` —— 面板打的是
-   * `PATCH /employees/{id}/permissions`，判错权限点就会出现「能点但后端 403」。
+   * 权限入口：查看个人覆盖要 permission.read（GET），修改要 permission.update（PATCH），
+   * 两者独立；只读身份可查看不可写，只有 update 的身份保留原写入语义。
+   * `me` 未返回/失败不能先放行入口或把页面误报为空。
    */
-  const canRead = meQuery.data === undefined || allows(scope, 'employee', 'read');
-  const canUpdatePermission = meQuery.data === undefined || allows(scope, 'permission', 'update');
-  const panelTitle = !canUpdatePermission
-    ? '需要 permission.update 才能改个人权限覆盖'
-    : meQuery.data === undefined
-      ? '身份信息加载中'
-      : '个人权限覆盖';
+  const panelTitle = !meReady
+    ? meQuery.isError
+      ? '身份信息加载失败，无法确认权限'
+      : '身份信息加载中'
+    : !canRead
+      ? '需要 employee.read 才能查看员工'
+      : !canReadPermission && !canUpdatePermission
+        ? '需要 permission.read 查看或 permission.update 修改个人权限覆盖'
+        : !canReadPermission
+          ? '缺少 permission.read：无法读取当前覆盖，但仍可凭 permission.update 写入'
+          : !canUpdatePermission
+            ? '只读查看个人权限覆盖（缺少 permission.update，不能修改）'
+            : '个人权限覆盖';
 
   const filtered = useMemo(
     () => visibleEmployees(employees, meQuery.data?.employeeId),
@@ -160,14 +173,19 @@ export function EmployeesPage() {
   const hasFilter =
     keyword.trim() !== '' || statusFilter !== '' || companyFilter !== '' || positionFilter !== '';
 
-  /** 四态：没读权限时不画空表，直接给权限提示；空态再分「没数据 / 筛没了」。 */
-  const state = canRead
-    ? resolveListState({
-        isPending: employeesQuery.isPending,
-        hasError: employeesQuery.isError,
-        isEmpty: filtered.length === 0,
-      })
-    : 'empty';
+  /** 四态：身份加载中/失败优先于空态；没 employee.read 才给权限提示；空态再分「没数据 / 筛没了」。 */
+  const state = meQuery.isPending
+    ? 'loading'
+    : meQuery.isError
+      ? 'error'
+      : !canRead
+        ? 'empty'
+        : resolveListState({
+            isPending: employeesQuery.isPending,
+            hasError: employeesQuery.isError,
+            isEmpty: filtered.length === 0,
+          });
+  const identityFailed = meQuery.isError;
 
   const columns: readonly Column<EmployeeSummary>[] = [
     {
@@ -219,9 +237,12 @@ export function EmployeesPage() {
         <Button
           variant="sm"
           icon="shield"
-          disabled={meQuery.data === undefined || !canUpdatePermission}
+          disabled={!canOpenOverrides}
           title={panelTitle}
-          onClick={() => setPanel({ open: true, employeeId: employee.id })}
+          onClick={() => {
+            if (!canOpenOverrides) return;
+            setPanel({ open: true, employeeId: employee.id });
+          }}
         >
           权限
         </Button>
@@ -267,7 +288,7 @@ export function EmployeesPage() {
           </>
         }
         columns={columns}
-        rows={filtered}
+        rows={canRead ? filtered : []}
         rowKey={(employee) => employee.id}
         state={state}
         empty={
@@ -290,13 +311,21 @@ export function EmployeesPage() {
           )
         }
         error={
-          <ListError
-            title="员工列表加载失败"
-            message={describeListError('员工列表加载失败', employeesQuery.error)}
-            onRetry={() => void employeesQuery.refetch()}
-          />
+          identityFailed ? (
+            <ListError
+              title="身份信息加载失败"
+              message={describeListError('身份信息加载失败', meQuery.error)}
+              onRetry={() => void meQuery.refetch()}
+            />
+          ) : (
+            <ListError
+              title="员工列表加载失败"
+              message={describeListError('员工列表加载失败', employeesQuery.error)}
+              onRetry={() => void employeesQuery.refetch()}
+            />
+          )
         }
-        onRetry={() => void employeesQuery.refetch()}
+        onRetry={() => (identityFailed ? void meQuery.refetch() : void employeesQuery.refetch())}
         /*
          * 稿子 `tableCard()` 的页脚是「共 N 条」。这页数人；而且接口是游标分页
          * （`PageQuerySchema` 只有 `items` + `nextCursor`），只有 `nextCursor === null`
@@ -321,12 +350,14 @@ export function EmployeesPage() {
       />
 
       {panel.open &&
-        meQuery.data &&
+        meQuery.isSuccess &&
         (() => {
           const target = employees.find((employee) => employee.id === panel.employeeId);
           if (!target) return null;
           return (
             <PermissionOverridePanel
+              // 员工 / 公司筛选 / 登录身份切换时整块重挂载，旧请求与旧状态不得串到新目标。
+              key={`${target.id}:${companyFilter}:${meQuery.data.employeeId}`}
               employee={target}
               me={meQuery.data}
               positions={positionsQuery.data?.items ?? null}

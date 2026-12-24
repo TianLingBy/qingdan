@@ -17,6 +17,21 @@ export const AdminIdentitySchema = z.object({
   id: z.string().uuid(), name: z.string(),
   scopes: z.array(z.enum(['api_integration.read', 'api_integration.create', 'api_integration.update', 'developer_customer_accounts.read', 'developer_customer_accounts.create', 'developer_customer_accounts.update', 'developer_tenants.create', 'developer_tenants.update'])),
 });
+export const DeveloperPasswordLoginOptionsSchema = z.object({ passwordLoginEnabled: z.boolean() });
+export const DeveloperPasswordLoginInputSchema = z
+  .object({ phone, password: z.string().min(1).max(128) })
+  .strict();
+export const DeveloperPasswordChangeInputSchema = z
+  .object({
+    phone,
+    currentPassword: z.string().min(1).max(128),
+    newPassword: z.string().min(8).max(128),
+  })
+  .strict();
+export const DeveloperPasswordLoginOutputSchema = z.discriminatedUnion('status', [
+  AdminIdentitySchema.extend({ status: z.literal('ok') }),
+  z.object({ status: z.literal('password_change_required') }).strict(),
+]);
 
 const consoleRoute = { module: 'developer', domain: 'api_integration', ai: { policy: 'forbid' } } as const;
 const auth = '/api/v1/developer/auth';
@@ -29,6 +44,19 @@ export const ADMIN_ACCOUNT_ROUTES = [
   defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_auth.login', method: 'POST',
     path: auth + '/login', action: 'read', publicAccess: true, audit: { kind: 'write' },
     summary: '短信登录开发者后台（只签发独立 Cookie）', request: { body: AdminLoginInputSchema },
+    response: { status: 200, schema: AdminIdentitySchema } }),
+  defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_auth.password_options', method: 'GET',
+    path: auth + '/login-options', action: 'read', publicAccess: true, audit: { kind: 'none' },
+    summary: '开发者内测密码登录开关', response: { status: 200, schema: DeveloperPasswordLoginOptionsSchema } }),
+  defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_auth.password_login', method: 'POST',
+    path: auth + '/password/login', action: 'read', publicAccess: true, audit: { kind: 'write' },
+    summary: '开发者内测密码登录（临时密码首次必须改密，改密前不发业务会话）',
+    request: { body: DeveloperPasswordLoginInputSchema },
+    response: { status: 200, schema: DeveloperPasswordLoginOutputSchema } }),
+  defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_auth.password_change', method: 'POST',
+    path: auth + '/password/change', action: 'read', publicAccess: true, audit: { kind: 'write' },
+    summary: '开发者内测密码首次/重置后改密（成功后签发独立会话）',
+    request: { body: DeveloperPasswordChangeInputSchema },
     response: { status: 200, schema: AdminIdentitySchema } }),
   defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_auth.me', method: 'GET',
     path: auth + '/me', action: 'read', summary: '当前开发者会话身份',

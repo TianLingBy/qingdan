@@ -14,7 +14,8 @@ import { ACTION_KEYS, BUSINESS_DOMAIN_KEYS } from './domains.js';
  * - **权限模板 = 功能域 × 动作**（D4）：词表直接取 `domains.ts`（与 authz 同源），
  *   不自造 domain / action；
  * - **「看价」不进动作勾选表**（D4）：`view_price` 是数据可见性开关、不属于「操作」，
- *   `actions` 里传入即校验失败；看价需按 D4 单独配置（本契约暂不建模独立字段）；
+ *   写接口 `actions` 里传入即校验失败；但历史/预设岗位可能已含 `view_price`，
+ *   读响应必须能如实表达（只读展示，变更走个人覆盖，不在岗位模板写入）；
  * - **`presetKey` 只接受服务端预设值或 `null`**（D60②）：老板/经理/财务等角色判定
  *   靠 `position.preset_key`，不靠岗位名文本匹配；自定义岗位为 `null`；
  * - 写操作必记审计（D51）；权限模板变更属危险动作，**AI 默认禁止**（D54 ⑥）；
@@ -55,12 +56,29 @@ export const PositionActionEntrySchema = z
   .strict();
 
 /**
- * 权限模板：每域至多一行（重复 domain 无意义，且会让生效权限计算出现歧义）。
- * `view_price` 不在枚举内，客户端误传即失败。
+ * 写入口岗模板：每域至多一行（重复 domain 无意义，且会让生效权限计算出现歧义）。
+ * `view_price` 不在枚举内，客户端误传即失败；且不允许空模板（写契约保持非空）。
  */
 export const PositionActionsSchema = z
   .array(PositionActionEntrySchema)
   .min(1)
+  .refine((entries) => new Set(entries.map((entry) => entry.domain)).size === entries.length, {
+    message: '同一功能域只能出现一次',
+  });
+
+/**
+ * 读响应里的岗位动作：允许新开户/历史岗位为空数组，也允许既有 `view_price` 等全部合法动作；
+ * 仅用于表达服务端真实结果，不得反过来放宽写入口校验。
+ */
+export const PositionReadActionEntrySchema = z
+  .object({
+    domain: z.enum(BUSINESS_DOMAIN_KEYS as [string, ...string[]]),
+    actions: z.array(z.enum(ACTION_KEYS as [string, ...string[]])).min(1),
+  })
+  .strict();
+
+export const PositionReadActionsSchema = z
+  .array(PositionReadActionEntrySchema)
   .refine((entries) => new Set(entries.map((entry) => entry.domain)).size === entries.length, {
     message: '同一功能域只能出现一次',
   });
@@ -74,8 +92,8 @@ export const PositionSchema = z.object({
   name: z.string(),
   /** D60②：预设岗位标识；自定义岗位为 null。 */
   presetKey: PositionPresetKeySchema.nullable(),
-  /** 权限模板（D4）：功能域 × 动作；`view_price` 不在此表内。 */
-  actions: PositionActionsSchema,
+  /** 读响应可表达真实结果：可为空、可含历史 view_price；写入口仍用 PositionActionsSchema 严格校验。 */
+  actions: PositionReadActionsSchema,
   status: PositionStatusSchema,
   /** 乐观锁版本：写接口用强 ETag `"<version>"`（D60③ 同款）。 */
   version: z.number().int(),

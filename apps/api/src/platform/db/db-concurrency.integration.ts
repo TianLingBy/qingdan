@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createPgDatabase, type SqlClient } from './client.js';
 import { takeDocumentNo } from '../numbering/service.js';
+import { grantDualIdentity } from '../../modules/developer/dual-identity-ops.js';
 
 /**
  * L3 真 PostgreSQL 集成检查（D57③ / #103）。
@@ -229,6 +230,7 @@ async function main(): Promise<void> {
     });
 
     // --- 5. D15 触发器：跨公司商品在真 PG 上也被挡（0027） -------------------
+    // （原检查保留，编号不变；第 6 项在下方追加。）
     await check('D15：采购单明细跨公司商品被数据库层拒绝（真 PG 触发器）', async () => {
       const supplierId = randomUUID();
       const orderId = randomUUID();
@@ -267,6 +269,85 @@ async function main(): Promise<void> {
         [randomUUID(), tenantA, companyA, orderId, productA],
       );
     });
+
+    // --- 6. 同号双身份：并发未授权只能一侧成功；显式 grant 后才可双身份；换号清授权 ---
+    await check('双身份手机号：并发同号互斥、显式授权放行、换号不继承授权（真 PG 触发器）', async () => {
+      const randomTail = String(Math.floor(Math.random() * 1_000_000_000)).padStart(9, '0');
+      const phone = '18' + randomTail;
+      const tenantDual = randomUUID();
+      const employeeDual = randomUUID();
+      const adminDual = randomUUID();
+      await database.query(
+        `INSERT INTO tenant (id, name, status) VALUES ($1, 'L3 双身份企业', '启用')`,
+        [tenantDual],
+      );
+
+      const [empInsert, adminInsert] = await Promise.allSettled([
+        database.query(
+          `INSERT INTO employee (id, tenant_id, employee_no, phone, name, status)
+           VALUES ($1, $2, '900002', $3, 'L3 双身份员工', '在职')`,
+          [employeeDual, tenantDual, phone],
+        ),
+        database.query(
+          `INSERT INTO admin_account (id, name, phone, status)
+           VALUES ($1, 'L3 并发管理员', $2, 'active')`,
+          [adminDual, phone],
+        ),
+      ]);
+      const fulfilled = [empInsert, adminInsert].filter((r) => r.status === 'fulfilled');
+      const rejected = [empInsert, adminInsert].filter(
+        (r): r is PromiseRejectedResult => r.status === 'rejected',
+      );
+      assert(
+        fulfilled.length === 1 && rejected.length === 1,
+        `并发同号应恰好一侧成功，实际成功 ${fulfilled.length}、失败 ${rejected.length}`,
+      );
+      assert(
+        sqlStateOf(rejected[0]!.reason) === '23505' &&
+          (rejected[0]!.reason as { constraint?: string }).constraint === 'developer_phone_claim_pkey',
+        `并发同号拒绝原因不对：${String((rejected[0]!.reason as Error)?.message)}`,
+      );
+
+      const employeeWon = empInsert.status === 'fulfilled';
+      if (employeeWon) {
+        await grantDualIdentity(database, { phone, employeeId: employeeDual });
+        await database.query(
+          `INSERT INTO admin_account (id, name, phone, status)
+           VALUES ($1, 'L3 双身份管理员', $2, 'active')`,
+          [adminDual, phone],
+        );
+      } else {
+        await grantDualIdentity(database, { phone, adminAccountId: adminDual });
+        await database.query(
+          `INSERT INTO employee (id, tenant_id, employee_no, phone, name, status)
+           VALUES ($1, $2, '900003', $3, 'L3 双身份员工', '在职')`,
+          [employeeDual, tenantDual, phone],
+        );
+      }
+      const grant = await database.query<{ employee_id: string; admin_account_id: string }>(
+        'SELECT employee_id, admin_account_id FROM developer_dual_identity_grant WHERE phone=$1',
+        [phone],
+      );
+      assert(
+        grant.rows.length === 1 &&
+          grant.rows[0]!.employee_id === employeeDual &&
+          grant.rows[0]!.admin_account_id === adminDual,
+        '显式授权后 grant 未绑定到两侧具体账号 id',
+      );
+
+      // 换号后旧号 grant 失效；旧号再被新账号复用时不能继承授权。
+      const newPhone = '18' + String((Number(randomTail) + 1) % 1_000_000_000).padStart(9, '0');
+      await database.query('UPDATE employee SET phone=$1 WHERE id=$2', [newPhone, employeeDual]);
+      const stale = await database.query('SELECT 1 FROM developer_dual_identity_grant WHERE phone=$1', [
+        phone,
+      ]);
+      assert(stale.rows.length === 0, '员工换号后旧手机号授权未失效');
+      const adminStill = await database.query<{ id: string }>(
+        'SELECT id FROM admin_account WHERE phone=$1',
+        [phone],
+      );
+      assert(adminStill.rows.length === 1 && adminStill.rows[0]!.id === adminDual, '旧号管理员记录被误伤');
+    });
   } finally {
     await pool.end().catch(() => undefined);
     await database.close().catch(() => undefined);
@@ -277,7 +358,7 @@ async function main(): Promise<void> {
     console.log('FAIL db-concurrency：存在未通过的断言（见上）。');
     process.exit(1);
   }
-  console.log('OK db-concurrency：真 PostgreSQL 五项检查全部通过。');
+  console.log('OK db-concurrency：真 PostgreSQL 六项检查全部通过。');
 }
 
 main().catch((error: unknown) => {
