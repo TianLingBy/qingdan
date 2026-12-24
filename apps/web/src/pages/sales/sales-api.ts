@@ -11,7 +11,8 @@
  * - 单号服务端按 D16 生成，前端不传；
  * - **商品行至少引用 1 个批次**（D22，只能本公司批次）：一行可引多批次，
  *   出库时按行内批次均分扣减（D72），除不尽的余量由最后一个批次承接；
- * - **E 单费用行金额必须 ≥ 0**（D39）：负数费用行会绕过破下限审批，前端先挡一道；
+ * - **E 单费用行金额必须 ≥ 0**（D39）：服务端按数量 × 单价由 SQL 落库（忽略入参 amount），
+ *   入参 amount 仍经非负 refine；前端金额恒按 `feeAmountOf` 计算，并校验数量 / 单价为非负小数；
  * - **售价低于加权平均批次成本 → 服务端 422**（D20）：本批没有审批端点，
  *   前端只能把服务端的 `costFloor` 如实展示，**不自己编一个「提交审批」的假按钮**；
  * - 修改 / 出库 / 取消必须带强 ETag `If-Match: "<version>"`（D60③）；
@@ -284,7 +285,10 @@ export interface SalesFeeDraft {
   feeName: string;
   qty: string;
   unitPrice: string;
-  /** 留空按 数量 × 单价 自动算；E 单金额必须 ≥ 0（D39）。 */
+  /**
+   * 历史 / 兼容字段：不参与金额计算（服务端落库按 数量 × 单价，忽略入参 amount）。
+   * 表单只展示计算值，提交时 amount 也用 `feeAmountOf` 的结果。
+   */
   amount: string;
   remark: string;
 }
@@ -295,9 +299,8 @@ export function lineAmountOf(line: SalesLineDraft): string {
   return multiplyDecimal(line.qty, line.unitPrice);
 }
 
+/** 费用金额恒为数量 × 单价（D54 定点）：与后端 SQL 的 `qty * unit_price` 一致，手填 amount 不参与。 */
 export function feeAmountOf(fee: SalesFeeDraft): string {
-  const manual = fee.amount.trim();
-  if (manual.length > 0) return manual;
   if (isPositiveDecimal(fee.qty) && isPositiveDecimal(fee.unitPrice)) {
     return multiplyDecimal(fee.qty, fee.unitPrice);
   }
@@ -416,12 +419,10 @@ export function validateDraft(
   fees.forEach((fee, index) => {
     const label = `第 ${index + 1} 行费用`;
     if (fee.feeName.trim().length === 0) errors.push(`${label}：请填写费用名称`);
+    // D39：金额按 数量 × 单价 计算（与后端落库一致），手填 amount 的旧文本既不参与也不拦；
+    // 非负性由数量 / 单价两个非负小数校验保证。
     if (!isPositiveDecimal(fee.qty)) errors.push(`${label}：数量必须是非负数字`);
     if (!isPositiveDecimal(fee.unitPrice)) errors.push(`${label}：单价必须是非负数字`);
-    const amount = fee.amount.trim();
-    if (amount.length > 0 && !/^\d{1,12}(\.\d{1,6})?$/.test(amount)) {
-      errors.push(`${label}：金额必须是非负数字（D39：E 单费用行不可为负）`);
-    }
     if (fee.remark.trim().length > 255) errors.push(`${label}：备注最多 255 字`);
   });
 

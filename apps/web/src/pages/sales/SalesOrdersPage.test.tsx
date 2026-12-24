@@ -5,7 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { createQueryClient } from '../../api/query';
 import { MASKED_AMOUNT } from '../../lib/decimal';
 import { authKeys } from '../auth/auth-api';
-import { DetailPanel, NewCustomerInlineForm, SalesOrdersPage } from './SalesOrdersPage';
+import {
+  DetailPanel,
+  NewCustomerInlineForm,
+  OrderForm,
+  SalesOrdersPage,
+} from './SalesOrdersPage';
 import { salesQueryKeys } from './sales-api';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
@@ -318,10 +323,76 @@ const FULL_PERMS = {
   canCreatePayment: true,
 };
 
+function renderOrderForm(fees: readonly { feeName: string; qty: string; unitPrice: string; amount: string; remark: string }[]): string {
+  const client = createQueryClient();
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <OrderForm
+        editing={DETAIL}
+        companyIds={[COMPANY_ID]}
+        customers={[]}
+        customersError={null}
+        products={[PRODUCT]}
+        batches={[]}
+        batchesError={null}
+        handlerName="张明"
+        companyId={COMPANY_ID}
+        customerId={CUSTOMER_ID}
+        newCustomerOpen={false}
+        newCustomer={{ name: '', contactName: '', contactPhone: '', creditTermDays: '' }}
+        onNewCustomerToggle={() => undefined}
+        onNewCustomerChange={() => undefined}
+        onNewCustomerPick={() => undefined}
+        lines={[{ productId: PRODUCT_ID, batchIds: [BATCH_ID], qty: '10', unitPrice: '12.5' }]}
+        fees={fees}
+        busy={false}
+        errors={[]}
+        serverIssues={[]}
+        onCompanyChange={() => undefined}
+        onCustomerChange={() => undefined}
+        onLineChange={() => undefined}
+        onAddLine={() => undefined}
+        onRemoveLine={() => undefined}
+        onFeeChange={() => undefined}
+        onAddFee={() => undefined}
+        onRemoveFee={() => undefined}
+        onSubmit={() => undefined}
+        onCancel={() => undefined}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+describe('销售单编辑表单费用金额（数量 × 单价，D54 / D39）', () => {
+  it('2×10 即使旧手填金额 15，金额格与合计都按 20 展示（不是 15）', () => {
+    const html = renderOrderForm([
+      { feeName: '运费', qty: '2', unitPrice: '10', amount: '15', remark: '' },
+    ]);
+
+    // 金额格只读显示计算值 20，旧手填 15 不再出现在输入值上
+    expect(html).toContain('value="20"');
+    expect(html).not.toContain('value="15"');
+    // 商品 125 + 费用 20 = 145；若按旧手填 15 会是 140
+    expect(html).toContain('¥145');
+    expect(html).not.toContain('¥140');
+  });
+
+  it('数量改为 3 后金额格与合计立即重算为 30 / 155', () => {
+    const html = renderOrderForm([
+      { feeName: '运费', qty: '3', unitPrice: '10', amount: '15', remark: '' },
+    ]);
+
+    expect(html).toContain('value="30"');
+    expect(html).not.toContain('value="15"');
+    expect(html).toContain('¥155');
+    expect(html).not.toContain('¥140');
+  });
+});
+
 function renderDetailPanel(
-  overrides: Partial<typeof FULL_PERMS> & { status?: SalesOrder['status'] } = {},
+  overrides: Partial<typeof FULL_PERMS> & { status?: SalesOrder['status']; isOwnOrder?: boolean } = {},
 ): string {
-  const { status, ...perms } = overrides;
+  const { status, isOwnOrder = false, ...perms } = overrides;
   // 详情面板要读员工姓名簿（`useEmployeeLabel`），必须给 Provider；
   // 空表时回到短 id，不影响按钮三态的断言。
   const client = createQueryClient();
@@ -337,6 +408,7 @@ function renderDetailPanel(
         canComplete={perms.canComplete ?? FULL_PERMS.canComplete}
         canCancel={perms.canCancel ?? FULL_PERMS.canCancel}
         canCreatePayment={perms.canCreatePayment ?? FULL_PERMS.canCreatePayment}
+        isOwnOrder={isOwnOrder}
         busy={false}
         onClose={() => undefined}
         onEdit={() => undefined}
@@ -376,6 +448,43 @@ describe('销售单详情「编辑」入口的三态（#261 同型缺陷）', ()
     const html = renderDetailPanel({ canViewPrice: false });
     expect(buttonTag(html, '编辑')).toContain('disabled=""');
     expect(html).toContain('sales.view_price');
+  });
+
+  it('D106 经手人本人：无任何权限点，进行中仍可编辑 / 发货 / 取消，但追加收款仍要求 explicit sales.update', () => {
+    const html = renderDetailPanel({
+      canUpdate: false,
+      canShip: false,
+      canComplete: false,
+      canCancel: false,
+      isOwnOrder: true,
+    });
+    expect(buttonTag(html, '编辑')).not.toContain('disabled=""');
+    expect(buttonTag(html, '发货')).not.toContain('disabled=""');
+    expect(buttonTag(html, '取消销售单')).not.toContain('disabled=""');
+    // 追加收款是另一条显式权限（后端 sales-receipts 只认 sales.update），不能被经手人例外放大。
+    expect(html).not.toContain('>追加收款 / 退款</button>');
+    expect(html).toContain('追加收款需要 sales.update');
+  });
+
+  it('D106 经手人本人：已发货无 approve 仍可签收；非经手人无权限则不可', () => {
+    const own = renderDetailPanel({
+      status: '已发货',
+      canUpdate: false,
+      canShip: false,
+      canComplete: false,
+      canCancel: false,
+      isOwnOrder: true,
+    });
+    expect(buttonTag(own, '客户签收')).not.toContain('disabled=""');
+    const other = renderDetailPanel({
+      status: '已发货',
+      canUpdate: false,
+      canShip: false,
+      canComplete: false,
+      canCancel: false,
+      isOwnOrder: false,
+    });
+    expect(buttonTag(other, '客户签收')).toContain('disabled=""');
   });
 
   it('权限齐但单据不是进行中：编辑置灰，理由是状态', () => {

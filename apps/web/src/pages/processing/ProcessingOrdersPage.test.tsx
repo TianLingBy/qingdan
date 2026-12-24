@@ -352,12 +352,20 @@ const FULL_ACTIONS = {
 };
 
 function renderDetailPanel(
-  overrides: Partial<typeof FULL_ACTIONS> & { status?: ProcessingOrderDetail['status'] } = {},
+  overrides: Partial<typeof FULL_ACTIONS> & {
+    status?: ProcessingOrderDetail['status'];
+    isOwnOrder?: boolean;
+  } = {},
+  orderOverrides: Partial<ProcessingOrderDetail> = {},
 ): string {
-  const { status, ...perms } = overrides;
+  const { status, isOwnOrder = false, ...perms } = overrides;
   return renderToStaticMarkup(
     <DetailPanel
-      order={{ ...PANEL_ORDER, status: status ?? PANEL_ORDER.status }}
+      order={{
+        ...PANEL_ORDER,
+        ...orderOverrides,
+        status: status ?? orderOverrides.status ?? PANEL_ORDER.status,
+      }}
       products={[PRODUCT]}
       batches={[]}
       handlerLabel="张明"
@@ -368,6 +376,7 @@ function renderDetailPanel(
       canComplete={perms.canComplete ?? FULL_ACTIONS.canComplete}
       canShip={perms.canShip ?? FULL_ACTIONS.canShip}
       canReceive={perms.canReceive ?? FULL_ACTIONS.canReceive}
+      isOwnOrder={isOwnOrder}
       canceling={false}
       completing={false}
       shipping={false}
@@ -410,6 +419,125 @@ function isDisabled(html: string, label: string): boolean {
 function hasButton(html: string, label: string): boolean {
   return new RegExp(`<button[^>]*>${label}</button>`).test(html);
 }
+
+it('D106 经手人本人：无任何权限点，进行中仍可编辑 / 发货 / 完成 / 取消（打印仍要求 read）', () => {
+  const html = renderDetailPanel({
+    canUpdate: false,
+    canCancel: false,
+    canComplete: false,
+    canShip: false,
+    canReceive: false,
+    canPrint: false,
+    isOwnOrder: true,
+  });
+  expect(isDisabled(html, '编辑')).toBe(false);
+  expect(isDisabled(html, '发货')).toBe(false);
+  expect(isDisabled(html, '完成 / 验收')).toBe(false);
+  expect(isDisabled(html, '取消加工单')).toBe(false);
+  expect(isDisabled(html, '打印发厂联')).toBe(true);
+});
+
+it('D106 经手人本人在途：无 approve/ship 仍可到货确认与撤销发货', () => {
+  const html = renderDetailPanel(
+    {
+      status: '在途',
+      canUpdate: false,
+      canCancel: false,
+      canComplete: false,
+      canShip: false,
+      canReceive: false,
+      canPrint: false,
+      isOwnOrder: true,
+    },
+  );
+  expect(isDisabled(html, '到货确认')).toBe(false);
+  expect(isDisabled(html, '撤销发货')).toBe(false);
+});
+
+it('D106 非经手人且无权限点：动作仍禁用', () => {
+  const html = renderDetailPanel({
+    canUpdate: false,
+    canCancel: false,
+    canComplete: false,
+    canShip: false,
+    canReceive: false,
+    canPrint: false,
+    isOwnOrder: false,
+  });
+  expect(isDisabled(html, '编辑')).toBe(true);
+  expect(isDisabled(html, '发货')).toBe(true);
+  expect(isDisabled(html, '完成 / 验收')).toBe(true);
+  expect(isDisabled(html, '取消加工单')).toBe(true);
+});
+
+/* ------------------- 金额脱敏（D79）：服务端金额为 null 时 ------------------- */
+
+const MASKED_FEES = [
+  {
+    feeName: '加工费',
+    qty: '1',
+    unitPrice: null as unknown as string,
+    amount: null as unknown as string,
+    remark: null,
+  },
+];
+
+describe('加工单金额脱敏（D79）：金额 null 不崩溃、不补 0', () => {
+  it('详情：无看价权限且费用金额为 null，不抛错、显示破折号、不出现 ¥0.00', () => {
+    const html = renderDetailPanel({ canViewPrice: false }, { fees: MASKED_FEES });
+
+    expect(html).toContain(MASKED_AMOUNT);
+    expect(html).not.toContain('¥');
+    expect(html).not.toContain('¥0.00');
+  });
+
+  it('详情：有看价权限且费用完整时照常合计', () => {
+    const html = renderDetailPanel(
+      {},
+      {
+        fees: [
+          { feeName: '加工费', qty: '1', unitPrice: '1500', amount: '1500', remark: null },
+          { feeName: '运杂费', qty: '1', unitPrice: '250.5', amount: '250.5', remark: null },
+        ],
+      },
+    );
+
+    expect(html).toContain('¥1,500.00');
+    expect(html).toContain('¥250.50');
+    expect(html).toContain('¥1,750.50');
+    expect(html).not.toContain('NaN');
+  });
+
+  it('详情：有看价权限但费用金额为 null，合计显示破折号而不是 ¥0.00', () => {
+    const html = renderDetailPanel({ canViewPrice: true }, { fees: MASKED_FEES });
+
+    expect(html).toContain(MASKED_AMOUNT);
+    expect(html).not.toContain('¥0.00');
+    expect(html).not.toContain('NaN');
+  });
+
+  it('列表：无看价权限且费用金额为 null，不抛错并显示破折号', () => {
+    const maskedOrder: ProcessingOrder = { ...ORDER, fees: MASKED_FEES };
+    const html = renderPage(
+      seedClient({
+        me: { ...ME_WITH_PRICE, scope: [{ domain: 'processing', actions: ['read'] }] },
+        orders: [maskedOrder],
+      }),
+    );
+
+    expect(html).toContain(MASKED_AMOUNT);
+    expect(html).not.toContain('¥');
+  });
+
+  it('列表：有看价权限但费用金额为 null，不崩溃也不填 0', () => {
+    const maskedOrder: ProcessingOrder = { ...ORDER, fees: MASKED_FEES };
+    const html = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [maskedOrder] }));
+
+    expect(html).toContain(MASKED_AMOUNT);
+    expect(html).not.toContain('¥0');
+    expect(html).not.toContain('NaN');
+  });
+});
 
 describe('加工单详情面板：按钮三态', () => {
   it('有权限 + 状态允许：编辑与打印都能点', () => {

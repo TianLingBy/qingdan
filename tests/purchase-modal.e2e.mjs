@@ -98,10 +98,16 @@ const context = await browser.newContext({ viewport: { width: 1360, height: 900 
 let createMode = 'success';
 let createCalls = [];
 let updateCalls = [];
+let updateMode = 'success';
+let serverOrder = { ...DETAIL };
 let createGate = Promise.resolve();
 let resolveCreateGate = () => {};
 let createArrivedResolve = () => {};
 let createArrived = Promise.resolve();
+let updateGate = Promise.resolve();
+let resolveUpdateGate = () => {};
+let updateArrivedResolve = () => {};
+let updateArrived = Promise.resolve();
 await context.route('**/api/**', async (route) => {
   const request = route.request();
   const url = new URL(request.url());
@@ -116,7 +122,7 @@ await context.route('**/api/**', async (route) => {
   if (url.pathname === '/api/v1/suppliers' && method === 'GET') return json(200, { items: [SUPPLIER], nextCursor: null });
   if (url.pathname === '/api/v1/processors' && method === 'GET') return json(200, { items: [], nextCursor: null });
   if (url.pathname === '/api/v1/purchase-orders' && method === 'GET') {
-    return json(200, { items: [ORDER], total: 1, page: 1, pageSize: 20, nextCursor: null });
+    return json(200, { items: [serverOrder], total: 1, page: 1, pageSize: 20, nextCursor: null });
   }
   if (url.pathname === '/api/v1/purchase-orders' && method === 'POST') {
     const body = request.postDataJSON();
@@ -130,11 +136,27 @@ await context.route('**/api/**', async (route) => {
     }
     return json(201, { ...ORDER, id: 'created-1', orderNo: 'A-BJ01-20261108-0002', version: 1 });
   }
-  if (url.pathname === `/api/v1/purchase-orders/${ORDER.id}` && method === 'GET') return json(200, DETAIL);
+  if (url.pathname === `/api/v1/purchase-orders/${ORDER.id}` && method === 'GET') return json(200, serverOrder);
   if (url.pathname === `/api/v1/purchase-orders/${ORDER.id}` && method === 'PATCH') {
     const body = request.postDataJSON();
-    updateCalls.push({ ifMatch: request.headers()['if-match'] ?? null, body });
-    return json(200, { ...DETAIL, ...body, version: 4 });
+    const ifMatch = request.headers()['if-match'] ?? null;
+    updateCalls.push({ ifMatch, body });
+    if (updateMode === 'fail') {
+      return json(422, { code: 'VALIDATION_FAILED', message: '模拟更新失败', details: {} });
+    }
+    if (updateMode === 'hold') {
+      updateArrivedResolve();
+      await updateGate;
+    }
+    if (ifMatch !== `"${serverOrder.version}"`) {
+      return json(409, {
+        code: 'VERSION_CONFLICT',
+        message: '采购单版本与 If-Match 不一致，请重新读取后重试',
+        details: { expected: serverOrder.version },
+      });
+    }
+    serverOrder = { ...serverOrder, ...body, version: serverOrder.version + 1 };
+    return json(200, serverOrder);
   }
   if (url.pathname.includes('/suggest/')) return json(200, { candidates: [] });
   if (method === 'GET') return json(200, { items: [], nextCursor: null });
@@ -229,15 +251,23 @@ try {
   createMode = 'fail';
   await dialog().getByRole('button', { name: '开单', exact: true }).click();
   await page.locator('.alert-bad').filter({ hasText: /模拟保存失败|保存失败/ }).first().waitFor({ timeout: 8000 });
+  check(
+    'submit-fail-error-inside-dialog',
+    (await dialog().locator('.alert-bad').filter({ hasText: /模拟保存失败|保存失败/ }).count()) > 0,
+  );
   check('submit-fail-keeps-dialog', (await dialog().count()) === 1);
   const retained = {
     supplier: await dialog().locator('label').filter({ hasText: '供应商' }).locator('select').inputValue(),
+    product: await dialog().locator('.line-card').first().locator('select').inputValue(),
     qty: await dialog().locator('.line-card').first().locator('input').nth(0).inputValue(),
     price: await dialog().locator('.line-card').first().locator('input').nth(1).inputValue(),
   };
   check(
     'submit-fail-keeps-inputs',
-    retained.supplier === SUPPLIER_ID && retained.qty === '5' && retained.price === '8.6',
+    retained.supplier === SUPPLIER_ID &&
+      retained.product === PRODUCT_ID &&
+      retained.qty === '5' &&
+      retained.price === '8.6',
     JSON.stringify(retained),
   );
   check('submit-fail-one-request', createCalls.length === 1, JSON.stringify(createCalls));
@@ -269,7 +299,12 @@ try {
   createGate = new Promise((resolve) => {
     resolveCreateGate = resolve;
   });
-  await dialog().getByRole('button', { name: '开单', exact: true }).click();
+  await dialog()
+    .getByRole('button', { name: '开单', exact: true })
+    .evaluate((button) => {
+      button.click();
+      button.click();
+    });
   await createArrived;
   await dialog().getByRole('button', { name: '提交中…', exact: true }).waitFor({ timeout: 5000 });
   check(
@@ -280,8 +315,21 @@ try {
   );
   await page.keyboard.press('Escape');
   await page.mouse.click(5, 5);
-  await page.waitForTimeout(150);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
   check('busy-blocks-esc-and-outside', (await dialog().count()) === 1);
+  const busyRetained = {
+    supplierName: await dialog().getByLabel('新建供应商名称').inputValue(),
+    qty: await dialog().locator('.line-card').first().locator('input').nth(0).inputValue(),
+    price: await dialog().locator('.line-card').first().locator('input').nth(1).inputValue(),
+  };
+  check(
+    'busy-keeps-draft-fields',
+    busyRetained.supplierName === '合成新供应商' && busyRetained.qty === '2' && busyRetained.price === '10',
+    JSON.stringify(busyRetained),
+  );
+  await dialog().locator('.line-card').first().locator('input').nth(0).press('Enter');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
+  check('busy-enter-does-not-duplicate-create', createCalls.length === 3, JSON.stringify(createCalls));
   resolveCreateGate();
   await dialog().waitFor({ state: 'detached', timeout: 8000 });
   check('busy-release-closes-and-restores', (await page.evaluate(() => document.body.style.overflow)) === overflowBefore);
@@ -322,16 +370,255 @@ try {
       (await editLine.locator('input').nth(1).inputValue()) === '8.6',
   );
   await editLine.locator('input').nth(0).fill('6');
+  updateMode = 'fail';
   await dialog().getByRole('button', { name: '保存修改', exact: true }).click();
-  await dialog().waitFor({ state: 'detached', timeout: 8000 });
+  await page.locator('.alert-bad').filter({ hasText: /模拟更新失败|保存失败/ }).first().waitFor({ timeout: 8000 });
   check(
-    'edit-submit-if-match-and-body',
+    'edit-fail-error-inside-dialog',
+    (await dialog().locator('.alert-bad').filter({ hasText: /模拟更新失败|保存失败/ }).count()) > 0,
+  );
+  const editRetained = {
+    supplier: await dialog().locator('label').filter({ hasText: '供应商' }).locator('select').inputValue(),
+    product: await editLine.locator('select').inputValue(),
+    qty: await editLine.locator('input').nth(0).inputValue(),
+    price: await editLine.locator('input').nth(1).inputValue(),
+  };
+  check(
+    'edit-fail-keeps-dialog-and-inputs',
+    (await dialog().count()) === 1 &&
+      editRetained.supplier === SUPPLIER_ID &&
+      editRetained.product === PRODUCT_ID &&
+      editRetained.qty === '6' &&
+      editRetained.price === '8.6',
+    JSON.stringify(editRetained),
+  );
+  check(
+    'edit-fail-one-request-with-if-match',
     updateCalls.length === 1 &&
       updateCalls[0].ifMatch === '"3"' &&
       updateCalls[0].body.lines[0].qty === '6' &&
       updateCalls[0].body.supplierId === SUPPLIER_ID,
     JSON.stringify(updateCalls),
   );
+  updateMode = 'hold';
+  updateArrived = new Promise((resolve) => {
+    updateArrivedResolve = resolve;
+  });
+  updateGate = new Promise((resolve) => {
+    resolveUpdateGate = resolve;
+  });
+  await dialog()
+    .getByRole('button', { name: '保存修改', exact: true })
+    .evaluate((button) => {
+      button.click();
+      button.click();
+    });
+  await updateArrived;
+  await dialog().getByRole('button', { name: '提交中…', exact: true }).waitFor({ timeout: 5000 });
+  await editLine.locator('input').nth(0).press('Enter');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
+  check(
+    'edit-busy-keeps-dialog-and-draft',
+    (await dialog().count()) === 1 && (await editLine.locator('input').nth(0).inputValue()) === '6',
+  );
+  check('edit-busy-double-submit-one-update', updateCalls.length === 2, JSON.stringify(updateCalls));
+  resolveUpdateGate();
+  await dialog().waitFor({ state: 'detached', timeout: 8000 });
+  check(
+    'edit-submit-if-match-and-body',
+    updateCalls.length === 2 &&
+      updateCalls.every((call) => call.ifMatch === '"3"') &&
+      updateCalls[1].body.lines[0].qty === '6' &&
+      updateCalls[1].body.supplierId === SUPPLIER_ID,
+    JSON.stringify(updateCalls),
+  );
+
+  // 8) 焦点管理：打开焦点在弹窗内、Tab/Shift+Tab 不误入背景、关闭恢复触发按钮、子级处理 Esc 不误关。
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByText(ORDER.orderNo).first().waitFor({ timeout: 10000 });
+  const createTrigger = page.getByRole('button', { name: '新建采购单' }).first();
+  await createTrigger.focus();
+  await createTrigger.click();
+  await dialog().waitFor({ timeout: 5000 });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
+  const focusInside = () =>
+    page.evaluate(() => {
+      const roleDialog = document.querySelector('[role="dialog"]');
+      return Boolean(roleDialog && roleDialog.contains(document.activeElement));
+    });
+  check('modal-initial-focus-inside', await focusInside());
+  let tabStayedInside = true;
+  for (let index = 0; index < 25; index += 1) {
+    await page.keyboard.press('Tab');
+    if (!(await focusInside())) {
+      tabStayedInside = false;
+      break;
+    }
+  }
+  check('modal-tab-stays-inside', tabStayedInside);
+  let shiftTabStayedInside = true;
+  for (let index = 0; index < 25; index += 1) {
+    await page.keyboard.press('Shift+Tab');
+    if (!(await focusInside())) {
+      shiftTabStayedInside = false;
+      break;
+    }
+  }
+  check('modal-shift-tab-stays-inside', shiftTabStayedInside);
+  await page.keyboard.press('Escape');
+  await dialog().waitFor({ state: 'detached', timeout: 5000 });
+  check('modal-close-restores-trigger-focus', await createTrigger.evaluate((el) => document.activeElement === el));
+
+  await createTrigger.focus();
+  await createTrigger.click();
+  await dialog().waitFor({ timeout: 5000 });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
+  const quantityInput = dialog().locator('.line-card input').nth(0);
+  await quantityInput.evaluate((el) => {
+    el.focus();
+    el.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') event.preventDefault();
+    }, { once: true });
+  });
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
+  check('child-handled-esc-keeps-dialog', (await dialog().count()) === 1);
+  await page.keyboard.press('Escape');
+  await dialog().waitFor({ state: 'detached', timeout: 5000 });
+  check('esc-after-child-handler-closes', (await dialog().count()) === 0);
+
+  // 9) 两窗口并发编辑版本冲突：弹窗内提示、保留草稿、禁止盲写、显式合并/重读与失败保留。
+  updateMode = 'success';
+  serverOrder = { ...DETAIL };
+  updateCalls = [];
+  await page.reload({ waitUntil: 'networkidle' });
+  const page2 = await context.newPage();
+  await page2.goto(`${base}/purchase-orders`, { waitUntil: 'networkidle' });
+  const openEdit = async (target) => {
+    await target.getByText(ORDER.orderNo).first().waitFor({ timeout: 10000 });
+    await target.locator('tr.r-row').first().click();
+    await target.getByRole('button', { name: '编辑', exact: true }).click();
+    await target.getByRole('dialog').waitFor({ timeout: 5000 });
+  };
+  const qtyOf = (target) =>
+    target.getByRole('dialog').locator('.line-card').first().locator('input').nth(0);
+  await openEdit(page);
+  await openEdit(page2);
+  await qtyOf(page).fill('501');
+  await page.getByRole('dialog').getByRole('button', { name: '保存修改', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 8000 });
+  check(
+    'two-window-first-save-success',
+    updateCalls.length === 1 && updateCalls[0].ifMatch === '"3"' && serverOrder.version === 4,
+    JSON.stringify({ updateCalls, version: serverOrder.version }),
+  );
+  await qtyOf(page2).fill('502');
+  await page2.getByRole('dialog').getByRole('button', { name: '保存修改', exact: true }).click();
+  const conflict = page2.getByRole('dialog').locator('[data-stale-conflict="true"]');
+  await conflict.waitFor({ timeout: 8000 });
+  check(
+    'conflict-notice-inside-purchase-dialog',
+    (await conflict.count()) === 1 &&
+      (await page2.locator('[data-stale-conflict="true"]').count()) === 1,
+  );
+  const conflictText = (await conflict.textContent()) ?? '';
+  check(
+    'conflict-text-explains-draft-retained',
+    conflictText.includes('最新版本 v4') &&
+      conflictText.includes('你的草稿仍保留，尚未采用最新版本') &&
+      conflictText.includes('重新读取最新版本（替换草稿）') &&
+      conflictText.includes('保留我的草稿，基于最新版本 v4 继续'),
+    conflictText,
+  );
+  const conflictSave = page2
+    .getByRole('dialog')
+    .getByRole('button', { name: '保存修改', exact: true });
+  check('conflict-save-disabled', await conflictSave.isDisabled());
+  check('conflict-keeps-draft-input', (await qtyOf(page2).inputValue()) === '502');
+  check(
+    'conflict-no-blind-retry',
+    updateCalls.length === 2 && updateCalls[1].ifMatch === '"3"',
+    JSON.stringify(updateCalls),
+  );
+  await qtyOf(page2).press('Enter');
+  await page2.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
+  check('conflict-enter-blocked', updateCalls.length === 2);
+  // 明确合并：保留草稿 502，基于最新版本 v4 继续；不自动提交，需再次点击保存。
+  await conflict
+    .getByRole('button', { name: '保留我的草稿，基于最新版本 v4 继续', exact: true })
+    .click();
+  check(
+    'conflict-merge-clears-notice',
+    (await page2.getByRole('dialog').locator('[data-stale-conflict="true"]').count()) === 0,
+  );
+  check('conflict-merge-keeps-draft', (await qtyOf(page2).inputValue()) === '502');
+  const mergedText = (await page2.getByRole('dialog').textContent()) ?? '';
+  check(
+    'conflict-merge-reminds-resave',
+    mergedText.includes('已明确选择保留草稿并基于最新版本 v4 继续'),
+  );
+  check('conflict-merge-no-auto-submit', updateCalls.length === 2);
+  await page2.getByRole('dialog').getByRole('button', { name: '保存修改', exact: true }).click();
+  await page2.getByRole('dialog').waitFor({ state: 'detached', timeout: 8000 });
+  check(
+    'conflict-merge-save-uses-latest-version',
+    updateCalls.length === 3 &&
+      updateCalls[2].ifMatch === '"4"' &&
+      updateCalls[2].body.lines[0].qty === '502' &&
+      serverOrder.version === 5,
+    JSON.stringify({ updateCalls: updateCalls.slice(2), version: serverOrder.version }),
+  );
+  // 重新读取最新版本路径：窗口1改成 503 成功，窗口2冲突后选择替换草稿。
+  await page.reload({ waitUntil: 'networkidle' });
+  await page2.reload({ waitUntil: 'networkidle' });
+  await openEdit(page);
+  await openEdit(page2);
+  check(
+    'conflict-second-round-prefill',
+    (await qtyOf(page).inputValue()) === '502' && (await qtyOf(page2).inputValue()) === '502',
+  );
+  await qtyOf(page).fill('503');
+  await page.getByRole('dialog').getByRole('button', { name: '保存修改', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 8000 });
+  await qtyOf(page2).fill('504');
+  await page2.getByRole('dialog').getByRole('button', { name: '保存修改', exact: true }).click();
+  const conflict2 = page2.getByRole('dialog').locator('[data-stale-conflict="true"]');
+  await conflict2.waitFor({ timeout: 8000 });
+  check(
+    'conflict-second-round-notice-keeps-old-draft',
+    ((await conflict2.textContent()) ?? '').includes('最新版本 v6') &&
+      (await qtyOf(page2).inputValue()) === '504',
+  );
+  const beforeReloadCalls = updateCalls.length;
+  await conflict2
+    .getByRole('button', { name: '重新读取最新版本（替换草稿）', exact: true })
+    .click();
+  await page2
+    .getByRole('dialog')
+    .locator('[data-stale-conflict="true"]')
+    .waitFor({ state: 'detached', timeout: 5000 });
+  await page2.waitForFunction(
+    () => {
+      const input = document.querySelector('[role="dialog"] .line-card input');
+      return input instanceof HTMLInputElement && input.value === '503';
+    },
+    null,
+    { timeout: 5000 },
+  );
+  check(
+    'conflict-reload-replaces-draft',
+    (await qtyOf(page2).inputValue()) === '503' && updateCalls.length === beforeReloadCalls,
+  );
+  await page2.getByRole('dialog').getByRole('button', { name: '保存修改', exact: true }).click();
+  await page2.getByRole('dialog').waitFor({ state: 'detached', timeout: 8000 });
+  check(
+    'conflict-reload-save-uses-latest-version',
+    updateCalls[beforeReloadCalls]?.ifMatch === '"6"' &&
+      updateCalls[beforeReloadCalls]?.body.lines[0].qty === '503',
+    JSON.stringify(updateCalls.slice(beforeReloadCalls)),
+  );
+  await page2.close();
 } catch (error) {
   failures.push({ name: 'main-exception', detail: error instanceof Error ? error.stack ?? error.message : String(error) });
 }

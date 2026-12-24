@@ -288,6 +288,112 @@ describe('盘点驳回端点', () => {
   });
 });
 
+describe('候选批次 / 原单 / 商品查询参数（不截前 200）', () => {
+  const COMPANY = '01900000-0000-7000-8000-000000000002';
+  const PRODUCT = '01900000-0000-7000-8000-0000000000p1';
+
+  function recorder(nextCursor: string | null = 'cursor-next') {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const api = createReversalsApi(
+      new ApiClient({
+        baseUrl: '/api/v1',
+        fetchImpl: async (input, init) => {
+          calls.push({ url: String(input), init: init ?? {} });
+          return new Response(
+            JSON.stringify({ items: [], nextCursor }),
+            {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            },
+          );
+        },
+      }),
+    );
+    return { api, calls };
+  }
+
+  function queryOf(url: string): URLSearchParams {
+    return new URL(url, 'http://localhost').searchParams;
+  }
+
+  it('listSalesOrders 透传 companyId/status/keyword/cursor/limit 与 nextCursor', async () => {
+    const { api, calls } = recorder('so-next');
+    const page = await api.listSalesOrders({
+      companyId: COMPANY,
+      status: '已完成',
+      keyword: 'E-0001',
+      cursor: 'so-cursor',
+      limit: 50,
+    });
+    const params = queryOf(calls[0]!.url);
+    expect(params.get('companyId')).toBe(COMPANY);
+    expect(params.get('status')).toBe('已完成');
+    expect(params.get('keyword')).toBe('E-0001');
+    expect(params.get('cursor')).toBe('so-cursor');
+    expect(params.get('limit')).toBe('50');
+    expect(page.nextCursor).toBe('so-next');
+  });
+
+  it('listPurchaseOrders 透传 companyId/status/keyword/cursor/limit 与 nextCursor', async () => {
+    const { api, calls } = recorder('po-next');
+    const page = await api.listPurchaseOrders({
+      companyId: COMPANY,
+      status: '已完成',
+      keyword: 'A-0001',
+      cursor: 'po-cursor',
+      limit: 40,
+    });
+    const params = queryOf(calls[0]!.url);
+    expect(params.get('companyId')).toBe(COMPANY);
+    expect(params.get('status')).toBe('已完成');
+    expect(params.get('keyword')).toBe('A-0001');
+    expect(params.get('cursor')).toBe('po-cursor');
+    expect(params.get('limit')).toBe('40');
+    expect(page.nextCursor).toBe('po-next');
+  });
+
+  it('listBatches 透传 companyId/productId/keyword/cursor/limit 与 nextCursor', async () => {
+    const { api, calls } = recorder('batch-next');
+    const page = await api.listBatches({
+      companyId: COMPANY,
+      productId: PRODUCT,
+      keyword: 'B-0001',
+      cursor: 'batch-cursor',
+      limit: 50,
+    });
+    const params = queryOf(calls[0]!.url);
+    expect(params.get('companyId')).toBe(COMPANY);
+    expect(params.get('productId')).toBe(PRODUCT);
+    expect(params.get('keyword')).toBe('B-0001');
+    expect(params.get('cursor')).toBe('batch-cursor');
+    expect(params.get('limit')).toBe('50');
+    expect(page.nextCursor).toBe('batch-next');
+  });
+
+  it('listProducts 透传 companyId/keyword/cursor/limit 与 nextCursor', async () => {
+    const { api, calls } = recorder('product-next');
+    const page = await api.listProducts({
+      companyId: COMPANY,
+      keyword: '螺丝',
+      cursor: 'product-cursor',
+      limit: 20,
+    });
+    const params = queryOf(calls[0]!.url);
+    expect(params.get('companyId')).toBe(COMPANY);
+    expect(params.get('keyword')).toBe('螺丝');
+    expect(params.get('cursor')).toBe('product-cursor');
+    expect(params.get('limit')).toBe('20');
+    expect(page.nextCursor).toBe('product-next');
+  });
+
+  it('默认 limit 是 50，不是静默截断的 200', async () => {
+    const { api, calls } = recorder();
+    await api.listBatches({ companyId: COMPANY });
+    expect(queryOf(calls[0]!.url).get('limit')).toBe('50');
+    expect(queryOf(calls[0]!.url).get('limit')).not.toBe('200');
+  });
+});
+
 describe('R / S 完成端点', () => {
   function recorder() {
     const calls: { url: string; init: RequestInit }[] = [];

@@ -1700,22 +1700,183 @@ async function assertCustomerReturnBatches(
     }
   }
 
-  // R2-5：校验退货批次确属原销售单出库批次，且累计退货数量不超过原单该商品售出数量。
-  const soldBatches = await ctx.tx.query<{ batch_id: string }>(
-    `SELECT DISTINCT lb.batch_id::text AS batch_id
+  const toMicros = (value: string): bigint => {
+    const negative = value.startsWith('-');
+    const unsigned = negative ? value.slice(1) : value.replace(/^\+/, '');
+    const [w, f = ''] = unsigned.split('.');
+    const micros =
+      BigInt(w ?? '0') * 1_000_000n +
+      BigInt(f.slice(0, 6).padEnd(6, '0') || '0');
+    return negative ? -micros : micros;
+  };
+  const fromMicros = (micros: bigint): string => {
+    const negative = micros < 0n;
+    const abs = negative ? -micros : micros;
+    const whole = abs / 1_000_000n;
+    const fraction = (abs % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '');
+    return `${negative ? '-' : ''}${whole}${fraction === '' ? '' : `.${fraction}`}`;
+  };
+  // D72：一行数量按所引批次均分，除不尽的余数由最后一个批次承接。
+  // 退货批次可退量沿用同一口径，不新增分摊规则。
+  const splitMicros = (total: bigint, count: number): bigint[] => {
+    const base = total / BigInt(count);
+    const remainder = total - base * BigInt(count);
+    return Array.from({ length: count }, (_, index) =>
+      index === count - 1 ? base + remainder : base,
+    );
+  };
+
+  // R2-5：校验退货批次确属原销售单出库批次。
+  const soldBatches = await ctx.tx.query<{
+    batch_id: string;
+    product_id: string;
+  }>(
+    `SELECT DISTINCT lb.batch_id::text AS batch_id,
+            sol.product_id::text AS product_id
        FROM sales_order_line_batch lb
+       JOIN sales_order_line sol
+         ON sol.id = lb.order_line_id
+        AND sol.tenant_id = lb.tenant_id
       WHERE lb.tenant_id = $1
         AND lb.company_id = $2::uuid
         AND lb.order_id = $3::uuid`,
     [ctx.tenantId, input.companyId, input.originalSalesOrderId],
   );
   const soldBatchSet = new Set(soldBatches.rows.map((row) => row.batch_id));
+  const soldProductByBatch = new Map(
+    soldBatches.rows.map((row) => [row.batch_id, row.product_id]),
+  );
   const foreignBatches = batchIds.filter((id) => !soldBatchSet.has(id));
   if (foreignBatches.length > 0) {
     throw new AppError('VALIDATION_FAILED', '退货批次不属于原销售单的出库批次', {
       originalSalesOrderId: input.originalSalesOrderId,
       batchIds: foreignBatches,
     });
+  }
+
+  // 按原销售单 E 出库流水的实际出库量作为批次可退上限；流水与单据明细
+  // 不一致时拒绝登记，避免在没有实际出库证据的批次上退货，也不回改历史账。
+  const outboundRows = await ctx.tx.query<{
+    batch_id: string;
+    product_id: string;
+    qty: string;
+  }>(
+    `SELECT f.batch_id::text AS batch_id,
+            b.product_id::text AS product_id,
+            COALESCE(SUM(-f.delta), 0)::text AS qty
+       FROM inventory_flow f
+       JOIN inventory_batch b
+         ON b.id = f.batch_id
+        AND b.tenant_id = f.tenant_id
+        AND b.company_id = f.company_id
+      WHERE f.tenant_id = $1
+        AND f.company_id = $2::uuid
+        AND f.source_doc_type = 'E'
+        AND f.source_doc_id = $3::uuid
+      GROUP BY f.batch_id, b.product_id`,
+    [ctx.tenantId, input.companyId, input.originalSalesOrderId],
+  );
+  const outboundByBatch = new Map<string, bigint>();
+  for (const row of outboundRows.rows) {
+    if (!soldBatchSet.has(row.batch_id)) {
+      throw new AppError(
+        'STATE_CONFLICT',
+        '原销售单出库流水与单据明细批次不一致，禁止登记退货',
+        {
+          originalSalesOrderId: input.originalSalesOrderId,
+          batchId: row.batch_id,
+        },
+      );
+    }
+    if (soldProductByBatch.get(row.batch_id) !== row.product_id) {
+      throw new AppError(
+        'STATE_CONFLICT',
+        '原销售单出库流水商品与单据明细不一致，禁止登记退货',
+        {
+          originalSalesOrderId: input.originalSalesOrderId,
+          batchId: row.batch_id,
+          productId: row.product_id,
+        },
+      );
+    }
+    const qtyMicros = toMicros(row.qty);
+    if (qtyMicros > 0n) outboundByBatch.set(row.batch_id, qtyMicros);
+  }
+
+  // 已占用数量：非取消 R 单（含进行中/已完成）按明细所引批次同口径分摊。
+  const returnedRows = await ctx.tx.query<{
+    line_id: string;
+    qty: string;
+    batch_id: string;
+  }>(
+    `SELECT rl.id::text AS line_id,
+            trim_scale(rl.qty) AS qty,
+            b.batch_id::text AS batch_id
+       FROM customer_return_line rl
+       JOIN customer_return r
+         ON r.id = rl.return_id
+        AND r.tenant_id = rl.tenant_id
+        AND r.company_id = rl.company_id
+       JOIN customer_return_line_batch b
+         ON b.return_line_id = rl.id
+        AND b.tenant_id = rl.tenant_id
+        AND b.company_id = rl.company_id
+      WHERE rl.tenant_id = $1
+        AND rl.company_id = $2::uuid
+        AND r.original_sales_order_id = $3::uuid
+        AND r.status <> '已取消'
+      ORDER BY rl.return_id, rl.line_no, b.line_no`,
+    [ctx.tenantId, input.companyId, input.originalSalesOrderId],
+  );
+  const returnedLineQty = new Map<string, string>();
+  const returnedLineBatches = new Map<string, string[]>();
+  for (const row of returnedRows.rows) {
+    if (!returnedLineQty.has(row.line_id)) {
+      returnedLineQty.set(row.line_id, row.qty);
+      returnedLineBatches.set(row.line_id, []);
+    }
+    returnedLineBatches.get(row.line_id)!.push(row.batch_id);
+  }
+  const returnedByBatch = new Map<string, bigint>();
+  for (const [lineId, qty] of returnedLineQty) {
+    const lineBatchIds = returnedLineBatches.get(lineId) ?? [];
+    if (lineBatchIds.length === 0) continue;
+    const shares = splitMicros(toMicros(qty), lineBatchIds.length);
+    lineBatchIds.forEach((batchId, index) => {
+      returnedByBatch.set(
+        batchId,
+        (returnedByBatch.get(batchId) ?? 0n) + shares[index]!,
+      );
+    });
+  }
+
+  const requestedByBatch = new Map<string, bigint>();
+  for (const line of lines) {
+    if (line.batchIds.length === 0) continue;
+    const shares = splitMicros(toMicros(line.qty), line.batchIds.length);
+    line.batchIds.forEach((batchId, index) => {
+      requestedByBatch.set(
+        batchId,
+        (requestedByBatch.get(batchId) ?? 0n) + shares[index]!,
+      );
+    });
+  }
+  for (const [batchId, reqMicros] of requestedByBatch) {
+    const soldMicros = outboundByBatch.get(batchId) ?? 0n;
+    const prevMicros = returnedByBatch.get(batchId) ?? 0n;
+    if (prevMicros + reqMicros > soldMicros) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        '累计退货数量超过原销售单该批次实际出库数量',
+        {
+          originalSalesOrderId: input.originalSalesOrderId,
+          batchId,
+          soldQty: fromMicros(soldMicros),
+          returnedQty: fromMicros(prevMicros),
+          requestedQty: fromMicros(reqMicros),
+        },
+      );
+    }
   }
 
   const productIds = [...new Set(lines.map((line) => line.productId))];
@@ -1744,10 +1905,6 @@ async function assertCustomerReturnBatches(
       GROUP BY rl.product_id`,
     [ctx.tenantId, input.companyId, input.originalSalesOrderId, productIds],
   );
-  const toMicros = (v: string): bigint => {
-    const [w, f = ''] = v.split('.');
-    return BigInt(w ?? '0') * 1_000_000n + BigInt(f.slice(0, 6).padEnd(6, '0'));
-  };
   const soldByProduct = new Map(soldQtyRows.rows.map((r) => [r.product_id, toMicros(r.qty)]));
   const returnedByProduct = new Map(
     returnedQtyRows.rows.map((r) => [r.product_id, toMicros(r.qty)]),

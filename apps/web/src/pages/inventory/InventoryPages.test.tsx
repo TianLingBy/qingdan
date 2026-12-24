@@ -5,7 +5,7 @@ import type {
 } from '@qingdan/contracts';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createQueryClient } from '../../api/query';
 import {
   displayStocktakeNo,
@@ -32,6 +32,7 @@ import {
   batchAgeDays,
   InventoryPage,
   quickFilterMatches,
+  refetchInventoryQueries,
 } from './InventoryPage';
 import { inventoryQueryKeys } from './inventory-api';
 import { displayBatchNo } from './inventory-ui';
@@ -146,6 +147,26 @@ const ME = {
     { domain: 'stocktake', actions: ['read', 'create', 'delete', 'approve'] },
   ],
 };
+
+/** 在 SSR 前把某个 queryKey 标成失败态，模拟 /inventory/alerts 请求报错（保留空缓存数据，保证乐观结果仍是 error）。 */
+function seedQueryError(
+  client: ReturnType<typeof createQueryClient>,
+  queryKey: readonly unknown[],
+) {
+  client.setQueryData(queryKey, { items: [] });
+  const query = client
+    .getQueryCache()
+    .find({ queryKey: queryKey as readonly string[] })!;
+  query.setState({
+    error: new Error('alerts failed'),
+    errorUpdateCount: 1,
+    errorUpdatedAt: Date.now(),
+    fetchFailureCount: 0,
+    fetchFailureReason: null,
+    status: 'error',
+    fetchStatus: 'idle',
+  });
+}
 
 describe('库存页面路由登记', () => {
   it('数量、流水、盘点三页均覆盖占位页', () => {
@@ -388,6 +409,125 @@ describe('库存数量页（#143）', () => {
     expect(html).toContain(
       '<button type="button" class="on" aria-current="page">1</button>',
     );
+  });
+
+  it('预警查询 pending 时显示加载中，低库存计数与单元格不假装 0/充足', () => {
+    const html = render(<InventoryPage />, (client) => {
+      client.setQueryData(authKeys.me, ME);
+      client.setQueryData(inventoryQueryKeys.batches(INVENTORY_PAGE_FILTERS), {
+        items: [BATCH],
+        total: 1,
+        page: 1,
+        pageSize: 10,
+        nextCursor: null,
+      });
+      // 不 seed alerts(COMPANY_ID)：useQueries 处于 pending。
+    });
+
+    expect(html).toContain('预警加载中…');
+    expect(html).toContain('低库存预警（加载中…）');
+    expect(html).toContain('低库存预警<b title="预警未全部就绪，低库存计数未知">—</b>');
+    expect(html).not.toContain('低库存预警<b>0</b>');
+    expect(html).not.toContain('充足');
+  });
+
+  it('预警查询全部失败时显示失败与重试入口', () => {
+    const html = render(<InventoryPage />, (client) => {
+      client.setQueryData(authKeys.me, ME);
+      client.setQueryData(inventoryQueryKeys.batches(INVENTORY_PAGE_FILTERS), {
+        items: [BATCH],
+        total: 1,
+        page: 1,
+        pageSize: 10,
+        nextCursor: null,
+      });
+      seedQueryError(client, inventoryQueryKeys.alerts(COMPANY_ID));
+    });
+
+    expect(html).toContain('预警加载失败');
+    expect(html).toContain('低库存预警（加载失败）');
+    expect(html).toContain('<button type="button" class="btn sm">重试</button>');
+    expect(html).not.toContain('预警加载中…');
+    expect(html).not.toContain('充足');
+  });
+
+  it('多公司预警部分失败时显示部分失败，成功公司仍按真实结果展示', () => {
+    const C2 = '00000000-0000-4000-8000-000000000099';
+    const meTwoCompanies = { ...ME, companyIds: [COMPANY_ID, C2] };
+    const c2Batch: InventoryBatch = {
+      ...BATCH,
+      id: '00000000-0000-4000-8000-000000000088',
+      companyId: C2,
+      batchNo: 'PB-0002-20261110-0009',
+    };
+    const html = render(<InventoryPage />, (client) => {
+      client.setQueryData(authKeys.me, meTwoCompanies);
+      client.setQueryData(inventoryQueryKeys.batches(INVENTORY_PAGE_FILTERS), {
+        items: [BATCH, c2Batch],
+        total: 2,
+        page: 1,
+        pageSize: 10,
+        nextCursor: null,
+      });
+      client.setQueryData(inventoryQueryKeys.alerts(COMPANY_ID), { items: [] });
+      seedQueryError(client, inventoryQueryKeys.alerts(C2));
+    });
+
+    expect(html).toContain('部分公司预警加载失败');
+    expect(html).toContain('低库存预警（部分失败）');
+    expect(html).toContain('预警加载失败');
+    expect(html).toContain('充足');
+    expect(html).toContain('<button type="button" class="btn sm">重试</button>');
+    expect(html).not.toContain('预警加载失败，低库存状态未知');
+    expect(html).not.toContain('低库存预警<b>0</b>');
+  });
+
+  it('预警查询成功且为空时保持真实 0/无预警状态，不带失败或加载标记', () => {
+    const html = render(<InventoryPage />, (client) => {
+      client.setQueryData(authKeys.me, ME);
+      client.setQueryData(inventoryQueryKeys.batches(INVENTORY_PAGE_FILTERS), {
+        items: [BATCH],
+        total: 1,
+        page: 1,
+        pageSize: 10,
+        nextCursor: null,
+      });
+      client.setQueryData(inventoryQueryKeys.alerts(COMPANY_ID), { items: [] });
+    });
+
+    expect(html).toContain('充足');
+    expect(html).toContain('低库存预警<b>0</b>');
+    expect(html).not.toContain('预警加载中…');
+    expect(html).not.toContain('预警加载失败');
+    expect(html).not.toContain('部分公司预警加载失败');
+    expect(html).not.toContain('data-alert-status="loading"');
+    expect(html).not.toContain('data-alert-status="error"');
+  });
+
+  it('重试入口同时重发批次查询与失败/未决的预警查询', async () => {
+    const refetchBatches = vi.fn(() => Promise.resolve());
+    const refetchAlertOk = vi.fn(() => Promise.resolve());
+    const refetchAlertFailed = vi.fn(() => Promise.reject(new Error('boom')));
+    await refetchInventoryQueries(refetchBatches, [
+      refetchAlertOk,
+      refetchAlertFailed,
+    ]);
+    expect(refetchBatches).toHaveBeenCalledTimes(1);
+    expect(refetchAlertOk).toHaveBeenCalledTimes(1);
+    expect(refetchAlertFailed).toHaveBeenCalledTimes(1);
+
+    const retryHtml = render(<InventoryPage />, (client) => {
+      client.setQueryData(authKeys.me, ME);
+      client.setQueryData(inventoryQueryKeys.batches(INVENTORY_PAGE_FILTERS), {
+        items: [BATCH],
+        total: 1,
+        page: 1,
+        pageSize: 10,
+        nextCursor: null,
+      });
+      seedQueryError(client, inventoryQueryKeys.alerts(COMPANY_ID));
+    });
+    expect(retryHtml).toContain('重试');
   });
 });
 

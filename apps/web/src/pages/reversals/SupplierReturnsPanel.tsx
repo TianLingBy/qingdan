@@ -10,7 +10,12 @@
  * 然后置为「已完成」。应付冲减尚未接入（见 #211），不是改单。
  */
 
-import type { SupplierReturn, SupplierReturnStatus } from '@qingdan/contracts';
+import type {
+  InventoryBatch,
+  Product,
+  SupplierReturn,
+  SupplierReturnStatus,
+} from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../../api/client';
@@ -18,7 +23,6 @@ import { useCompanyLabel } from '../../lib/company-directory';
 import { formatMoney, formatQty, MASKED_AMOUNT, sumDecimal } from '../../lib/decimal';
 import {
   RETURN_STATUS_TONE,
-  batchOptionLabel,
   batchLabelOf,
   idLabel,
   productNameOf,
@@ -38,6 +42,11 @@ import {
   ReversalListCard,
   TableSkeleton,
 } from './reversals-ui';
+import {
+  CandidateControls,
+  ReturnLineBatchPicker,
+  useCursorCandidates,
+} from './reversals-candidates';
 import { Toolbar } from '../../ui';
 import { BatchPager } from '../../components/ListPager';
 import {
@@ -117,34 +126,69 @@ export function SupplierReturnsPanel({
     enabled: detailId !== null,
   });
 
-  const purchaseOrders = useQuery({
-    queryKey: reversalsQueryKeys.purchaseOrders(companyId),
-    queryFn: () => reversalsApi.listPurchaseOrders(companyId || undefined),
-    // 列表与详情都要把「原采购单」显示成单号，不能只在开单时才拉（否则只剩 id 前 8 位）。
+  // 原 A 单候选：只取本公司「已完成」（服务端 assertOriginalPurchaseOrder 只认它），
+  // 支持关键字搜索 + 游标翻页，第 201 条也能翻到。
+  const purchaseOrders = useCursorCandidates({
+    scopeKey: `purchase-orders:${companyId}`,
+    queryKey: ({ keyword, cursor, limit }) =>
+      reversalsQueryKeys.purchaseOrders({
+        companyId: companyId || undefined,
+        status: '已完成',
+        keyword: keyword || undefined,
+        cursor,
+        limit,
+      }),
+    fetchPage: (params) =>
+      reversalsApi.listPurchaseOrders({
+        companyId: companyId || undefined,
+        status: '已完成',
+        ...params,
+      }),
+    // 列表与详情都要把「原采购单」显示成单号，不能只在开单时才拉。
     enabled: true,
     staleTime: 5 * 60_000,
   });
-  const batches = useQuery({
-    queryKey: reversalsQueryKeys.batches(companyId),
-    queryFn: () => reversalsApi.listBatches(companyId || undefined),
-    // 不只在开单时拉：详情明细只有 batchIds，要换成批次号给人看。
+  const batches = useCursorCandidates<InventoryBatch>({
+    scopeKey: `batches:${companyId}`,
+    queryKey: ({ keyword, cursor, limit }) =>
+      reversalsQueryKeys.batches({
+        companyId: companyId || undefined,
+        keyword: keyword || undefined,
+        cursor,
+        limit,
+      }),
+    fetchPage: (params) =>
+      reversalsApi.listBatches({
+        companyId: companyId || undefined,
+        ...params,
+      }),
     enabled: true,
   });
-  const products = useQuery({
-    queryKey: reversalsQueryKeys.products,
-    queryFn: () => reversalsApi.listProducts(),
-    // 同上：明细的「商品」列要靠它显示商品名而不是 id 前缀。
+  const products = useCursorCandidates<Product>({
+    scopeKey: `products:${companyId}`,
+    queryKey: ({ keyword, cursor, limit }) =>
+      reversalsQueryKeys.productCandidates({
+        companyId: companyId || undefined,
+        keyword: keyword || undefined,
+        cursor,
+        limit,
+      }),
+    fetchPage: (params) =>
+      reversalsApi.listProducts({
+        companyId: companyId || undefined,
+        ...params,
+      }),
     enabled: true,
     staleTime: 5 * 60_000,
   });
 
-  const productOptions = products.data?.items ?? [];
-  const batchOptions = batches.data?.items ?? [];
+  const productOptions = products.knownItems;
+  const batchOptions = batches.knownItems;
   const orderNoById = useMemo(() => {
     const map = new Map<string, string>();
-    for (const order of purchaseOrders.data?.items ?? []) map.set(order.id, order.orderNo);
+    for (const [id, order] of purchaseOrders.known) map.set(id, order.orderNo);
     return map;
-  }, [purchaseOrders.data]);
+  }, [purchaseOrders.known]);
 
   const create = useMutation({
     mutationFn: () =>
@@ -318,18 +362,41 @@ export function SupplierReturnsPanel({
           </div>
 
           <div className="fm">
-            <Field label="原采购单" hint="S 单必须挂原 A 单；下拉取本公司前 200 张">
+            <Field
+              label="原采购单"
+              hint="S 单必须挂原 A 单；只列本公司「已完成」采购单，支持搜索与翻页"
+            >
+              <CandidateControls
+                keyword={purchaseOrders.keyword}
+                onKeywordChange={purchaseOrders.setKeyword}
+                placeholder="搜索单号 / 供应商名"
+                ariaLabel="搜索候选原采购单"
+                pageIndex={purchaseOrders.pageIndex}
+                hasPrev={purchaseOrders.hasPrev}
+                hasNext={purchaseOrders.hasNext}
+                onPrev={purchaseOrders.onPrev}
+                onNext={purchaseOrders.onNext}
+                state={purchaseOrders.state}
+                emptyText="本公司暂无已完成采购单"
+                noResultText="无结果：没有匹配的已完成采购单"
+              />
               <select
                 value={originalPurchaseOrderId}
                 onChange={(event) => setOriginalPurchaseOrderId(event.target.value)}
                 className={FIELD_CLASS}
               >
                 <option value="">请选择原采购单</option>
-                {(purchaseOrders.data?.items ?? []).map((order) => (
+                {purchaseOrders.optionsFor(originalPurchaseOrderId).map((order) => (
                   <option key={order.id} value={order.id}>
                     {order.orderNo} · {order.supplierName}（{order.status}）
                   </option>
                 ))}
+                {originalPurchaseOrderId &&
+                !purchaseOrders.known.has(originalPurchaseOrderId) ? (
+                  <option value={originalPurchaseOrderId}>
+                    {idLabel(originalPurchaseOrderId)}（已选）
+                  </option>
+                ) : null}
               </select>
             </Field>
             <Field label="应退金额" hint="正数；冲减应付或收退款记录（F4c）">
@@ -351,10 +418,23 @@ export function SupplierReturnsPanel({
               </span>
             </div>
 
+            <CandidateControls
+              keyword={products.keyword}
+              onKeywordChange={products.setKeyword}
+              placeholder="搜索商品名称 / 别名"
+              ariaLabel="搜索候选商品"
+              pageIndex={products.pageIndex}
+              hasPrev={products.hasPrev}
+              hasNext={products.hasNext}
+              onPrev={products.onPrev}
+              onNext={products.onNext}
+              state={products.state}
+              emptyText="本公司暂无商品"
+              noResultText="无结果：没有匹配的商品"
+            />
+
             {lines.map((line, index) => {
-              const rowBatches = batchOptions.filter(
-                (batch) => !line.productId || batch.productId === line.productId,
-              );
+              const lineProducts = products.optionsFor(line.productId);
               return (
                 <div key={index} className="line-card">
                   <div className="fm lines">
@@ -372,11 +452,17 @@ export function SupplierReturnsPanel({
                         className={FIELD_CLASS}
                       >
                         <option value="">请选择商品</option>
-                        {productOptions.map((product) => (
+                        {lineProducts.map((product) => (
                           <option key={product.id} value={product.id}>
                             {product.name}
                           </option>
                         ))}
+                        {line.productId &&
+                        !products.known.has(line.productId) ? (
+                          <option value={line.productId}>
+                            {idLabel(line.productId)}（已选）
+                          </option>
+                        ) : null}
                       </select>
                     </Field>
                     <Field label="数量">
@@ -418,43 +504,32 @@ export function SupplierReturnsPanel({
                     </button>
                   </div>
 
-                  <div className="line-batches">
-                    <span>引用批次（至少 1 个）</span>
-                    <div className="chip-row">
-                      {!line.productId ? (
-                        <span className="chip-none">先选商品，再选批次</span>
-                      ) : rowBatches.length === 0 ? (
-                        <span className="chip-none">本公司该商品暂无批次</span>
-                      ) : (
-                        rowBatches.map((batch) => {
-                          const checked = line.batchIds.includes(batch.id);
-                          return (
-                            <button
-                              key={batch.id}
-                              type="button"
-                              onClick={() =>
-                                setLines((current) =>
-                                  current.map((item, i) =>
-                                    i === index
-                                      ? {
-                                          ...item,
-                                          batchIds: checked
-                                            ? item.batchIds.filter((id) => id !== batch.id)
-                                            : [...item.batchIds, batch.id],
-                                        }
-                                      : item,
-                                  ),
-                                )
-                              }
-                              className={checked ? 'chip on' : 'chip'}
-                            >
-                              {batchOptionLabel(batch)}
-                            </button>
-                          );
-                        })
-                      )}
+                  {!line.productId ? (
+                    <div className="line-batches">
+                      <span>引用批次（至少 1 个）</span>
+                      <span className="chip-none">先选商品，再选批次</span>
                     </div>
-                  </div>
+                  ) : (
+                    <ReturnLineBatchPicker
+                      companyId={companyId}
+                      productId={line.productId}
+                      selectedIds={line.batchIds}
+                      onToggle={(batchId) =>
+                        setLines((current) =>
+                          current.map((item, i) =>
+                            i === index
+                              ? {
+                                  ...item,
+                                  batchIds: item.batchIds.includes(batchId)
+                                    ? item.batchIds.filter((id) => id !== batchId)
+                                    : [...item.batchIds, batchId],
+                                }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                  )}
                 </div>
               );
             })}

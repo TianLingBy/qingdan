@@ -294,14 +294,19 @@ export function validateDraft(draft: {
   return errors;
 }
 
-/** 编辑时的入参：只允许改经手人 / 明细 / 内部价（发出接收公司不在本批修改范围）。 */
+/**
+ * 编辑时的入参：明细 / 内部价必带，`handlerId` 只在**明确变更经手人**时才传。
+ *
+ * 契约里 `handlerId` 可选，省略即保留原经手人（后端据此保持结算归属 `commissionOwnerId` 不漂移）。
+ * 页面上没有经手人选择控件时一律不传，绝不能用当前登录人顶替原经手人。
+ */
 export function updateInputOf(
   lines: readonly InternalTradeLineDraft[],
   internalPrice: string,
-  handlerId: string,
+  handlerId?: string,
 ): InternalTradeOrderUpdateInput {
   return {
-    handlerId,
+    ...(handlerId !== undefined ? { handlerId } : {}),
     internalPrice: internalPrice.trim(),
     lines: lines.map((line) => ({
       productId: line.productId,

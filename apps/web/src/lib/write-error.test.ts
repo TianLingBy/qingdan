@@ -6,7 +6,8 @@ import {
   recoverFromStaleVersion,
   staleActionRetryText,
   staleUnrecoveredText,
-  staleVersionRecoveredText,
+  staleVersionConflictText,
+  staleVersionMergedText,
 } from './write-error';
 
 /**
@@ -93,11 +94,23 @@ describe('recoverFromStaleVersion', () => {
   });
 });
 
-describe('staleVersionRecoveredText', () => {
-  it('带上最新版本号，并说明「内容还在」', () => {
-    expect(staleVersionRecoveredText(8)).toBe(
-      '这张单已被别人改过，已同步到最新版本 v8；你填的内容还在，请核对后再次保存。',
-    );
+describe('staleVersionConflictText / staleVersionMergedText', () => {
+  it('冲突提示明确「尚未采用最新版本」，禁止把旧草稿自动当新版本保存', () => {
+    const text = staleVersionConflictText(8);
+    expect(text).toContain('v8');
+    expect(text).toContain('草稿仍保留');
+    expect(text).toContain('尚未采用最新版本');
+    expect(text).toContain('重新读取最新版本');
+    expect(text).toContain('明确选择');
+    expect(text).not.toContain('已同步到最新版本');
+  });
+
+  it('明确合并后的提示只说明已基于最新版本保留草稿，不声称已提交', () => {
+    const text = staleVersionMergedText(9);
+    expect(text).toContain('v9');
+    expect(text).toContain('保留草稿');
+    expect(text).toContain('再次点击保存');
+    expect(text).not.toContain('已保存');
   });
 });
 

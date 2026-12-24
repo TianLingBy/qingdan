@@ -38,6 +38,25 @@ const PRODUCT_DIRECTORY_KEY = [
 
 export type InventoryQuickFilter = 'all' | 'low' | 'transit' | 'hold';
 
+/** 单个公司的预警查询状态（useQueries 返回的 isPending / isError 派生）。 */
+export type AlertQueryStatus = 'loading' | 'error' | 'ready';
+/** 当前页所有公司预警查询的汇总状态。 */
+export type AlertsStatus = 'loading' | 'partial' | 'error' | 'ready';
+
+/**
+ * 统一重试入口：批次查询与预警查询一起重发。
+ * 预警是多家公司各一条 query，部分失败时必须把失败/未决的公司也补发。
+ */
+export function refetchInventoryQueries(
+  refetchBatches: () => Promise<unknown>,
+  refetchAlerts: readonly (() => Promise<unknown>)[],
+): Promise<unknown> {
+  return Promise.allSettled([
+    Promise.resolve().then(refetchBatches),
+    ...refetchAlerts.map((refetch) => Promise.resolve().then(refetch)),
+  ]);
+}
+
 const QUICK_FILTERS: readonly {
   readonly key: InventoryQuickFilter;
   readonly label: string;
@@ -69,8 +88,15 @@ export interface InventoryPageViewProps {
   readonly keyword: string;
   readonly filter: InventoryQuickFilter;
   readonly alertsByBatch: ReadonlyMap<string, InventoryAlertItem>;
-  /** chips 计数：`all` 是整批结果总数，其余是当页命中数（后端没有这几个筛选参数）。 */
-  readonly filterCounts: Readonly<Record<InventoryQuickFilter, number>>;
+  readonly alertStatus: AlertsStatus;
+  readonly alertLoadedCount: number;
+  readonly alertTotalCount: number;
+  readonly alertStateByCompany: ReadonlyMap<string, AlertQueryStatus>;
+  /**
+   * chips 计数：`all` 是整批结果总数，其余是当页命中数（后端没有这几个筛选参数）。
+   * 低库存计数在预警查询未全部成功时为 `null`（未知），不能假装成 0。
+   */
+  readonly filterCounts: Readonly<Record<InventoryQuickFilter, number | null>>;
   readonly productNames: ReadonlyMap<string, string>;
   readonly companyLabel: (id: string) => string;
   readonly employeeLabel: (id: string) => string;
@@ -99,6 +125,10 @@ function InventoryPageView({
   keyword,
   filter,
   alertsByBatch,
+  alertStatus,
+  alertLoadedCount,
+  alertTotalCount,
+  alertStateByCompany,
   filterCounts,
   productNames,
   companyLabel,
@@ -118,6 +148,22 @@ function InventoryPageView({
   onClearFilters,
   onRetry,
 }: InventoryPageViewProps) {
+  const alertStatusLabel =
+    alertStatus === 'loading'
+      ? '加载中…'
+      : alertStatus === 'error'
+        ? '加载失败'
+        : alertStatus === 'partial'
+          ? '部分失败'
+          : '';
+  const alertFooterSuffix =
+    alertStatus === 'loading'
+      ? ' · 预警加载中…'
+      : alertStatus === 'error'
+        ? ' · 预警加载失败'
+        : alertStatus === 'partial'
+          ? ' · 部分公司预警加载失败'
+          : '';
   return (
     <section className="page-body">
       <PageHeader
@@ -180,13 +226,19 @@ function InventoryPageView({
                 title={
                   item.key === 'all'
                     ? '不筛选，显示全部批次（当前页）'
-                    : '后端列表没有该筛选参数，这里筛选当前页返回结果'
+                    : item.key === 'low' && alertStatus !== 'ready'
+                      ? '后端列表没有该筛选参数，这里筛选当前页返回结果；预警未全部就绪，低库存计数未知'
+                      : '后端列表没有该筛选参数，这里筛选当前页返回结果'
                 }
                 onClick={() => onFilterChange(item.key)}
               >
                 {item.icon ? <Icon name={item.icon} className="ic" /> : null}
                 {item.label}
-                <b>{filterCounts[item.key]}</b>
+                {filterCounts[item.key] === null ? (
+                  <b title="预警未全部就绪，低库存计数未知">—</b>
+                ) : (
+                  <b>{filterCounts[item.key]}</b>
+                )}
               </button>
             ))}
           </div>
@@ -203,6 +255,27 @@ function InventoryPageView({
 
         {exportError ? (
           <Alert kind="bad">{exportError}</Alert>
+        ) : null}
+
+        {alertStatus !== 'ready' ? (
+          <div data-alert-status={alertStatus}>
+            <Alert kind={alertStatus === 'loading' ? 'warn' : 'bad'}>
+              {alertStatus === 'loading' ? (
+                <span>{`预警加载中…（已加载 ${alertLoadedCount}/${alertTotalCount} 家公司）`}</span>
+              ) : (
+                <>
+                  <span>
+                    {alertStatus === 'error'
+                      ? '预警加载失败，低库存状态未知'
+                      : `部分公司预警加载失败（已加载 ${alertLoadedCount}/${alertTotalCount} 家），失败公司的批次预警状态未知`}
+                  </span>
+                  <Button variant="sm" onClick={onRetry}>
+                    重试
+                  </Button>
+                </>
+              )}
+            </Alert>
+          </div>
         ) : null}
 
         <div id="tbl">
@@ -226,7 +299,20 @@ function InventoryPageView({
                     <RightHead>占用</RightHead>
                     <RightHead>可用</RightHead>
                     <RightHead>库龄</RightHead>
-                    <th>低库存预警</th>
+                    <th
+                      data-alert-status={alertStatus}
+                      title={
+                        alertStatus === 'ready'
+                          ? '预警已就绪'
+                          : alertStatus === 'loading'
+                            ? '预警加载中…'
+                            : alertStatus === 'error'
+                              ? '预警加载失败'
+                              : '部分公司预警加载失败'
+                      }
+                    >
+                      {`低库存预警${alertStatusLabel ? `（${alertStatusLabel}）` : ''}`}
+                    </th>
                     <RightHead>锁定单价</RightHead>
                   </tr>
                 </thead>
@@ -234,6 +320,17 @@ function InventoryPageView({
                   {rows.map((batch, index) => {
                     const age = batchAgeDays(batch.createdAt);
                     const alert = alertsByBatch.get(batch.id);
+                    const alertCompanyStatus = alertStateByCompany.get(
+                      batch.companyId,
+                    );
+                    const alertLoading =
+                      alertCompanyStatus === 'loading' ||
+                      (alertCompanyStatus === undefined &&
+                        alertStatus === 'loading');
+                    const alertUnavailable =
+                      alertCompanyStatus === 'error' ||
+                      (alertCompanyStatus === undefined &&
+                        alertStatus === 'error');
                     return (
                       <InventoryClickableRow
                         key={batch.id}
@@ -291,6 +388,15 @@ function InventoryPageView({
                             >
                               低于安全库存
                             </span>
+                          ) : alertLoading ? (
+                            <span className="muted">预警加载中…</span>
+                          ) : alertUnavailable ? (
+                            <span
+                              className="st bad"
+                              title="该公司预警查询失败，无法确认是否低库存"
+                            >
+                              预警加载失败
+                            </span>
                           ) : state === 'filled' ? (
                             <span className="st ok">充足</span>
                           ) : (
@@ -319,8 +425,7 @@ function InventoryPageView({
             </div>
             <div className="tf">
               <span>
-                共 {total} 条 · 预警阈值按 /inventory/alerts
-                口径（D104，服务端实时判定）· 点击行查看该批次流水
+                {`共 ${total} 条 · 预警阈值按 /inventory/alerts 口径（D104，服务端实时判定）${alertFooterSuffix} · 点击行查看该批次流水`}
               </span>
               <InventoryPager
                 page={page}
@@ -418,6 +523,32 @@ export function InventoryPage() {
   }, [companyId, keyword, pageSize]);
 
   const allRows = batches.data?.items ?? [];
+  const alertQueryStates = alertQueries.map((query, index) => ({
+    companyId: alertCompanyIds[index] ?? '',
+    status: (query.isError
+      ? 'error'
+      : query.isPending
+        ? 'loading'
+        : 'ready') as AlertQueryStatus,
+  }));
+  const alertStateByCompany = new Map(
+    alertQueryStates.map((item) => [item.companyId, item.status] as const),
+  );
+  const alertFailureCount = alertQueryStates.filter(
+    (item) => item.status === 'error',
+  ).length;
+  const alertStatus: AlertsStatus =
+    alertFailureCount > 0
+      ? alertFailureCount === alertQueryStates.length
+        ? 'error'
+        : 'partial'
+      : alertQueryStates.some((item) => item.status === 'loading')
+        ? 'loading'
+        : 'ready';
+  const alertLoadedCount = alertQueryStates.filter(
+    (item) => item.status === 'ready',
+  ).length;
+  const alertTotalCount = alertQueryStates.length;
   const alerts = alertQueries.flatMap((query) => query.data?.items ?? []);
   const alertBatchIds = useMemo(
     () => new Set(alerts.map((item) => item.batchId)),
@@ -432,19 +563,30 @@ export function InventoryPage() {
     hasError: batches.isError,
     isEmpty: allRows.length === 0,
   });
+  // 低库存筛选在预警未加载完/全失败时没有可信结果，不能把「未知」显示成「没有符合条件的记录」。
+  const alertUnknownForLowFilter =
+    filter === 'low' && (alertStatus === 'loading' || alertStatus === 'error');
   const displayState =
-    listState === 'filled' && rows.length === 0 ? 'empty' : listState;
+    listState === 'filled' && rows.length === 0
+      ? alertUnknownForLowFilter
+        ? alertStatus
+        : 'empty'
+      : listState;
   const alertsByBatch = new Map(alerts.map((item) => [item.batchId, item]));
   // 四个状态片统一数「当前页返回的批次」：后端列表没有 low/transit/hold 参数，
   // 用 total（全量）混在三个当前页计数里会让同排数字口径不同。
+  // 低库存计数只在所有公司预警查询都成功时才是确定值，否则显示 —。
   const filterCounts = useMemo(
     () => ({
       all: allRows.length,
-      low: allRows.filter((batch) => quickFilterMatches(batch, 'low', alertBatchIds)).length,
+      low:
+        alertStatus === 'ready'
+          ? allRows.filter((batch) => quickFilterMatches(batch, 'low', alertBatchIds)).length
+          : null,
       transit: allRows.filter((batch) => quickFilterMatches(batch, 'transit', alertBatchIds)).length,
       hold: allRows.filter((batch) => quickFilterMatches(batch, 'hold', alertBatchIds)).length,
     }),
-    [allRows, alertBatchIds],
+    [allRows, alertBatchIds, alertStatus],
   );
   const productNames = new Map(
     (products.data?.items ?? []).map((product) => [product.id, product.name]),
@@ -485,6 +627,10 @@ export function InventoryPage() {
         keyword={keyword}
         filter={filter}
         alertsByBatch={alertsByBatch}
+        alertStatus={alertStatus}
+        alertLoadedCount={alertLoadedCount}
+        alertTotalCount={alertTotalCount}
+        alertStateByCompany={alertStateByCompany}
         filterCounts={filterCounts}
         productNames={productNames}
         companyLabel={companyLabel}
@@ -509,7 +655,14 @@ export function InventoryPage() {
           setFilter('all');
           setPage(1);
         }}
-        onRetry={() => void batches.refetch()}
+        onRetry={() =>
+          void refetchInventoryQueries(
+            () => batches.refetch(),
+            alertQueries
+              .filter((query) => query.isError || query.isPending)
+              .map((query) => () => query.refetch()),
+          )
+        }
       />
 
       {costPanelOpen ? (

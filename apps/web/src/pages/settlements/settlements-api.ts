@@ -21,6 +21,7 @@ import type {
   SettlementSourceDocType,
   SettlementOrderStatus,
 } from '@qingdan/contracts';
+import type { QueryClient } from '@tanstack/react-query';
 import { ApiClient, apiClient } from '../../api/client';
 import { formatQty, multiplyDecimal, sumDecimal } from '../../lib/decimal';
 import { internalTradesApi } from '../internal-trades/internal-trades-api';
@@ -92,6 +93,30 @@ export const settlementQueryKeys = {
   sourceDocMap: (type: SettlementSourceDocType) =>
     ['settlements', 'source-doc-map', type] as const,
 };
+
+/**
+ * 确认 / 撤销结算会改变毛利口径与工作台待办，所以不能只失效结算单列表：
+ * - `['settlements']`：结算单列表 / 详情；
+ * - `['report']`：利润报表（`profitReportQueryKeys` 前缀 `['report','profit',...]`）；
+ * - `['workbench']`：工作台待办与待办单据（`workbenchKeys` 前缀 `['workbench',...]`）。
+ * `extraKeys` 供调用方附加额外需要失效的 key。
+ */
+export const SETTLEMENT_RELATED_QUERY_KEYS = [
+  ['settlements'],
+  ['report'],
+  ['workbench'],
+] as const;
+
+export async function invalidateSettlementRelatedQueries(
+  queryClient: Pick<QueryClient, 'invalidateQueries'>,
+  extraKeys: readonly (readonly unknown[])[] = [],
+): Promise<void> {
+  await Promise.all(
+    [...SETTLEMENT_RELATED_QUERY_KEYS, ...extraKeys].map((queryKey) =>
+      queryClient.invalidateQueries({ queryKey }),
+    ),
+  );
+}
 
 /**
  * 来源单单号解析（契约缺口）：`SettlementOrder` 只回 `sourceDocId`，**没有 `sourceDocNo`**，

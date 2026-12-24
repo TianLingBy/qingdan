@@ -23,7 +23,7 @@ import type {
   Supplier,
 } from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError } from '../../api/client';
 import {
@@ -39,6 +39,7 @@ import { ListPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { PageAction, PageHeader } from '../../components/PageHeader';
 import { Icon } from '../../components/icons/Icon';
+import { StaleConflictNotice } from '../../components/StaleConflictNotice';
 import { SuggestHint } from '../../components/SuggestHint';
 import type { SuggestCandidate } from '../../components/masterdata-suggest-api';
 import { allows, type ScopeAction } from '../../lib/access';
@@ -54,7 +55,7 @@ import {
   recoverFromStaleVersion,
   staleActionRetryText,
   staleUnrecoveredText,
-  staleVersionRecoveredText,
+  staleVersionMergedText,
 } from '../../lib/write-error';
 import { authApi, authKeys } from '../auth/auth-api';
 import { extractIssues, masterdataApi, optionalText } from '../masterdata/masterdata-api';
@@ -406,6 +407,13 @@ interface OrderFormProps {
   readonly onRemoveFee: (index: number) => void;
   readonly onSubmit: (event: FormEvent) => void;
   readonly onCancel: () => void;
+  /** 保存接口失败时显示在弹窗内的错误；弹窗外会被遮罩盖住。 */
+  readonly submitError?: string | null;
+  /** 弹窗内的提示（如冲突合并后的确认），避免被遮罩盖住。 */
+  readonly formNotice?: string | null;
+  /** 版本冲突时必须显式选择读取/合并；未解决前禁用保存，防盲写。 */
+  readonly conflictNotice?: ReactNode;
+  readonly submitDisabled?: boolean;
 }
 
 export function OrderForm({
@@ -436,7 +444,13 @@ export function OrderForm({
   onRemoveFee,
   onSubmit,
   onCancel,
+  submitError = null,
+  formNotice = null,
+  conflictNotice = null,
+  submitDisabled = false,
 }: OrderFormProps) {
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
   const companyLabel = useCompanyLabel();
   const goodsPreview = sumDecimal(
     lines.map((line) => lineAmountOf(line) ?? '0'),
@@ -446,18 +460,62 @@ export function OrderForm({
   const title = editing ? `编辑采购单 ${editing.orderNo}` : '新建采购单';
 
   useEffect(() => {
+    const previous = document.activeElement;
+    triggerRef.current = previous instanceof HTMLElement ? previous : null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      const trigger = triggerRef.current;
+      if (trigger?.isConnected && !trigger.hasAttribute('disabled')) {
+        trigger.focus();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const dialogEl = dialogRef.current;
+    if (!dialogEl) return;
+    const focusable = () =>
+      Array.from(
+        dialogEl.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.getAttribute('aria-hidden') !== 'true' && el.getClientRects().length > 0);
+    const first = focusable()[0] ?? dialogEl;
+    first.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) {
+      if (event.key !== 'Tab') return;
+      const items = focusable();
+      if (items.length === 0) {
+        event.preventDefault();
+        dialogEl.focus();
+        return;
+      }
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const index = active ? items.indexOf(active) : -1;
+      if (event.shiftKey) {
+        if (index <= 0) {
+          event.preventDefault();
+          items[items.length - 1]!.focus();
+        }
+      } else if (index === -1 || index === items.length - 1) {
+        event.preventDefault();
+        items[0]!.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy && !event.defaultPrevented) {
         onCancel();
       }
     };
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [busy, onCancel]);
 
   const modal = (
@@ -469,7 +527,14 @@ export function OrderForm({
         }
       }}
     >
-      <section role="dialog" aria-modal="true" aria-label={title} className="sheet sheet-wide">
+      <section
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="sheet sheet-wide"
+        tabIndex={-1}
+      >
         <form onSubmit={onSubmit}>
           <div className="sheet-h">
             <div>
@@ -761,6 +826,17 @@ export function OrderForm({
           ))}
         </ul>
       )}
+      {submitError && (
+        <p className="alert alert-bad alert-sm" role="alert">
+          {submitError}
+        </p>
+      )}
+      {formNotice && (
+        <p className="alert alert-warn alert-sm" role="status">
+          {formNotice}
+        </p>
+      )}
+      {conflictNotice}
 
           </div>
 
@@ -768,7 +844,7 @@ export function OrderForm({
             <button type="button" onClick={onCancel} disabled={busy} className="btn">
               取消
             </button>
-            <button type="submit" disabled={busy || !companyId} className="btn pri">
+            <button type="submit" disabled={busy || !companyId || submitDisabled} className="btn pri">
               {busy ? '提交中…' : editing ? '保存修改' : '开单'}
             </button>
           </div>
@@ -792,6 +868,7 @@ export function DetailPanel({
   canViewPrice,
   canShip,
   canApprove,
+  isOwnOrder = false,
   shipping,
   receiving,
   revoking,
@@ -823,6 +900,8 @@ export function DetailPanel({
   canShip: boolean;
   /** 到货确认：`purchase.approve`。 */
   canApprove: boolean;
+  /** D106：当前登录人是本单经手人时，各动作按后端 `requireScopeOrHandler` 各自放行。 */
+  isOwnOrder?: boolean;
   shipping: boolean;
   receiving: boolean;
   /** 这一单正在填撤销原因（点「撤销发货」只展开输入区，不发请求）。 */
@@ -842,25 +921,31 @@ export function DetailPanel({
   onSubmitRevoke: () => void;
 }) {
   const disabledReason = cancelDisabledReason(order.cancelable.reason);
+  // D106：每个动作各自是「该动作 scope 或本单经手人」，不互相借用。
+  const mayUpdate = canUpdate || isOwnOrder;
+  const mayCancel = canCancel || isOwnOrder;
+  const mayComplete = canComplete || isOwnOrder;
+  const mayShip = canShip || isOwnOrder;
+  const mayApprove = canApprove || isOwnOrder;
   /**
    * 详情面板的「编辑」要和列表行用同一把尺子（#261 同型缺陷）：
    * 只判状态会让人点得动，点开改完保存才 403。
    */
   const editBlocked = orderEditBlockedText({
     domain: 'purchase',
-    canUpdate,
+    canUpdate: mayUpdate,
     canViewPrice,
     status: order.status,
   });
   // 三个在途动作的可点判定全在 `ship-flow.ts`（纯函数、有测试），这里只取结果渲染。
-  const shipBlocked = shipBlockedText({ canShip, status: order.status });
-  const revokeBlocked = revokeShipBlockedText({ canShip, status: order.status });
-  const receiveBlocked = receiveBlockedText({ canApprove, status: order.status });
+  const shipBlocked = shipBlockedText({ canShip: mayShip, status: order.status });
+  const revokeBlocked = revokeShipBlockedText({ canShip: mayShip, status: order.status });
+  const receiveBlocked = receiveBlockedText({ canApprove: mayApprove, status: order.status });
   /**
    * 「完成」的权限点：D94 之后是 `purchase.approve`（此前是 `update`）。
    * 顺序照旧——先权限后状态，否则没 `approve` 的人会以为换个状态就能完成。
    */
-  const completeBlocked = !canComplete
+  const completeBlocked = !mayComplete
     ? '当前身份没有 purchase.approve 权限（完成采购单会建批次入库，属于审批动作）'
     : order.status === '在途'
       ? '这张单在途，请点「到货确认」入库；要退回可点「撤销发货」。'
@@ -1019,14 +1104,14 @@ export function DetailPanel({
         <button
           type="button"
           onClick={onCancel}
-          disabled={!order.cancelable.allowed || !canCancel || canceling}
+          disabled={!order.cancelable.allowed || !mayCancel || canceling}
           className="btn danger act-end"
         >
           {canceling ? '取消中…' : '取消采购单'}
         </button>
         {disabledReason && <span className="detail-why">{disabledReason}</span>}
         {editBlocked && <span className="detail-why">{editBlocked}</span>}
-        {!canCancel && order.cancelable.allowed && (
+        {!mayCancel && order.cancelable.allowed && (
           <span className="detail-why">当前身份无取消权限（purchase.delete）</span>
         )}
         {/*
@@ -1134,6 +1219,7 @@ export function PurchaseOrdersPage() {
   const [sort, setSort] = useState<PurchaseOrderSort>('createdAt');
   const [order, setOrder] = useState<'asc' | 'desc'>('desc');
 
+  const savingRef = useRef(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<PurchaseOrderDetail | null>(null);
   const [formCompanyId, setFormCompanyId] = useState('');
@@ -1152,6 +1238,8 @@ export function PurchaseOrdersPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   /** 版本冲突后已把最新 version 接上时的提示（与红色报错互斥）。 */
   const [staleNotice, setStaleNotice] = useState<string | null>(null);
+  /** 编辑保存撞版本冲突：保存最新详情供用户显式选择，绝不自动把草稿接上新版本。 */
+  const [staleConflict, setStaleConflict] = useState<PurchaseOrderDetail | null>(null);
   const [detailId, setDetailId] = useState<string | null>(
     detailIdFromLocation,
   );
@@ -1268,6 +1356,7 @@ export function PurchaseOrdersPage() {
     onSuccess: async (order) => {
       await queryClient.invalidateQueries({ queryKey: ['purchase-orders'] });
       setStaleNotice(null);
+      setStaleConflict(null);
       setFormOpen(false);
       setEditing(null);
       setFormSupplierId('');
@@ -1279,8 +1368,9 @@ export function PurchaseOrdersPage() {
       setDetailId(order.id);
     },
     /**
-     * 版本冲突（别人先改过）：把最新 version 接回表单，用户点一次「保存修改」就能过。
-     * 不自动重提——那等于拿旧内容覆盖别人的改动，得让用户先核对（D60）。
+     * 版本冲突（别人先改过）：保留草稿并把最新详情摆到用户面前，**不自动把
+     * version 改成最新版本**——否则用户再点保存就拿旧草稿覆盖别人的并发修改。
+     * 必须显式「重新读取最新版本」或「保留草稿并基于最新版本继续」后才能再存（D60）。
      */
     onError: async (error) => {
       if (!editing) return;
@@ -1290,16 +1380,21 @@ export function PurchaseOrdersPage() {
         if (isStaleVersionError(error)) setActionError(staleUnrecoveredText());
         return;
       }
-      setEditing({ ...editing, version: fresh.version });
-      setStaleNotice(staleVersionRecoveredText(fresh.version));
+      setStaleConflict(fresh);
+      setStaleNotice(null);
       await queryClient.invalidateQueries({ queryKey: ['purchase-orders'] });
+    },
+    onSettled: () => {
+      savingRef.current = false;
     },
   });
 
   const resetForm = () => {
+    if (save.isPending || savingRef.current) return;
     setFormOpen(false);
     setEditing(null);
     setStaleNotice(null);
+    setStaleConflict(null);
     setFormSupplierId('');
     setNewSupplierOpen(false);
     setNewSupplier({ ...EMPTY_NEW_SUPPLIER });
@@ -1492,18 +1587,22 @@ export function PurchaseOrdersPage() {
 
   const beginCreate = () => {
     setEditing(null);
+    setStaleConflict(null);
+    setStaleNotice(null);
     setFormSupplierId('');
     setNewSupplierOpen(false);
     setNewSupplier({ ...EMPTY_NEW_SUPPLIER });
     setLines([{ ...EMPTY_LINE }]);
     setFees([]);
     setClientErrors([]);
+    savingRef.current = false;
     save.reset();
     setFormOpen(true);
     setDetailId(null);
   };
 
   const beginEdit = (order: PurchaseOrderDetail) => {
+    savingRef.current = false;
     setEditing(order);
     setFormSupplierId(order.supplierId);
     // 无看价权限时单价是 null，改单会把这些行改成 0：干脆不让改（按钮已禁用，这里再兜一层）。
@@ -1526,7 +1625,30 @@ export function PurchaseOrdersPage() {
     setClientErrors([]);
     save.reset();
     setStaleNotice(null);
+    setStaleConflict(null);
     setFormOpen(true);
+  };
+
+  /** 冲突已展示后，用户显式点「重新读取最新版本」：再取一次最新详情并替换草稿。 */
+  const reloadLatestConflict = async () => {
+    if (!editing) return;
+    setActionError(null);
+    try {
+      const fresh = await purchaseApi.detail(editing.id);
+      beginEdit(fresh);
+    } catch (error) {
+      setActionError(errorText(error));
+    }
+  };
+
+  /** 用户显式选择「保留我的草稿并基于最新版本继续」；不自动提交，仍需再点保存。 */
+  const keepDraftConflict = () => {
+    if (!editing || !staleConflict) return;
+    const fresh = staleConflict;
+    setEditing(fresh);
+    setStaleConflict(null);
+    setStaleNotice(staleVersionMergedText(fresh.version));
+    save.reset();
   };
 
   const askCancel = (order: PurchaseOrderDetail) => {
@@ -1580,6 +1702,10 @@ export function PurchaseOrdersPage() {
   };
 
   const serverIssues = save.error instanceof ApiError ? extractIssues(save.error.details) : [];
+  const submitError =
+    save.error && serverIssues.length === 0 && !isStaleVersionError(save.error)
+      ? errorText(save.error)
+      : null;
   /**
    * 切排序。点同一列就翻方向，点别的列换字段并回到 `desc`（列表默认看最新的）。
    * 换排序后必须回第 1 页：第 5 页的「货款最大」在新排序下没有意义，还可能直接超界。
@@ -1926,6 +2052,8 @@ export function PurchaseOrdersPage() {
           onRemoveFee={(index) => setFees((current) => current.filter((_, i) => i !== index))}
           onSubmit={(event) => {
             event.preventDefault();
+            if (staleConflict !== null) return;
+            if (save.isPending || savingRef.current) return;
             const errors = validateDraft(
               formSupplierId,
               lines,
@@ -1934,16 +2062,28 @@ export function PurchaseOrdersPage() {
             );
             setClientErrors(errors);
             if (errors.length > 0) return;
+            savingRef.current = true;
             save.mutate();
           }}
           onCancel={resetForm}
+          submitError={submitError}
+          formNotice={staleNotice}
+          submitDisabled={staleConflict !== null}
+          conflictNotice={
+            staleConflict ? (
+              <StaleConflictNotice
+                version={staleConflict.version}
+                onReloadLatest={() => void reloadLatestConflict()}
+                onKeepDraft={keepDraftConflict}
+                busy={save.isPending}
+              />
+            ) : null
+          }
         />
       )}
 
       {staleNotice && <p className="alert alert-warn">{staleNotice}</p>}
-      {save.error && serverIssues.length === 0 && !isStaleVersionError(save.error) && (
-        <p className="alert alert-bad">{errorText(save.error)}</p>
-      )}
+      {!formOpen && submitError && <p className="alert alert-bad">{submitError}</p>}
       {actionError && <p className="alert alert-bad">{actionError}</p>}
       {notice && <p className="alert alert-warn">{notice}</p>}
 
@@ -2131,6 +2271,9 @@ export function PurchaseOrdersPage() {
               canViewPrice={canViewPrice}
               canShip={can('ship')}
               canApprove={can('approve')}
+              isOwnOrder={
+                detailOrder.handlerId !== null && detailOrder.handlerId === meData?.employeeId
+              }
               shipping={shipOrder.isPending}
               receiving={receiveOrder.isPending}
               revoking={revokingId === detailOrder.id}

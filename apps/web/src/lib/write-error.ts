@@ -47,10 +47,12 @@ export function describeWriteError(error: unknown, fallback = '操作失败，�
 }
 
 /**
- * 版本冲突后取回最新单据，把 `version` 接上。
+ * 版本冲突后取回最新单据，供用户显式核对或明确合并。
  *
  * 返回 `null` 表示「不用处理」或「取最新也失败」——两种情况都保留原始报错，不叠加噪音。
- * 调用方拿到 `fresh` 后：`setEditing({ ...editing, version: fresh.version })` + 提示用户核对后重存。
+ * 调用方拿到 `fresh` 后**不得自动把表单 version 改成 fresh.version**：旧草稿拿新版本
+ * 直接再存会覆盖别人的并发修改（盲写）。必须先展示冲突，让用户选择「重新读取最新版本」
+ * 或明确选择「保留草稿并基于最新版本继续」，再更新表单。
  */
 export async function recoverFromStaleVersion<Detail extends { readonly version: number }>(
   error: unknown,
@@ -65,9 +67,14 @@ export async function recoverFromStaleVersion<Detail extends { readonly version:
   }
 }
 
-/** 自愈成功后的提示（各页共用同一句话，避免表述漂移）。 */
-export function staleVersionRecoveredText(version: number): string {
-  return `这张单已被别人改过，已同步到最新版本 v${version}；你填的内容还在，请核对后再次保存。`;
+/** 版本冲突待处理提示：草稿仍在，但还没采用最新版本，禁止直接盲写。 */
+export function staleVersionConflictText(version: number): string {
+  return `这张单已被别人改过（最新版本 v${version}）。你的草稿仍保留，尚未采用最新版本；请先重新读取最新版本核对后再改，或明确选择用我的草稿基于最新版本继续。`;
+}
+
+/** 用户明确选择保留草稿并基于最新版本继续后的提示（仍不自动提交）。 */
+export function staleVersionMergedText(version: number): string {
+  return `已明确选择保留草稿并基于最新版本 v${version} 继续；请核对无误后再次点击保存。`;
 }
 
 /**

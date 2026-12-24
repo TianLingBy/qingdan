@@ -12,6 +12,7 @@
  */
 
 import type {
+  InventoryBatch,
   Product,
   Stocktake,
   StocktakeDetail,
@@ -45,6 +46,10 @@ import {
   ReversalListCard,
   TableSkeleton,
 } from './reversals-ui';
+import {
+  CandidateControls,
+  useCursorCandidates,
+} from './reversals-candidates';
 import { Toolbar } from '../../ui';
 import { BatchPager } from '../../components/ListPager';
 import { DetailHead, DetailMetaDot, DocMeta, DocPill } from '../../components/OrderDetailUI';
@@ -78,6 +83,7 @@ export function StocktakesPanel({
   const [pageIndex, setPageIndex] = useState(0);
 
   const [formOpen, setFormOpen] = useState(false);
+  const [filterProductId, setFilterProductId] = useState('');
   const [batchId, setBatchId] = useState('');
   const [bookQty, setBookQty] = useState('');
   const [actualQty, setActualQty] = useState('');
@@ -116,29 +122,48 @@ export function StocktakesPanel({
     enabled: detailId !== null,
   });
 
-  const batches = useQuery({
-    queryKey: reversalsQueryKeys.batches(companyId),
-    queryFn: () => reversalsApi.listBatches(companyId || undefined),
+  const products = useCursorCandidates<Product>({
+    scopeKey: `products:${companyId}`,
+    queryKey: ({ keyword, cursor, limit }) =>
+      reversalsQueryKeys.productCandidates({
+        companyId: companyId || undefined,
+        keyword: keyword || undefined,
+        cursor,
+        limit,
+      }),
+    fetchPage: (params) =>
+      reversalsApi.listProducts({
+        companyId: companyId || undefined,
+        ...params,
+      }),
+    enabled: formOpen || list.isSuccess,
+    staleTime: 5 * 60_000,
+  });
+  const batches = useCursorCandidates<InventoryBatch>({
+    scopeKey: `batches:${companyId}:${filterProductId}`,
+    queryKey: ({ keyword, cursor, limit }) =>
+      reversalsQueryKeys.batches({
+        companyId: companyId || undefined,
+        productId: filterProductId || undefined,
+        keyword: keyword || undefined,
+        cursor,
+        limit,
+      }),
+    fetchPage: (params) =>
+      reversalsApi.listBatches({
+        companyId: companyId || undefined,
+        productId: filterProductId || undefined,
+        ...params,
+      }),
     enabled: formOpen || list.isSuccess,
   });
-  const products = useQuery({
-    queryKey: reversalsQueryKeys.products,
-    queryFn: () => reversalsApi.listProducts(),
-    enabled: list.isSuccess,
-  });
-  const batchOptions = batches.data?.items ?? [];
+  const batchOptions = batches.knownItems;
   const batchNoById = useMemo(() => {
     const map = new Map<string, string>();
-    for (const batch of batchOptions) map.set(batch.id, batch.batchNo);
+    for (const [id, batch] of batches.known) map.set(id, batch.batchNo);
     return map;
-  }, [batchOptions]);
-  const productById = useMemo(() => {
-    const map = new Map<string, Product>();
-    for (const product of products.data?.items ?? []) {
-      map.set(product.id, product);
-    }
-    return map;
-  }, [products.data]);
+  }, [batches.known]);
+  const productById = products.known;
   const productNameByBatchId = useMemo(() => {
     const map = new Map<string, string>();
     for (const batch of batchOptions) {
@@ -177,6 +202,7 @@ export function StocktakesPanel({
       ),
     onSuccess: () => {
       setFormOpen(false);
+      setFilterProductId('');
       setBatchId('');
       setBookQty('');
       setActualQty('');
@@ -363,26 +389,79 @@ export function StocktakesPanel({
 
           <div className="fm c3">
             <Field
+              label="商品筛选（可选）"
+              hint="按公司 / 商品 / 关键字筛选批次，支持翻页"
+            >
+              <CandidateControls
+                keyword={products.keyword}
+                onKeywordChange={products.setKeyword}
+                placeholder="搜索商品名称 / 别名"
+                ariaLabel="搜索候选商品"
+                pageIndex={products.pageIndex}
+                hasPrev={products.hasPrev}
+                hasNext={products.hasNext}
+                onPrev={products.onPrev}
+                onNext={products.onNext}
+                state={products.state}
+                emptyText="本公司暂无商品"
+                noResultText="无结果：没有匹配的商品"
+              />
+              <select
+                value={filterProductId}
+                onChange={(event) => setFilterProductId(event.target.value)}
+                className={FIELD_CLASS}
+              >
+                <option value="">全部商品</option>
+                {products.optionsFor(filterProductId).map((product) => (
+                  <option key={product.id} value={product.id}>
+                    {product.name}
+                  </option>
+                ))}
+                {filterProductId && !products.known.has(filterProductId) ? (
+                  <option value={filterProductId}>
+                    {idLabel(filterProductId)}（已选）
+                  </option>
+                ) : null}
+              </select>
+            </Field>
+            <Field
               label="盘点批次"
               hint="选批次后自动带出可用量作为账面量，可改"
             >
+              <CandidateControls
+                keyword={batches.keyword}
+                onKeywordChange={batches.setKeyword}
+                placeholder="搜索批次号 / 商品名"
+                ariaLabel="搜索候选批次"
+                pageIndex={batches.pageIndex}
+                hasPrev={batches.hasPrev}
+                hasNext={batches.hasNext}
+                onPrev={batches.onPrev}
+                onNext={batches.onNext}
+                state={batches.state}
+                emptyText="本公司暂无批次"
+                noResultText="无结果：没有匹配的批次"
+              />
               <select
                 value={batchId}
                 onChange={(event) => {
                   const next = event.target.value;
                   setBatchId(next);
-                  const batch = batchOptions.find((item) => item.id === next);
+                  const batch = batches.known.get(next);
                   // 账面量带出「能看的数」而不是 `300.000000`：人只填自己点的数，6 位小数由服务端管。
                   if (batch) setBookQty(formatQty(batch.availableQty));
                 }}
                 className={FIELD_CLASS}
               >
                 <option value="">请选择批次</option>
-                {batchOptions.map((batch) => (
+                {batches.optionsFor(batchId).map((batch) => (
                   <option key={batch.id} value={batch.id}>
                     {batchOptionLabel(batch)}
                   </option>
                 ))}
+                {batchId && !batches.known.has(batchId) ? (
+                  <option value={batchId}>{idLabel(batchId)}（已选）</option>
+                ) : null}
               </select>
             </Field>
             <Field label="账面量" hint="系统账上的数量">
