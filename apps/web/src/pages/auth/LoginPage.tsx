@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { LoginFieldShell, LoginFormShell } from '../../components/LoginFormPrimitives';
 import { Icon } from '../../components/icons/Icon';
 import { DEFAULT_ROUTE_PATH } from '../../router/routes';
 import {
@@ -416,13 +417,13 @@ export function LoginPasswordForm({
   };
 
   return (
-    <form className="lg-form" data-state={formState} onSubmit={handleSubmit} noValidate>
+    <LoginFormShell data-state={formState} onSubmit={handleSubmit} noValidate>
       <h2>密码登录</h2>
       <p className="lg-hint">员工内测密码登录 · 首次或重置后需先改密</p>
 
       {formError && <LoginErrorAlert error={formError} />}
 
-      <div className="lg-field">
+      <LoginFieldShell>
         <label htmlFor="phone">手机号</label>
         <input
           id="phone"
@@ -442,9 +443,9 @@ export function LoginPasswordForm({
           }}
           onBlur={(event) => setPhone(normalizePhoneInput(event.target.value))}
         />
-      </div>
+      </LoginFieldShell>
 
-      <div className="lg-field">
+      <LoginFieldShell>
         <label htmlFor="login-password">密码</label>
         <input
           id="login-password"
@@ -462,7 +463,7 @@ export function LoginPasswordForm({
             setFormError(null);
           }}
         />
-      </div>
+      </LoginFieldShell>
 
       <button type="submit" className="lg-submit" disabled={busy} aria-busy={pending || undefined}>
         {pending ? (
@@ -490,7 +491,7 @@ export function LoginPasswordForm({
       )}
 
       <p className="lg-hint">账号由管理员统一创建，不开放注册。</p>
-    </form>
+    </LoginFormShell>
   );
 }
 
@@ -549,7 +550,7 @@ export function PasswordChangeForm({
   };
 
   return (
-    <form className="lg-form" data-state={formState} onSubmit={handleSubmit} noValidate>
+    <LoginFormShell data-state={formState} onSubmit={handleSubmit} noValidate>
       <h2>设置新密码</h2>
       <p className="lg-hint">
         首次登录或重置后需先设置新密码（8–128 位，不能与临时密码相同）。
@@ -557,7 +558,7 @@ export function PasswordChangeForm({
 
       {formError && <LoginErrorAlert error={formError} />}
 
-      <div className="lg-field">
+      <LoginFieldShell>
         <label htmlFor="new-password">新密码</label>
         <input
           id="new-password"
@@ -575,9 +576,9 @@ export function PasswordChangeForm({
             setFormError(null);
           }}
         />
-      </div>
+      </LoginFieldShell>
 
-      <div className="lg-field">
+      <LoginFieldShell>
         <label htmlFor="confirm-password">确认新密码</label>
         <input
           id="confirm-password"
@@ -595,7 +596,7 @@ export function PasswordChangeForm({
             setFormError(null);
           }}
         />
-      </div>
+      </LoginFieldShell>
 
       <button type="submit" className="lg-submit" disabled={busy} aria-busy={pending || undefined}>
         {pending ? (
@@ -621,7 +622,7 @@ export function PasswordChangeForm({
           </button>
         </div>
       )}
-    </form>
+    </LoginFormShell>
   );
 }
 

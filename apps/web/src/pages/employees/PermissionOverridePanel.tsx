@@ -583,19 +583,19 @@ export function PermissionOverridePanel({
         </header>
 
         {readOnly && (
-          <div className="border-b border-slate-200 bg-slate-50 px-5 py-2.5 text-xs text-slate-600">
+          <div className="alert alert-info">
             只读：缺少 permission.update，仅可查看个人权限覆盖，不能修改或保存。
           </div>
         )}
         {versionBlocked && (
-          <div className="border-b border-rose-200 bg-rose-50 px-5 py-2.5 text-xs text-rose-700">
+          <div className="alert alert-bad">
             版本未确认：冲突后未能重新读取到最新版本 ETag，已禁止提交；请关闭面板重开后再试。
           </div>
         )}
         {canReadPermission &&
           !versionBlocked &&
           (overridesLoading || overridesError !== null || lastEtag === null) && (
-            <div className="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-xs text-amber-800">
+            <div className={savedUnverified ? 'alert alert-bad' : 'alert alert-info'}>
               {savedUnverified
                 ? '已写入但未能确认：保存已成功，但重新读取服务端最新覆盖失败，当前覆盖不可确认；已清待提交草稿并禁用旧版本，请关闭面板重开后重新读取有效版本再保存。'
                 : overridesLoading

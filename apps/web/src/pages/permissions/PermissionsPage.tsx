@@ -306,7 +306,7 @@ export function PermissionsPage() {
                   </tbody>
                 </table>
               </div>
-              <p className="mt-2 text-xs text-slate-500">
+              <p className="mt-2 text-xs">
                 看价（view_price）为只读：不进岗位模板写入，请在员工个人覆盖设置中加减；保存时至少保留一项可写动作。
               </p>
               <div className="legend">
