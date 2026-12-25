@@ -42,6 +42,17 @@ export const PendingOccupancySchema = z.object({
 export type PendingOccupancy = z.infer<typeof PendingOccupancySchema>;
 
 /**
+ * 同一批次上某家加工厂的实际持有量（#645 试点 4）。
+ * 加工厂持仓按 (批次, 加工厂) 独立记录，互不覆盖；qty 为 decimal 字符串。
+ */
+export const ProcessorHoldingSchema = z.object({
+  processorId: z.string().uuid(),
+  processorName: z.string(),
+  qty: NonNegativeDecimal,
+});
+export type ProcessorHolding = z.infer<typeof ProcessorHoldingSchema>;
+
+/**
  * 库存批次（D67）：四个基础列持久化 + 两个派生列由数据库生成。
  *
  * 批次号由系统取号（D16），与商品经 `productId` 关联、不依赖商品编号（D49）。
@@ -79,6 +90,11 @@ export const InventoryBatchSchema = z.object({
   custodianId: z.string(),
   /** 直发加工厂时货当前压在哪家加工厂；回本公司 / 回仓时为 null（D94 ①）。 */
   heldByProcessorId: z.string().uuid().nullable().optional(),
+  /**
+   * 加工厂持有明细（#645 试点 4）：同一批次可同时由多家加工厂持有，按加工厂分别
+   * 给出实际数量；仅返回 qty > 0 的明细。历史无明细批次为空数组，不伪造数量。
+   */
+  processorHoldings: z.array(ProcessorHoldingSchema).optional(),
   /** 乐观锁版本：后续写用例（经单据调用）用强 ETag `"<version>"`（D60③ 同款）。 */
   version: z.number().int(),
   createdAt: z.string().datetime(),

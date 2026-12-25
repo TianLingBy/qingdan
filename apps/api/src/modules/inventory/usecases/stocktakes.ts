@@ -442,6 +442,7 @@ export async function approveStocktake(
       sourceDocType: 'stocktake',
       sourceDocId: id,
       handledBy: principal.employeeId,
+      expectedAvailableQty: state.bookQty,
     });
 
     const updated = await repo.getStocktake(rc, id);

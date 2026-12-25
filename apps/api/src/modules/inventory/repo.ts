@@ -7,6 +7,7 @@ import {
   type InventoryBatch,
   type InventoryBatchDetail,
   type InventoryFlow,
+  type ProcessorHolding,
   type SortOrder,
 } from '@qingdan/contracts';
 import type { SqlClient } from '../../platform/db/client.js';
@@ -93,6 +94,13 @@ interface InventoryBatchRow {
 interface InventoryBatchDetailRow extends InventoryBatchRow {
   split_from_batch_id: string | null;
   split_order_id: string | null;
+}
+
+interface ProcessorHoldingRow {
+  batch_id: string;
+  processor_id: string;
+  processor_name: string;
+  qty: string | number;
 }
 
 interface InventoryFlowRow {
@@ -200,6 +208,46 @@ function mapBatch(row: InventoryBatchRow): InventoryBatch {
   };
 }
 
+/**
+ * 批量读取页面上各批次的加工厂持有明细（#645 试点 4）。
+ * 只取 qty > 0 的行，按批次、加工厂 id 稳定排序；历史没有明细的批次返回空数组，
+ * 不根据旧 held_by_processor_id 伪造数量。
+ */
+async function loadProcessorHoldings(
+  ctx: InventoryRepoContext,
+  batchIds: readonly string[],
+): Promise<Map<string, ProcessorHolding[]>> {
+  const result = new Map<string, ProcessorHolding[]>();
+  if (batchIds.length === 0) return result;
+  const { rows } = await ctx.tx.query<ProcessorHoldingRow>(
+    `SELECT h.batch_id::text AS batch_id,
+            h.processor_id::text AS processor_id,
+            p.name AS processor_name,
+            trim_scale(h.qty) AS qty
+       FROM inventory_batch_processor_holding h
+       JOIN processor p
+         ON p.id = h.processor_id
+        AND p.tenant_id = h.tenant_id
+        AND p.company_id = h.company_id
+      WHERE h.tenant_id = $1
+        AND h.company_id = ANY($2::uuid[])
+        AND h.batch_id = ANY($3::uuid[])
+        AND h.qty > 0::amount
+      ORDER BY h.batch_id, h.processor_id`,
+    [ctx.tenantId, [...ctx.companyIds], [...batchIds]],
+  );
+  for (const row of rows) {
+    const items = result.get(row.batch_id) ?? [];
+    items.push({
+      processorId: row.processor_id,
+      processorName: row.processor_name,
+      qty: decimal(row.qty),
+    });
+    result.set(row.batch_id, items);
+  }
+  return result;
+}
+
 function mapDetail(row: InventoryBatchDetailRow): InventoryBatchDetail {
   return {
     ...mapBatch(row),
@@ -301,8 +349,11 @@ export async function listInventoryBatches(
         WHERE ${whereSql}`,
       params.slice(0, -2),
     );
+    const items = result.rows.map(mapBatch);
+    const holdings = await loadProcessorHoldings(ctx, items.map((item) => item.id));
+    for (const item of items) item.processorHoldings = holdings.get(item.id) ?? [];
     return {
-      items: result.rows.map(mapBatch),
+      items,
       total: Number(countResult.rows[0]!.n),
       page: paging.page,
       pageSize: paging.limit,
@@ -321,6 +372,8 @@ export async function listInventoryBatches(
   const hasMore = result.rows.length > paging.limit;
   const pageRows = hasMore ? result.rows.slice(0, paging.limit) : result.rows;
   const items = pageRows.map(mapBatch);
+  const holdings = await loadProcessorHoldings(ctx, items.map((item) => item.id));
+  for (const item of items) item.processorHoldings = holdings.get(item.id) ?? [];
   const last = items[items.length - 1];
   return {
     items,
@@ -360,7 +413,9 @@ export async function getInventoryBatch(
     [id, ctx.tenantId, [...ctx.companyIds]],
   );
   const row = result.rows[0];
-  return row ? mapDetail(row) : null;
+  if (!row) return null;
+  const holdings = await loadProcessorHoldings(ctx, [row.id]);
+  return { ...mapDetail(row), processorHoldings: holdings.get(row.id) ?? [] };
 }
 
 /** 流水列表：按公司 / 批次 / 来源单据过滤，occurred_at + id 倒序游标分页。 */

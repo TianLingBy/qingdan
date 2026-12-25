@@ -44,6 +44,7 @@ interface TransferSourceBatchRow {
   locked_unit_cost: string | number | null;
   inbound_qty: string | number;
   in_transit_qty: string | number;
+  outbound_transit_qty: string | number;
   pending_execution_qty: string | number;
   custodian_id: string | null;
   held_by_processor_id: string | null;
@@ -144,6 +145,7 @@ export async function transferBatches(
             locked_unit_cost,
             trim_scale(inbound_qty) AS inbound_qty,
             trim_scale(in_transit_qty) AS in_transit_qty,
+            trim_scale(outbound_transit_qty) AS outbound_transit_qty,
             trim_scale(pending_execution_qty) AS pending_execution_qty,
             custodian_id::text AS custodian_id,
             held_by_processor_id::text AS held_by_processor_id
@@ -167,23 +169,15 @@ export async function transferBatches(
     return {
       batchId: transfer.batchId,
       productId: transfer.productId,
-      qty: transfer.qty ?? String(current.in_transit_qty),
+      qty: transfer.qty ?? String(current.outbound_transit_qty),
     };
   });
   for (const transfer of resolvedTransfers) {
     const current = lockedById.get(transfer.batchId)!;
-    if (current.pending_execution_qty !== 0 && current.pending_execution_qty !== '0') {
-      throw new AppError('STATE_CONFLICT', '库存批次尚有待执行占用，不能转司', {
-        reason: 'HAS_PENDING_OCCUPANCY',
-        batchId: transfer.batchId,
-        batchNo: current.batch_no,
-        pendingExecutionQty: String(current.pending_execution_qty),
-      });
-    }
     const guard = await tx.query<{ positive: boolean; enough: boolean }>(
       `SELECT $1::amount > 0 AS positive,
               $1::amount <= $2::amount AS enough`,
-      [transfer.qty, current.in_transit_qty],
+      [transfer.qty, current.outbound_transit_qty],
     );
     if (!guard.rows[0]?.positive) {
       throw new AppError('VALIDATION_FAILED', '转司数量必须大于 0', {
@@ -192,26 +186,30 @@ export async function transferBatches(
       });
     }
     if (!guard.rows[0]?.enough) {
-      throw new AppError('VERSION_CONFLICT', '库存批次在途量不足，拒绝转司', {
+      throw new AppError('VERSION_CONFLICT', '库存批次可转司的在途占用量不足，拒绝转司', {
         batchId: transfer.batchId,
         requestedQty: transfer.qty,
         inTransitQty: String(current.in_transit_qty),
+        outboundTransitQty: String(current.outbound_transit_qty),
       });
     }
   }
 
   for (const transfer of resolvedTransfers) {
     const current = lockedById.get(transfer.batchId)!;
-    // 原批只减「本单收货量」：在途与入库同减，可用余量不变，批号与归属不动。
+    // 原批只减「本单收货量」及其已发出占用：在途、出库占用与入库同减；
+    // 余额（含原批待执行占用与其它在途占用）留在原批，不因本单收货被整批拒绝。
     const updated = await tx.query<{ id: string }>(
       `UPDATE inventory_batch
           SET in_transit_qty = in_transit_qty - $1::amount,
+              outbound_transit_qty = outbound_transit_qty - $1::amount,
               inbound_qty = inbound_qty - $1::amount,
               version = version + 1
         WHERE id = $2::uuid
           AND tenant_id = $3
           AND company_id = $4::uuid
           AND in_transit_qty >= $1::amount
+          AND outbound_transit_qty >= $1::amount
           AND inbound_qty >= $1::amount
         RETURNING id`,
       [transfer.qty, transfer.batchId, input.tenantId, input.fromCompanyId],
@@ -233,7 +231,7 @@ export async function transferBatches(
           inbound_qty, custodian_id, held_by_processor_id,
           split_from_batch_id, split_order_id)
        VALUES ($1::uuid, $2, $3::uuid, $4::uuid, $5, $6::amount,
-               $7::amount, $8::uuid, $9::uuid, $10::uuid, $11::uuid)`,
+               $7::amount, $8::uuid, NULL, $9::uuid, $10::uuid)`,
       [
         newBatchId,
         input.tenantId,
@@ -243,7 +241,6 @@ export async function transferBatches(
         current.locked_unit_cost,
         transfer.qty,
         current.custodian_id,
-        current.held_by_processor_id,
         splitFromBatchId,
         splitOrderId,
       ],
@@ -329,6 +326,10 @@ export interface StockAdjustmentInput {
   readonly sourceDocId: string;
   /** 经手人（盘点为审批人 employee id）。 */
   readonly handledBy: string;
+  /** 盘点审批：建单时页面对应的账面可用量；锁批次后若当前可用量已变化则拒绝。 */
+  readonly expectedAvailableQty?: string;
+  /** B 单加工/撤销调整材料时，同步扣减/恢复该加工厂在此批次的持有量（无明细时不动）。 */
+  readonly processorId?: string;
 }
 
 export interface StockAdjustmentResult {
@@ -365,6 +366,7 @@ interface ReservationBatchRow {
   pending_execution_qty: string | number;
   available_qty: string | number;
   in_transit_qty: string | number;
+  outbound_transit_qty: string | number;
 }
 
 interface TransitBatchRow {
@@ -372,6 +374,7 @@ interface TransitBatchRow {
   batch_no: string;
   inbound_qty: string | number;
   in_transit_qty: string | number;
+  outbound_transit_qty: string | number;
   pending_execution_qty: string | number;
   held_by_processor_id: string | null;
 }
@@ -479,7 +482,8 @@ async function applyPendingReservationChange(
             batch_no,
             trim_scale(pending_execution_qty) AS pending_execution_qty,
             trim_scale(available_qty) AS available_qty,
-            trim_scale(in_transit_qty) AS in_transit_qty
+            trim_scale(in_transit_qty) AS in_transit_qty,
+            trim_scale(outbound_transit_qty) AS outbound_transit_qty
        FROM inventory_batch
       WHERE tenant_id = $1
         AND company_id = $2::uuid
@@ -496,55 +500,6 @@ async function applyPendingReservationChange(
     });
   }
 
-  const outboundByBatch = new Map<string, string>();
-  if (direction === 'reserve') {
-    const outboundResult = await tx.query<{
-      batch_id: string;
-      outbound_qty: string | number;
-    }>(
-      `SELECT batch_id::text AS batch_id,
-              trim_scale(SUM(qty)) AS outbound_qty
-         FROM (
-           SELECT m.batch_id, m.qty
-             FROM processing_order_material_batch m
-             JOIN processing_order po
-               ON po.id = m.order_id
-              AND po.tenant_id = m.tenant_id
-            WHERE m.tenant_id = $1
-              AND m.company_id = $2::uuid
-              AND m.batch_id = ANY($3::uuid[])
-              AND po.status = '在途'
-              AND po.transit_stage = 'materials'
-           UNION ALL
-           SELECT lb.batch_id, TRUNC(l.qty / cnt.batch_count, 6) AS qty
-             FROM internal_trade_order_line_batch lb
-             JOIN internal_trade_order_line l
-               ON l.id = lb.order_line_id
-              AND l.tenant_id = lb.tenant_id
-             JOIN internal_trade_order o
-               ON o.id = l.order_id
-              AND o.tenant_id = l.tenant_id
-             JOIN (
-               SELECT order_line_id, COUNT(*)::int AS batch_count
-                 FROM internal_trade_order_line_batch
-                WHERE tenant_id = $1
-                GROUP BY order_line_id
-             ) cnt
-               ON cnt.order_line_id = l.id
-            WHERE lb.tenant_id = $1
-              AND lb.company_id = $2::uuid
-              AND lb.batch_id = ANY($3::uuid[])
-              AND o.from_company_id = $2::uuid
-              AND o.status = '在途'
-         ) outbound
-        GROUP BY batch_id`,
-      [input.tenantId, input.companyId, entries.map(([batchId]) => batchId)],
-    );
-    for (const row of outboundResult.rows) {
-      outboundByBatch.set(row.batch_id, String(row.outbound_qty));
-    }
-  }
-
   const rowsById = new Map(locked.rows.map((row) => [row.id, row]));
   const receipt: StockReservationReceipt['lines'][number][] = [];
   for (const [batchId, qty] of entries) {
@@ -552,7 +507,6 @@ async function applyPendingReservationChange(
     if (!current) {
       throw new AppError('NOT_FOUND', '库存批次不存在', { batchId });
     }
-    const outboundInTransitQty = outboundByBatch.get(batchId) ?? '0';
     const guard = await tx.query<{
       qty_positive: boolean;
       available_enough: boolean;
@@ -560,8 +514,11 @@ async function applyPendingReservationChange(
     }>(
       `SELECT ($1::amount > 0) AS qty_positive,
               ($1::amount <= GREATEST(
-                ($2::amount + GREATEST($3::amount - $4::amount, 0::amount))
-                - LEAST($5::amount, $3::amount),
+                $2::amount
+                + GREATEST(
+                    GREATEST($3::amount - $5::amount, 0::amount) - $4::amount,
+                    0::amount
+                  ),
                 0::amount
               )) AS available_enough,
               ($1::amount <= $4::amount) AS pending_enough`,
@@ -570,7 +527,7 @@ async function applyPendingReservationChange(
         current.available_qty,
         current.in_transit_qty,
         current.pending_execution_qty,
-        outboundInTransitQty,
+        current.outbound_transit_qty,
       ],
     );
     const checks = guard.rows[0];
@@ -590,6 +547,7 @@ async function applyPendingReservationChange(
         requestedQty: qty,
         availableQty: String(current.available_qty),
         inTransitQty: String(current.in_transit_qty),
+        outboundTransitQty: String(current.outbound_transit_qty),
       });
     }
     if (direction === 'release' && !checks.pending_enough) {
@@ -820,6 +778,949 @@ async function assertHeldProcessor(
   }
 }
 
+interface ProcessorHoldingChange {
+  readonly tenantId: string;
+  readonly companyId: string;
+  readonly batchId: string;
+  readonly processorId: string;
+  readonly qty: string;
+}
+
+/** 增加某加工厂在本批次的持有量（同一批次可分别持有多家）。 */
+async function increaseProcessorHolding(
+  tx: SqlClient,
+  input: ProcessorHoldingChange,
+): Promise<void> {
+  assertUuid(input.batchId, 'batchId');
+  assertUuid(input.processorId, 'processorId');
+  await tx.query(
+    `INSERT INTO inventory_batch_processor_holding
+       (tenant_id, company_id, batch_id, processor_id, qty)
+     VALUES ($1, $2::uuid, $3::uuid, $4::uuid, $5::amount)
+     ON CONFLICT (tenant_id, company_id, batch_id, processor_id)
+     DO UPDATE SET qty = inventory_batch_processor_holding.qty + EXCLUDED.qty`,
+    [
+      input.tenantId,
+      input.companyId,
+      input.batchId,
+      input.processorId,
+      input.qty,
+    ],
+  );
+}
+
+type HoldingSourceDocType = 'A' | 'B';
+
+interface ProcessorHoldingSourceRef {
+  readonly tenantId: string;
+  readonly companyId: string;
+  readonly batchId: string;
+  readonly processorId: string;
+  readonly sourceDocType: HoldingSourceDocType;
+  readonly sourceDocId: string;
+}
+
+interface ProcessorHoldingSourceKey extends ProcessorHoldingSourceRef {
+  readonly qty: string;
+}
+
+interface HoldingSourceRow {
+  readonly qty: string;
+  readonly consumed_qty: string;
+  readonly held_qty: string;
+}
+
+async function lockHoldingSource(
+  tx: SqlClient,
+  key: ProcessorHoldingSourceRef,
+): Promise<HoldingSourceRow | null> {
+  assertUuid(key.batchId, 'batchId');
+  assertUuid(key.processorId, 'processorId');
+  assertUuid(key.sourceDocId, 'sourceDocId');
+  const result = await tx.query<HoldingSourceRow>(
+    `SELECT trim_scale(qty) AS qty,
+            trim_scale(consumed_qty) AS consumed_qty,
+            trim_scale(qty - consumed_qty) AS held_qty
+       FROM inventory_batch_processor_holding_source
+      WHERE tenant_id = $1
+        AND company_id = $2::uuid
+        AND batch_id = $3::uuid
+        AND processor_id = $4::uuid
+        AND source_doc_type = $5
+        AND source_doc_id = $6::uuid
+      FOR UPDATE`,
+    [
+      key.tenantId,
+      key.companyId,
+      key.batchId,
+      key.processorId,
+      key.sourceDocType,
+      key.sourceDocId,
+    ],
+  );
+  return result.rows[0] ?? null;
+}
+
+async function decreaseProcessorHoldingExact(
+  tx: SqlClient,
+  input: ProcessorHoldingChange,
+): Promise<void> {
+  assertUuid(input.batchId, 'batchId');
+  assertUuid(input.processorId, 'processorId');
+  const existing = await tx.query<{ qty: string }>(
+    `SELECT trim_scale(qty) AS qty
+       FROM inventory_batch_processor_holding
+      WHERE tenant_id = $1
+        AND company_id = $2::uuid
+        AND batch_id = $3::uuid
+        AND processor_id = $4::uuid
+      FOR UPDATE`,
+    [input.tenantId, input.companyId, input.batchId, input.processorId],
+  );
+  const row = existing.rows[0];
+  if (!row) {
+    throw new AppError('VERSION_CONFLICT', '加工厂持有量不足，无法扣减', {
+      reason: 'INSUFFICIENT_PROCESSOR_HOLDING',
+      batchId: input.batchId,
+      processorId: input.processorId,
+      requestedQty: input.qty,
+      holdingQty: '0',
+    });
+  }
+  const enough = await tx.query<{ enough: boolean }>(
+    `SELECT $1::amount <= $2::amount AS enough`,
+    [input.qty, row.qty],
+  );
+  if (!enough.rows[0]?.enough) {
+    throw new AppError('VERSION_CONFLICT', '加工厂持有量不足，无法扣减', {
+      reason: 'INSUFFICIENT_PROCESSOR_HOLDING',
+      batchId: input.batchId,
+      processorId: input.processorId,
+      requestedQty: input.qty,
+      holdingQty: String(row.qty),
+    });
+  }
+  await tx.query(
+    `UPDATE inventory_batch_processor_holding
+        SET qty = qty - $5::amount
+      WHERE tenant_id = $1
+        AND company_id = $2::uuid
+        AND batch_id = $3::uuid
+        AND processor_id = $4::uuid`,
+    [
+      input.tenantId,
+      input.companyId,
+      input.batchId,
+      input.processorId,
+      input.qty,
+    ],
+  );
+}
+
+/** 按来源单新增/累加持有，并同步聚合持有量。 */
+async function addProcessorHoldingForSource(
+  tx: SqlClient,
+  key: ProcessorHoldingSourceKey,
+): Promise<void> {
+  // 先确保聚合行存在，来源表复合外键才能挂上；失败由同一事务整体回滚。
+  await increaseProcessorHolding(tx, key);
+  await tx.query(
+    `INSERT INTO inventory_batch_processor_holding_source
+       (tenant_id, company_id, batch_id, processor_id, source_doc_type, source_doc_id, qty, consumed_qty)
+     VALUES ($1, $2::uuid, $3::uuid, $4::uuid, $5, $6::uuid, $7::amount, 0)
+     ON CONFLICT (tenant_id, company_id, batch_id, processor_id, source_doc_type, source_doc_id)
+     DO UPDATE SET qty = inventory_batch_processor_holding_source.qty + EXCLUDED.qty`,
+    [
+      key.tenantId,
+      key.companyId,
+      key.batchId,
+      key.processorId,
+      key.sourceDocType,
+      key.sourceDocId,
+      key.qty,
+    ],
+  );
+  await syncLegacyProcessorHolder(tx, {
+    tenantId: key.tenantId,
+    companyId: key.companyId,
+    batchId: key.batchId,
+  });
+}
+
+/** 只释放某来源单自己的持有；不足直接冲突，不扣其他单/其他来源。 */
+async function releaseProcessorHoldingForSource(
+  tx: SqlClient,
+  key: ProcessorHoldingSourceKey,
+): Promise<void> {
+  const source = await lockHoldingSource(tx, key);
+  if (!source) {
+    throw new AppError('VERSION_CONFLICT', '加工厂持有来源记录不存在，无法释放', {
+      reason: 'PROCESSOR_HOLDING_SOURCE_MISSING',
+      batchId: key.batchId,
+      processorId: key.processorId,
+      sourceDocType: key.sourceDocType,
+      sourceDocId: key.sourceDocId,
+    });
+  }
+  const enough = await tx.query<{ enough: boolean }>(
+    `SELECT $1::amount <= $2::amount AS enough`,
+    [key.qty, source.held_qty],
+  );
+  if (!enough.rows[0]?.enough) {
+    throw new AppError('VERSION_CONFLICT', '加工厂持有量不足，无法扣减', {
+      reason: 'INSUFFICIENT_PROCESSOR_HOLDING',
+      batchId: key.batchId,
+      processorId: key.processorId,
+      sourceDocType: key.sourceDocType,
+      sourceDocId: key.sourceDocId,
+      requestedQty: key.qty,
+      holdingQty: String(source.held_qty),
+    });
+  }
+  await decreaseProcessorHoldingExact(tx, key);
+  if (/^0(?:\.0+)?$/.test(source.consumed_qty)) {
+    const deleted = await tx.query(
+      `DELETE FROM inventory_batch_processor_holding_source
+        WHERE tenant_id = $1
+          AND company_id = $2::uuid
+          AND batch_id = $3::uuid
+          AND processor_id = $4::uuid
+          AND source_doc_type = $5
+          AND source_doc_id = $6::uuid
+          AND qty = $7::amount
+          AND consumed_qty = 0::amount`,
+      [
+        key.tenantId,
+        key.companyId,
+        key.batchId,
+        key.processorId,
+        key.sourceDocType,
+        key.sourceDocId,
+        key.qty,
+      ],
+    );
+    if (deleted.rows.length === 0) {
+      await tx.query(
+        `UPDATE inventory_batch_processor_holding_source
+            SET qty = qty - $7::amount
+          WHERE tenant_id = $1
+            AND company_id = $2::uuid
+            AND batch_id = $3::uuid
+            AND processor_id = $4::uuid
+            AND source_doc_type = $5
+            AND source_doc_id = $6::uuid`,
+        [
+          key.tenantId,
+          key.companyId,
+          key.batchId,
+          key.processorId,
+          key.sourceDocType,
+          key.sourceDocId,
+          key.qty,
+        ],
+      );
+    }
+  } else {
+    await tx.query(
+      `UPDATE inventory_batch_processor_holding_source
+          SET qty = qty - $7::amount
+        WHERE tenant_id = $1
+          AND company_id = $2::uuid
+          AND batch_id = $3::uuid
+          AND processor_id = $4::uuid
+          AND source_doc_type = $5
+          AND source_doc_id = $6::uuid`,
+      [
+        key.tenantId,
+        key.companyId,
+        key.batchId,
+        key.processorId,
+        key.sourceDocType,
+        key.sourceDocId,
+        key.qty,
+      ],
+    );
+  }
+  await syncLegacyProcessorHolder(tx, {
+    tenantId: key.tenantId,
+    companyId: key.companyId,
+    batchId: key.batchId,
+  });
+}
+
+/**
+ * 完成/成品发运扣减加工厂持有：
+ *   1. 先扣本单自己的 B 来源持有；
+ *   2. 同厂剩余部分再扣 A 单采购直发持有，并记消费归因；
+ *   3. 仍不足的部分只能使用批次「未持有且未被占用」的余量，
+ *      不能动其他加工厂或已被其他单占用的库存，否则在执行任何扣减前拒绝。
+ */
+async function consumeProcessorHoldingForSource(
+  tx: SqlClient,
+  key: ProcessorHoldingSourceRef,
+  maxQty: string,
+  availableBeforeQty: string,
+): Promise<void> {
+  const zero = (value: string) => /^0(?:\.0+)?$/.test(value);
+  const minAmount = async (left: string, right: string): Promise<string> => {
+    const result = await tx.query<{ value: string }>(
+      `SELECT trim_scale(LEAST($1::amount, $2::amount)) AS value`,
+      [left, right],
+    );
+    return String(result.rows[0]?.value ?? '0');
+  };
+
+  const source = await lockHoldingSource(tx, key);
+  let ownConsume = '0';
+  if (source && !zero(source.held_qty)) {
+    ownConsume = await minAmount(source.held_qty, maxQty);
+  }
+  let remaining = subtractDecimalText(maxQty, ownConsume);
+  const directPlans: { sourceDocId: string; qty: string }[] = [];
+  if (key.sourceDocType === 'B' && !zero(remaining)) {
+    const directRows = await tx.query<{
+      source_doc_id: string;
+      held_qty: string;
+    }>(
+      `SELECT source_doc_id::text AS source_doc_id,
+              trim_scale(qty - consumed_qty) AS held_qty
+         FROM inventory_batch_processor_holding_source
+        WHERE tenant_id = $1
+          AND company_id = $2::uuid
+          AND batch_id = $3::uuid
+          AND processor_id = $4::uuid
+          AND source_doc_type = 'A'
+          AND qty > consumed_qty
+        ORDER BY source_doc_id
+        FOR UPDATE`,
+      [key.tenantId, key.companyId, key.batchId, key.processorId],
+    );
+    for (const row of directRows.rows) {
+      if (zero(remaining)) break;
+      const plannedQty = await minAmount(row.held_qty, remaining);
+      if (zero(plannedQty)) continue;
+      directPlans.push({ sourceDocId: row.source_doc_id, qty: plannedQty });
+      remaining = subtractDecimalText(remaining, plannedQty);
+    }
+  }
+
+  if (key.sourceDocType === 'B' && !zero(remaining)) {
+    // 可用量已经扣过在途（outbound / incoming）和有效 pending，不能把同一份持有再扣一次。
+    // 只把真实落在可用量里的持有算作占用：
+    //   * A 直发持有：尚未到货的 incoming 部分已在在途里扣过，其余（已到厂）占可用量；
+    //   * B 持有：本单刚释放自己的 pending，仍在本单手里的 B 持有算占用；
+    //     其他 B 单持有由 outbound 或实际扣减的 pending 覆盖，超出覆盖的部分才算占用；
+    //   * 无来源明细的历史持有保守按占用处理。
+    const ownB = key.sourceDocType === 'B' && source ? source.held_qty : '0';
+    const free = await tx.query<{ free_qty: string }>(
+      `WITH state AS (
+         SELECT trim_scale(b.in_transit_qty) AS in_transit_qty,
+                trim_scale(b.outbound_transit_qty) AS outbound_transit_qty,
+                trim_scale(b.pending_execution_qty) AS pending_execution_qty,
+                COALESCE((
+                  SELECT SUM(h.qty)
+                    FROM inventory_batch_processor_holding h
+                   WHERE h.tenant_id = $1
+                     AND h.company_id = $2::uuid
+                     AND h.batch_id = $3::uuid
+                ), 0::amount) AS total_held,
+                COALESCE((
+                  SELECT SUM(s.qty - s.consumed_qty)
+                    FROM inventory_batch_processor_holding_source s
+                   WHERE s.tenant_id = $1
+                     AND s.company_id = $2::uuid
+                     AND s.batch_id = $3::uuid
+                     AND s.source_doc_type = 'A'
+                ), 0::amount) AS a_held,
+                COALESCE((
+                  SELECT SUM(s.qty - s.consumed_qty)
+                    FROM inventory_batch_processor_holding_source s
+                   WHERE s.tenant_id = $1
+                     AND s.company_id = $2::uuid
+                     AND s.batch_id = $3::uuid
+                     AND s.source_doc_type = 'B'
+                ), 0::amount) AS b_held
+           FROM inventory_batch b
+          WHERE b.tenant_id = $1
+            AND b.company_id = $2::uuid
+            AND b.id = $3::uuid
+       ),
+       calc AS (
+         SELECT GREATEST(in_transit_qty - outbound_transit_qty, 0::amount) AS incoming,
+                GREATEST(
+                  pending_execution_qty
+                  - GREATEST(in_transit_qty - outbound_transit_qty, 0::amount),
+                  0::amount
+                ) AS pending_excluded,
+                GREATEST(total_held - a_held - b_held, 0::amount) AS legacy,
+                GREATEST(
+                  a_held - GREATEST(in_transit_qty - outbound_transit_qty, 0::amount),
+                  0::amount
+                ) AS a_overlap,
+                LEAST(GREATEST($4::amount, 0::amount), GREATEST(b_held, 0::amount)) AS own_b,
+                b_held,
+                outbound_transit_qty
+           FROM state
+       ),
+       final AS (
+         SELECT a_overlap,
+                own_b,
+                legacy,
+                GREATEST(b_held - own_b - outbound_transit_qty - pending_excluded, 0::amount)
+                  AS b_other_overlap
+           FROM calc
+       )
+       SELECT trim_scale(
+                GREATEST(
+                  $5::amount - (a_overlap + own_b + b_other_overlap + legacy),
+                  0::amount
+                )
+              ) AS free_qty
+         FROM final`,
+      [
+        key.tenantId,
+        key.companyId,
+        key.batchId,
+        ownB,
+        availableBeforeQty,
+      ],
+    );
+    const uncovered = remaining;
+    const enough = await tx.query<{ enough: boolean }>(
+      `SELECT $1::amount <= $2::amount AS enough`,
+      [uncovered, String(free.rows[0]?.free_qty ?? '0')],
+    );
+    if (!enough.rows[0]?.enough) {
+      throw new AppError(
+        'STATE_CONFLICT',
+        '该批次可消耗的未持有库存不足，不能消耗其他加工厂持有或已被占用的库存',
+        {
+          reason: 'INSUFFICIENT_UNHELD_INVENTORY',
+          batchId: key.batchId,
+          processorId: key.processorId,
+          sourceDocId: key.sourceDocId,
+          requestedQty: maxQty,
+          uncoveredQty: uncovered,
+          freeQty: String(free.rows[0]?.free_qty ?? '0'),
+        },
+      );
+    }
+  }
+
+  let changed = false;
+  if (!zero(ownConsume)) {
+    await decreaseProcessorHoldingExact(tx, { ...key, qty: ownConsume });
+    await tx.query(
+      `UPDATE inventory_batch_processor_holding_source
+          SET consumed_qty = consumed_qty + $6::amount
+        WHERE tenant_id = $1
+          AND company_id = $2::uuid
+          AND batch_id = $3::uuid
+          AND processor_id = $4::uuid
+          AND source_doc_type = $5
+          AND source_doc_id = $7::uuid`,
+      [
+        key.tenantId,
+        key.companyId,
+        key.batchId,
+        key.processorId,
+        key.sourceDocType,
+        ownConsume,
+        key.sourceDocId,
+      ],
+    );
+    changed = true;
+  }
+  for (const direct of directPlans) {
+    const directKey: ProcessorHoldingSourceRef = {
+      ...key,
+      sourceDocType: 'A',
+      sourceDocId: direct.sourceDocId,
+    };
+    await decreaseProcessorHoldingExact(tx, { ...directKey, qty: direct.qty });
+    await tx.query(
+      `UPDATE inventory_batch_processor_holding_source
+          SET consumed_qty = consumed_qty + $6::amount
+        WHERE tenant_id = $1
+          AND company_id = $2::uuid
+          AND batch_id = $3::uuid
+          AND processor_id = $4::uuid
+          AND source_doc_type = $5
+          AND source_doc_id = $7::uuid`,
+      [
+        key.tenantId,
+        key.companyId,
+        key.batchId,
+        key.processorId,
+        'A',
+        direct.qty,
+        direct.sourceDocId,
+      ],
+    );
+    await tx.query(
+      `INSERT INTO inventory_batch_processor_holding_consumption
+         (tenant_id, company_id, batch_id, processor_id,
+          source_doc_type, source_doc_id, consumer_doc_type, consumer_doc_id, qty)
+       VALUES ($1, $2::uuid, $3::uuid, $4::uuid, 'A', $5::uuid, $6, $7::uuid, $8::amount)
+       ON CONFLICT (tenant_id, company_id, batch_id, processor_id,
+                    source_doc_type, source_doc_id, consumer_doc_type, consumer_doc_id)
+       DO UPDATE SET qty = inventory_batch_processor_holding_consumption.qty + EXCLUDED.qty`,
+      [
+        key.tenantId,
+        key.companyId,
+        key.batchId,
+        key.processorId,
+        direct.sourceDocId,
+        key.sourceDocType,
+        key.sourceDocId,
+        direct.qty,
+      ],
+    );
+    changed = true;
+  }
+  if (changed) {
+    await syncLegacyProcessorHolder(tx, {
+      tenantId: key.tenantId,
+      companyId: key.companyId,
+      batchId: key.batchId,
+    });
+  }
+}
+
+/** 成品发货撤销：只恢复本单此前实际消耗的 B 来源与 A 直发持有，未发过的料不凭空加回。 */
+async function restoreConsumedHoldingForSource(
+  tx: SqlClient,
+  key: ProcessorHoldingSourceRef,
+): Promise<void> {
+  const zero = (value: string) => /^0(?:\.0+)?$/.test(value);
+  let restored = false;
+  const source = await lockHoldingSource(tx, key);
+  if (source && !zero(source.consumed_qty)) {
+    await increaseProcessorHolding(tx, { ...key, qty: source.consumed_qty });
+    await tx.query(
+      `UPDATE inventory_batch_processor_holding_source
+          SET consumed_qty = 0::amount
+        WHERE tenant_id = $1
+          AND company_id = $2::uuid
+          AND batch_id = $3::uuid
+          AND processor_id = $4::uuid
+          AND source_doc_type = $5
+          AND source_doc_id = $6::uuid`,
+      [
+        key.tenantId,
+        key.companyId,
+        key.batchId,
+        key.processorId,
+        key.sourceDocType,
+        key.sourceDocId,
+      ],
+    );
+    restored = true;
+  }
+  if (key.sourceDocType === 'B') {
+    const consumptions = await tx.query<{
+      source_doc_id: string;
+      qty: string;
+    }>(
+      `SELECT source_doc_id::text AS source_doc_id,
+              trim_scale(qty) AS qty
+         FROM inventory_batch_processor_holding_consumption
+        WHERE tenant_id = $1
+          AND company_id = $2::uuid
+          AND batch_id = $3::uuid
+          AND processor_id = $4::uuid
+          AND source_doc_type = 'A'
+          AND consumer_doc_type = $5
+          AND consumer_doc_id = $6::uuid
+        ORDER BY source_doc_id
+        FOR UPDATE`,
+      [
+        key.tenantId,
+        key.companyId,
+        key.batchId,
+        key.processorId,
+        key.sourceDocType,
+        key.sourceDocId,
+      ],
+    );
+    for (const row of consumptions.rows) {
+      const directKey: ProcessorHoldingSourceRef = {
+        ...key,
+        sourceDocType: 'A',
+        sourceDocId: row.source_doc_id,
+      };
+      const directSource = await lockHoldingSource(tx, directKey);
+      if (!directSource) {
+        throw new AppError('INTERNAL_ERROR', '加工厂持有消耗对应的来源记录不存在，无法恢复', {
+          batchId: key.batchId,
+          processorId: key.processorId,
+          sourceDocId: row.source_doc_id,
+          consumerDocId: key.sourceDocId,
+        });
+      }
+      const updated = await tx.query(
+        `UPDATE inventory_batch_processor_holding_source
+            SET consumed_qty = consumed_qty - $6::amount
+          WHERE tenant_id = $1
+            AND company_id = $2::uuid
+            AND batch_id = $3::uuid
+            AND processor_id = $4::uuid
+            AND source_doc_type = $5
+            AND source_doc_id = $7::uuid
+            AND consumed_qty >= $6::amount
+          RETURNING 1`,
+        [
+          key.tenantId,
+          key.companyId,
+          key.batchId,
+          key.processorId,
+          'A',
+          row.qty,
+          row.source_doc_id,
+        ],
+      );
+      if (updated.rows.length === 0) {
+        throw new AppError('INTERNAL_ERROR', '加工厂持有已消耗数量不足，无法恢复', {
+          batchId: key.batchId,
+          processorId: key.processorId,
+          sourceDocId: row.source_doc_id,
+          consumerDocId: key.sourceDocId,
+          qty: row.qty,
+        });
+      }
+      await increaseProcessorHolding(tx, {
+        tenantId: key.tenantId,
+        companyId: key.companyId,
+        batchId: key.batchId,
+        processorId: key.processorId,
+        qty: row.qty,
+      });
+      await tx.query(
+        `DELETE FROM inventory_batch_processor_holding_consumption
+          WHERE tenant_id = $1
+            AND company_id = $2::uuid
+            AND batch_id = $3::uuid
+            AND processor_id = $4::uuid
+            AND source_doc_type = 'A'
+            AND source_doc_id = $5::uuid
+            AND consumer_doc_type = $6
+            AND consumer_doc_id = $7::uuid`,
+        [
+          key.tenantId,
+          key.companyId,
+          key.batchId,
+          key.processorId,
+          row.source_doc_id,
+          key.sourceDocType,
+          key.sourceDocId,
+        ],
+      );
+      restored = true;
+    }
+  }
+  if (restored) {
+    await syncLegacyProcessorHolder(tx, {
+      tenantId: key.tenantId,
+      companyId: key.companyId,
+      batchId: key.batchId,
+    });
+  }
+}
+
+/**
+ * 到厂后改单：按新加工单的材料批次/加工厂，核对本单的实际持有。
+ *   - 不再使用的旧批次：释放本单全部持有，不留给别的单；
+ *   - 数量调小：仅释放多出的本单持有；
+ *   - 换加工厂：本单仍持有的部分迁移到新厂，旧厂归零；
+ *   - 新加的批次尚无到厂持有，等实际发料才记。
+ */
+export async function reconcileOrderProcessorHolding(
+  tx: SqlClient,
+  command: {
+    readonly tenantId: string;
+    readonly companyId: string;
+    readonly sourceDocId: string;
+    readonly processorId: string;
+    readonly lines: readonly { readonly batchId: string; readonly qty: string }[];
+  },
+): Promise<void> {
+  assertUuid(command.sourceDocId, 'sourceDocId');
+  assertUuid(command.processorId, 'processorId');
+  const desired = new Map<string, string>();
+  for (const line of command.lines) {
+    assertUuid(line.batchId, 'batchId');
+    const existing = desired.get(line.batchId);
+    desired.set(
+      line.batchId,
+      existing === undefined ? line.qty : addDecimalText(existing, line.qty),
+    );
+  }
+  const rows = await tx.query<{
+    batch_id: string;
+    processor_id: string;
+    qty: string;
+    consumed_qty: string;
+    held_qty: string;
+  }>(
+    `SELECT batch_id::text AS batch_id,
+            processor_id::text AS processor_id,
+            trim_scale(qty) AS qty,
+            trim_scale(consumed_qty) AS consumed_qty,
+            trim_scale(qty - consumed_qty) AS held_qty
+       FROM inventory_batch_processor_holding_source
+      WHERE tenant_id = $1
+        AND company_id = $2::uuid
+        AND source_doc_type = 'B'
+        AND source_doc_id = $3::uuid
+      ORDER BY batch_id, processor_id
+      FOR UPDATE`,
+    [command.tenantId, command.companyId, command.sourceDocId],
+  );
+  const affectedBatches = new Set<string>();
+  const isZero = (value: string) => /^0(?:\.0+)?$/.test(value);
+  for (const row of rows.rows) {
+    const targetQty = desired.get(row.batch_id) ?? '0';
+    const cap = await tx.query<{ keep_qty: string; release_qty: string }>(
+      `SELECT trim_scale(LEAST($1::amount, $2::amount)) AS keep_qty,
+              trim_scale(GREATEST($1::amount - $2::amount, 0::amount)) AS release_qty`,
+      [row.held_qty, targetQty],
+    );
+    const keepQty = String(cap.rows[0]?.keep_qty ?? '0');
+    const releaseQty = String(cap.rows[0]?.release_qty ?? '0');
+    const oldProcessor = row.processor_id;
+    let remainingHeld = row.held_qty;
+
+    if (!isZero(releaseQty)) {
+      await decreaseProcessorHoldingExact(tx, {
+        tenantId: command.tenantId,
+        companyId: command.companyId,
+        batchId: row.batch_id,
+        processorId: oldProcessor,
+        qty: releaseQty,
+      });
+      const updated = await tx.query<{ qty: string; consumed_qty: string }>(
+        `UPDATE inventory_batch_processor_holding_source
+            SET qty = qty - $6::amount
+          WHERE tenant_id = $1
+            AND company_id = $2::uuid
+            AND batch_id = $3::uuid
+            AND processor_id = $4::uuid
+            AND source_doc_type = 'B'
+            AND source_doc_id = $5::uuid
+          RETURNING trim_scale(qty) AS qty, trim_scale(consumed_qty) AS consumed_qty`,
+        [
+          command.tenantId,
+          command.companyId,
+          row.batch_id,
+          oldProcessor,
+          command.sourceDocId,
+          releaseQty,
+        ],
+      );
+      const next = updated.rows[0];
+      if (next && isZero(next.qty) && isZero(next.consumed_qty)) {
+        await tx.query(
+          `DELETE FROM inventory_batch_processor_holding_source
+            WHERE tenant_id = $1
+              AND company_id = $2::uuid
+              AND batch_id = $3::uuid
+              AND processor_id = $4::uuid
+              AND source_doc_type = 'B'
+              AND source_doc_id = $5::uuid`,
+          [
+            command.tenantId,
+            command.companyId,
+            row.batch_id,
+            oldProcessor,
+            command.sourceDocId,
+          ],
+        );
+      }
+      remainingHeld = keepQty;
+      affectedBatches.add(row.batch_id);
+    }
+
+    if (!isZero(remainingHeld) && oldProcessor !== command.processorId) {
+      await increaseProcessorHolding(tx, {
+        tenantId: command.tenantId,
+        companyId: command.companyId,
+        batchId: row.batch_id,
+        processorId: command.processorId,
+        qty: remainingHeld,
+      });
+      await tx.query(
+        `UPDATE inventory_batch_processor_holding_source
+            SET processor_id = $6::uuid
+          WHERE tenant_id = $1
+            AND company_id = $2::uuid
+            AND batch_id = $3::uuid
+            AND processor_id = $4::uuid
+            AND source_doc_type = 'B'
+            AND source_doc_id = $5::uuid`,
+        [
+          command.tenantId,
+          command.companyId,
+          row.batch_id,
+          oldProcessor,
+          command.sourceDocId,
+          command.processorId,
+        ],
+      );
+      await decreaseProcessorHoldingExact(tx, {
+        tenantId: command.tenantId,
+        companyId: command.companyId,
+        batchId: row.batch_id,
+        processorId: oldProcessor,
+        qty: remainingHeld,
+      });
+      affectedBatches.add(row.batch_id);
+    }
+  }
+  for (const batchId of affectedBatches) {
+    await syncLegacyProcessorHolder(tx, {
+      tenantId: command.tenantId,
+      companyId: command.companyId,
+      batchId,
+    });
+  }
+}
+
+/** 取消未完成加工单：释放本单全部实际持有，避免遗留到厂残持。 */
+export async function releaseOrderProcessorHolding(
+  tx: SqlClient,
+  command: {
+    readonly tenantId: string;
+    readonly companyId: string;
+    readonly sourceDocId: string;
+  },
+): Promise<void> {
+  assertUuid(command.sourceDocId, 'sourceDocId');
+  const rows = await tx.query<{
+    batch_id: string;
+    processor_id: string;
+    qty: string;
+    consumed_qty: string;
+    held_qty: string;
+  }>(
+    `SELECT batch_id::text AS batch_id,
+            processor_id::text AS processor_id,
+            trim_scale(qty) AS qty,
+            trim_scale(consumed_qty) AS consumed_qty,
+            trim_scale(qty - consumed_qty) AS held_qty
+       FROM inventory_batch_processor_holding_source
+      WHERE tenant_id = $1
+        AND company_id = $2::uuid
+        AND source_doc_type = 'B'
+        AND source_doc_id = $3::uuid
+      ORDER BY batch_id, processor_id
+      FOR UPDATE`,
+    [command.tenantId, command.companyId, command.sourceDocId],
+  );
+  const isZero = (value: string) => /^0(?:\.0+)?$/.test(value);
+  const affectedBatches = new Set<string>();
+  for (const row of rows.rows) {
+    if (isZero(row.held_qty)) continue;
+    await decreaseProcessorHoldingExact(tx, {
+      tenantId: command.tenantId,
+      companyId: command.companyId,
+      batchId: row.batch_id,
+      processorId: row.processor_id,
+      qty: row.held_qty,
+    });
+    if (isZero(row.consumed_qty)) {
+      await tx.query(
+        `DELETE FROM inventory_batch_processor_holding_source
+          WHERE tenant_id = $1
+            AND company_id = $2::uuid
+            AND batch_id = $3::uuid
+            AND processor_id = $4::uuid
+            AND source_doc_type = 'B'
+            AND source_doc_id = $5::uuid`,
+        [
+          command.tenantId,
+          command.companyId,
+          row.batch_id,
+          row.processor_id,
+          command.sourceDocId,
+        ],
+      );
+    } else {
+      await tx.query(
+        `UPDATE inventory_batch_processor_holding_source
+            SET qty = qty - $6::amount
+          WHERE tenant_id = $1
+            AND company_id = $2::uuid
+            AND batch_id = $3::uuid
+            AND processor_id = $4::uuid
+            AND source_doc_type = 'B'
+            AND source_doc_id = $5::uuid`,
+        [
+          command.tenantId,
+          command.companyId,
+          row.batch_id,
+          row.processor_id,
+          command.sourceDocId,
+          row.held_qty,
+        ],
+      );
+    }
+    affectedBatches.add(row.batch_id);
+  }
+  for (const batchId of affectedBatches) {
+    await syncLegacyProcessorHolder(tx, {
+      tenantId: command.tenantId,
+      companyId: command.companyId,
+      batchId,
+    });
+  }
+}
+
+/**
+ * 同步旧单列 held_by_processor_id：唯一正持有者写入，多持有者或全为 0 清空。
+ * 没有持有明细的历史批次：给了 fallback 按 fallback 处理；没给则保持原值，不猜归属。
+ */
+async function syncLegacyProcessorHolder(
+  tx: SqlClient,
+  input: {
+    readonly tenantId: string;
+    readonly companyId: string;
+    readonly batchId: string;
+    readonly fallback?: string | null;
+  },
+): Promise<void> {
+  const holdings = await tx.query<{
+    total: number;
+    positive: number;
+    processor_id: string | null;
+  }>(
+    `SELECT count(*)::int AS total,
+            count(*) FILTER (WHERE qty > 0::amount)::int AS positive,
+            min(processor_id::text) FILTER (WHERE qty > 0::amount) AS processor_id
+       FROM inventory_batch_processor_holding
+      WHERE tenant_id = $1
+        AND company_id = $2::uuid
+        AND batch_id = $3::uuid`,
+    [input.tenantId, input.companyId, input.batchId],
+  );
+  const stats = holdings.rows[0];
+  let holder: string | null;
+  if (stats && stats.total > 0) {
+    holder = stats.positive === 1 ? stats.processor_id : null;
+  } else if (input.fallback !== undefined) {
+    holder = input.fallback;
+  } else {
+    return;
+  }
+  await tx.query(
+    `UPDATE inventory_batch
+        SET held_by_processor_id = $4::uuid
+      WHERE id = $1::uuid
+        AND tenant_id = $2
+        AND company_id = $3::uuid`,
+    [input.batchId, input.tenantId, input.companyId, holder],
+  );
+}
+
 /**
  * 新建在途批次：先按普通入库批次落 inbound_qty + 正流水，再把同一批货
  * 全量计入 in_transit_qty。两步在同一事务，失败整体回滚。
@@ -855,6 +1756,17 @@ export async function createTransitBatch(
       batchId: created.batchId,
     });
   }
+  if (command.heldByProcessorId) {
+    await addProcessorHoldingForSource(tx, {
+      tenantId: command.tenantId,
+      companyId: command.companyId,
+      batchId: created.batchId,
+      processorId: command.heldByProcessorId,
+      sourceDocType: command.sourceDocType,
+      sourceDocId: command.sourceDocId,
+      qty: command.qty,
+    });
+  }
   return { ...created, availableQty: String(row.available_qty) };
 }
 
@@ -869,6 +1781,7 @@ async function lockTransitBatches(
             batch_no,
             trim_scale(inbound_qty) AS inbound_qty,
             trim_scale(in_transit_qty) AS in_transit_qty,
+            trim_scale(outbound_transit_qty) AS outbound_transit_qty,
             trim_scale(pending_execution_qty) AS pending_execution_qty,
             held_by_processor_id::text AS held_by_processor_id
        FROM inventory_batch
@@ -924,6 +1837,20 @@ function addDecimalText(left: string, right: string): string {
   return fraction.length === 0 ? String(whole) : `${whole}.${fraction}`;
 }
 
+function subtractDecimalText(left: string, right: string): string {
+  const scale = 1_000_000n;
+  const toMicro = (value: string): bigint => {
+    const [whole, fraction = ''] = value.split('.');
+    return BigInt(whole ?? '0') * scale + BigInt(fraction.padEnd(6, '0').slice(0, 6));
+  };
+  const diff = toMicro(left) - toMicro(right);
+  const sign = diff < 0n ? '-' : '';
+  const abs = diff < 0n ? -diff : diff;
+  const whole = abs / scale;
+  const fraction = (abs % scale).toString().padStart(6, '0').replace(/0+$/, '');
+  return fraction.length === 0 ? `${sign}${whole}` : `${sign}${whole}.${fraction}`;
+}
+
 /** 到货确认：在途量清零，可用量按生成列自然上升；占用关系保留。 */
 export async function receiveTransit(
   tx: SqlClient,
@@ -949,6 +1876,7 @@ export async function receiveTransit(
     await tx.query(
       `UPDATE inventory_batch
           SET in_transit_qty = in_transit_qty - $1::amount,
+              outbound_transit_qty = LEAST(outbound_transit_qty, in_transit_qty - $1::amount),
               version = version + 1
         WHERE id = $2::uuid
           AND tenant_id = $3
@@ -972,6 +1900,76 @@ export async function movePendingToTransit(
   );
   const quantities = aggregateTransitLines(command);
   const rows = await lockTransitBatches(tx, command, quantities);
+  // 同一张 B 单同一批次只要还有实际到厂持有，再次发料就是重复发同一份料：
+  // 在写任何数量/持有/流水前整体拒绝，不累加、不产生半截副作用。
+  if (command.heldByProcessorId && command.sourceDocType === 'B') {
+    for (const batchId of quantities.keys()) {
+      const existing = await tx.query<{
+        processor_id: string;
+        held_qty: string;
+      }>(
+        `SELECT processor_id::text AS processor_id,
+                trim_scale(qty - consumed_qty) AS held_qty
+           FROM inventory_batch_processor_holding_source
+          WHERE tenant_id = $1
+            AND company_id = $2::uuid
+            AND batch_id = $3::uuid
+            AND source_doc_type = 'B'
+            AND source_doc_id = $4::uuid
+            AND qty > consumed_qty
+          ORDER BY processor_id
+          FOR UPDATE`,
+        [command.tenantId, command.companyId, batchId, command.sourceDocId],
+      );
+      if (existing.rows.length > 0) {
+        throw new AppError(
+          'STATE_CONFLICT',
+          '该加工单的材料已到厂，不能重复发料',
+          {
+            reason: 'MATERIALS_ALREADY_AT_PROCESSOR',
+            batchId,
+            processorId: command.heldByProcessorId,
+            sourceDocId: command.sourceDocId,
+            holdingQty: existing.rows[0]?.held_qty,
+            heldProcessors: existing.rows.map((row) => row.processor_id),
+          },
+        );
+      }
+      const current = rows.get(batchId)!;
+      const held = await tx.query<{ held_qty: string }>(
+        `SELECT trim_scale(COALESCE(SUM(qty), 0)) AS held_qty
+           FROM inventory_batch_processor_holding
+          WHERE tenant_id = $1
+            AND company_id = $2::uuid
+            AND batch_id = $3::uuid`,
+        [command.tenantId, command.companyId, batchId],
+      );
+      const capacity = await tx.query<{ holding_qty: string; allowed: boolean }>(
+        `SELECT $1::amount + $2::amount <= $3::amount AS allowed,
+                trim_scale($1::amount) AS holding_qty`,
+        [
+          String(held.rows[0]?.held_qty ?? '0'),
+          quantities.get(batchId)!,
+          String(current.inbound_qty),
+        ],
+      );
+      if (!capacity.rows[0]?.allowed) {
+        throw new AppError(
+          'STATE_CONFLICT',
+          '该批次可发数量已被加工厂持有，不能重复记为新发料',
+          {
+            reason: 'MATERIALS_ALREADY_AT_PROCESSOR',
+            batchId,
+            processorId: command.heldByProcessorId,
+            sourceDocId: command.sourceDocId,
+            holdingQty: String(capacity.rows[0]?.holding_qty ?? '0'),
+            inboundQty: String(current.inbound_qty),
+            requestedQty: quantities.get(batchId)!,
+          },
+        );
+      }
+    }
+  }
   for (const [batchId, qty] of quantities) {
     const current = rows.get(batchId)!;
     const enough = await tx.query<{ enough: boolean }>(
@@ -991,20 +1989,32 @@ export async function movePendingToTransit(
       `UPDATE inventory_batch
           SET pending_execution_qty = pending_execution_qty - $1::amount,
               in_transit_qty = in_transit_qty + $1::amount,
-              held_by_processor_id = $2::uuid,
+              outbound_transit_qty = outbound_transit_qty + $1::amount,
               version = version + 1
-        WHERE id = $3::uuid
-          AND tenant_id = $4
-          AND company_id = $5::uuid
+        WHERE id = $2::uuid
+          AND tenant_id = $3
+          AND company_id = $4::uuid
           AND pending_execution_qty >= $1::amount`,
-      [
-        qty,
-        command.heldByProcessorId ?? null,
-        batchId,
-        command.tenantId,
-        command.companyId,
-      ],
+      [qty, batchId, command.tenantId, command.companyId],
     );
+    if (command.heldByProcessorId) {
+      await addProcessorHoldingForSource(tx, {
+        tenantId: command.tenantId,
+        companyId: command.companyId,
+        batchId,
+        processorId: command.heldByProcessorId,
+        sourceDocType: command.sourceDocType,
+        sourceDocId: command.sourceDocId,
+        qty,
+      });
+    } else {
+      await syncLegacyProcessorHolder(tx, {
+        tenantId: command.tenantId,
+        companyId: command.companyId,
+        batchId,
+        fallback: null,
+      });
+    }
   }
 }
 
@@ -1023,9 +2033,10 @@ export async function moveTransitToPending(
   const rows = await lockTransitBatches(tx, command, quantities);
   for (const [batchId, qty] of quantities) {
     const current = rows.get(batchId)!;
-    const enough = await tx.query<{ enough: boolean }>(
-      `SELECT $1::amount <= $2::amount AS enough`,
-      [qty, current.in_transit_qty],
+    const enough = await tx.query<{ enough: boolean; outbound_enough: boolean }>(
+      `SELECT $1::amount <= $2::amount AS enough,
+              $1::amount <= $3::amount AS outbound_enough`,
+      [qty, current.in_transit_qty, current.outbound_transit_qty],
     );
     if (!enough.rows[0]?.enough) {
       throw new AppError('VERSION_CONFLICT', '库存批次在途量不足，无法转回待执行占用', {
@@ -1036,24 +2047,48 @@ export async function moveTransitToPending(
         inTransitQty: String(current.in_transit_qty),
       });
     }
+    if (!enough.rows[0]?.outbound_enough) {
+      throw new AppError('VERSION_CONFLICT', '库存批次可回退的发出占用量不足', {
+        reason: 'insufficient_outbound_transit_qty',
+        batchId,
+        batchNo: current.batch_no,
+        requestedQty: qty,
+        inTransitQty: String(current.in_transit_qty),
+        outboundTransitQty: String(current.outbound_transit_qty),
+      });
+    }
     await tx.query(
       `UPDATE inventory_batch
           SET in_transit_qty = in_transit_qty - $1::amount,
+              outbound_transit_qty = outbound_transit_qty - $1::amount,
               pending_execution_qty = pending_execution_qty + $1::amount,
-              held_by_processor_id = $2::uuid,
               version = version + 1
-        WHERE id = $3::uuid
-          AND tenant_id = $4
-          AND company_id = $5::uuid
-          AND in_transit_qty >= $1::amount`,
-      [
-        qty,
-        command.heldByProcessorId ?? null,
-        batchId,
-        command.tenantId,
-        command.companyId,
-      ],
+        WHERE id = $2::uuid
+          AND tenant_id = $3
+          AND company_id = $4::uuid
+          AND in_transit_qty >= $1::amount
+          AND outbound_transit_qty >= $1::amount`,
+      [qty, batchId, command.tenantId, command.companyId],
     );
+    if (command.releaseProcessorHolding && command.heldByProcessorId) {
+      await releaseProcessorHoldingForSource(tx, {
+        tenantId: command.tenantId,
+        companyId: command.companyId,
+        batchId,
+        processorId: command.heldByProcessorId,
+        sourceDocType: command.sourceDocType,
+        sourceDocId: command.sourceDocId,
+        qty,
+      });
+    }
+    await syncLegacyProcessorHolder(tx, {
+      tenantId: command.tenantId,
+      companyId: command.companyId,
+      batchId,
+      fallback: command.releaseProcessorHolding
+        ? null
+        : (command.heldByProcessorId ?? null),
+    });
   }
 }
 
@@ -1094,6 +2129,7 @@ export async function revokeTransitBatch(
       `UPDATE inventory_batch
           SET inbound_qty = inbound_qty - $1::amount,
               in_transit_qty = in_transit_qty - $1::amount,
+              outbound_transit_qty = LEAST(outbound_transit_qty, in_transit_qty - $1::amount),
               held_by_processor_id = NULL,
               version = version + 1
         WHERE id = $2::uuid
@@ -1101,6 +2137,13 @@ export async function revokeTransitBatch(
           AND company_id = $4::uuid
           AND in_transit_qty >= $1::amount`,
       [qty, batchId, command.tenantId, command.companyId],
+    );
+    await tx.query(
+      `DELETE FROM inventory_batch_processor_holding
+        WHERE tenant_id = $1
+          AND company_id = $2::uuid
+          AND batch_id = $3::uuid`,
+      [command.tenantId, command.companyId, batchId],
     );
     await tx.query(
       `INSERT INTO inventory_flow
@@ -1133,6 +2176,7 @@ async function transitBatchesBySource(
             b.batch_no,
             trim_scale(b.inbound_qty) AS inbound_qty,
             trim_scale(b.in_transit_qty) AS in_transit_qty,
+            trim_scale(b.outbound_transit_qty) AS outbound_transit_qty,
             trim_scale(b.pending_execution_qty) AS pending_execution_qty,
             b.held_by_processor_id::text AS held_by_processor_id
        FROM inventory_batch b
@@ -1206,6 +2250,7 @@ export async function revokeTransitBySource(
       `UPDATE inventory_batch
           SET inbound_qty = inbound_qty - $1::amount,
               in_transit_qty = in_transit_qty - $1::amount,
+              outbound_transit_qty = LEAST(outbound_transit_qty, in_transit_qty - $1::amount),
               held_by_processor_id = NULL,
               version = version + 1
         WHERE id = $2::uuid
@@ -1213,6 +2258,13 @@ export async function revokeTransitBySource(
           AND company_id = $4::uuid
           AND in_transit_qty >= $1::amount`,
       [qty, batch.id, command.tenantId, command.companyId],
+    );
+    await tx.query(
+      `DELETE FROM inventory_batch_processor_holding
+        WHERE tenant_id = $1
+          AND company_id = $2::uuid
+          AND batch_id = $3::uuid`,
+      [command.tenantId, command.companyId, batch.id],
     );
     await tx.query(
       `INSERT INTO inventory_flow
@@ -1267,6 +2319,25 @@ export async function applyStockAdjustment(
       batchId: input.batchId,
       field: 'custodianId',
     });
+  }
+  if (input.expectedAvailableQty !== undefined) {
+    const compared = await tx.query<{ matches: boolean }>(
+      `SELECT $1::amount = $2::amount AS matches`,
+      [String(current.available_qty), input.expectedAvailableQty],
+    );
+    if (!compared.rows[0]?.matches) {
+      throw new AppError(
+        'VERSION_CONFLICT',
+        `盘点账面可用量已变化（账面 ${input.expectedAvailableQty}，当前 ${String(current.available_qty)}），请刷新后重新盘点（批次 ${current.batch_no}）`,
+        {
+          reason: 'STOCKTAKE_BOOK_QTY_CHANGED',
+          batchId: input.batchId,
+          batchNo: current.batch_no,
+          bookQty: input.expectedAvailableQty,
+          currentAvailableQty: String(current.available_qty),
+        },
+      );
+    }
   }
 
   const guard = await tx.query<GuardRow>(
@@ -1327,6 +2398,39 @@ export async function applyStockAdjustment(
       batchId: input.batchId,
       field: 'custodianId',
     });
+  }
+
+  if (input.processorId !== undefined) {
+    assertUuid(input.processorId, 'processorId');
+    if (input.sourceDocType !== 'A' && input.sourceDocType !== 'B') {
+      throw new AppError('INTERNAL_ERROR', '加工厂持有调整必须带 A/B 来源单据', {
+        sourceDocType: input.sourceDocType,
+      });
+    }
+    const deltaInfo = await tx.query<{ negative: boolean; abs_qty: string }>(
+      `SELECT ($1::amount < 0) AS negative,
+              trim_scale(ABS($1::amount)) AS abs_qty`,
+      [input.delta],
+    );
+    const info = deltaInfo.rows[0];
+    const key: ProcessorHoldingSourceRef = {
+      tenantId: input.tenantId,
+      companyId: input.companyId,
+      batchId: input.batchId,
+      processorId: input.processorId,
+      sourceDocType: input.sourceDocType,
+      sourceDocId: input.sourceDocId,
+    };
+    if (info?.negative) {
+      await consumeProcessorHoldingForSource(
+        tx,
+        key,
+        info.abs_qty,
+        String(current.available_qty),
+      );
+    } else {
+      await restoreConsumedHoldingForSource(tx, key);
+    }
   }
 
   // 流水只追加（D47）；delta 与盘点单 diffQty 一致，来源指向盘点单。
