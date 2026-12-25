@@ -2,9 +2,11 @@ import type { Position } from '@qingdan/contracts';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../../api/client';
 import { createQueryClient } from '../../api/query';
 import { authKeys } from '../auth/auth-api';
 import { DOMAIN_WORDS, ACTION_WORDS } from '../employees/domain-words';
+import * as permissionsPageModule from './PermissionsPage';
 import { PermissionsPage, writableActionsFromSelection } from './PermissionsPage';
 
 /**
@@ -123,5 +125,64 @@ describe('权限设置页 v3.0 矩阵（#434）', () => {
     const html = render(['read', 'update'], [POSITION]);
     expect(html).toContain('cell yes');
     expect(html).toContain('cell no');
+  });
+});
+
+describe('岗位保存错误提示（区分来源校验、真实缺权限、未知拒绝，保留冲突）', () => {
+  type ErrorDescriber = (error: unknown, fallback: string) => string;
+  const describeError = (permissionsPageModule as unknown as { describeError?: ErrorDescriber })
+    .describeError;
+
+  const describeSaveError = (error: unknown, fallback = '岗位「岗位甲」保存失败'): string => {
+    expect(typeof describeError).toBe('function');
+    return describeError!(error, fallback);
+  };
+  const apiError = (status: number, code: string, message: string) =>
+    new ApiError({ status, code, message });
+
+  it.each([
+    'Cookie 认证的非安全请求必须携带同源 Origin 或 Referer',
+    'Cookie 认证的非安全请求来源与本站不同源',
+  ])('两种来源拒绝（%s）给统一可操作提示，不误报缺权限也不回显原文', (message) => {
+    const text = describeSaveError(apiError(403, 'FORBIDDEN', message));
+    expect(text).toContain('岗位「岗位甲」保存失败');
+    expect(text).toContain('请求来源未通过校验');
+    expect(text).toContain('使用正式 HTTPS 入口');
+    expect(text).toContain('联系维护人员');
+    expect(text).not.toContain(message);
+    expect(text).not.toContain('permission.update');
+    expect(text).not.toContain('缺少权限设置权限');
+    expect(text).not.toContain('老板');
+    expect(text).not.toMatch(/https?:\/\//);
+    expect(text).not.toMatch(/1[0-9]{10}/);
+    expect(text).not.toMatch(/token|password|secret/i);
+  });
+
+  it('仅明确缺少 permission.update 才提示缺权限', () => {
+    const text = describeSaveError(apiError(403, 'FORBIDDEN', '缺少 permission.update 权限'));
+    expect(text).toContain('缺少权限设置权限（permission.update）');
+    expect(text).toContain('老板');
+    expect(text).not.toContain('请求来源未通过校验');
+  });
+
+  it('未知 403 给中性提示，不武断说缺权限或要求找老板', () => {
+    const text = describeSaveError(apiError(403, 'FORBIDDEN', '未知的内部拒绝'));
+    expect(text).toContain('403');
+    expect(text).toContain('重试');
+    expect(text).toContain('联系维护人员');
+    expect(text).not.toContain('老板');
+    expect(text).not.toContain('permission.update');
+    expect(text).not.toContain('缺少权限');
+    expect(text).not.toContain('请求来源未通过校验');
+    expect(text).not.toContain('未知的内部拒绝');
+  });
+
+  it('保留版本冲突与既有错误口径', () => {
+    expect(describeSaveError(apiError(409, 'VERSION_CONFLICT', '版本冲突'))).toContain(
+      '版本冲突（别人已先改过）',
+    );
+    expect(describeSaveError(apiError(428, 'PRECONDITION_REQUIRED', '缺版本头'))).toContain(
+      '缺少 If-Match 版本头',
+    );
   });
 });

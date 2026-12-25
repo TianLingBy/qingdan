@@ -11,6 +11,38 @@
  */
 import { ApiError } from '../api/client';
 
+/**
+ * 服务端来源校验拒绝的两条明确消息（`apps/api/src/platform/auth/plugin.ts`）。
+ * 仅这两条 403 FORBIDDEN 归入来源失败；未知 403 不归入。
+ */
+const REQUEST_ORIGIN_REJECTION_MESSAGES: ReadonlySet<string> = new Set([
+  'Cookie 认证的非安全请求必须携带同源 Origin 或 Referer',
+  'Cookie 认证的非安全请求来源与本站不同源',
+]);
+
+/** 来源校验失败的统一可操作提示：不回显任何地址、手机号或凭据。 */
+export const REQUEST_ORIGIN_REJECTION_MESSAGE =
+  '请求来源未通过校验，请使用正式 HTTPS 入口重试；仍失败请联系维护人员。';
+
+export function isRequestOriginRejection(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 403 &&
+    error.code === 'FORBIDDEN' &&
+    REQUEST_ORIGIN_REJECTION_MESSAGES.has(error.message)
+  );
+}
+
+/** 仅服务端明确说明缺少指定 scope 时才判定缺权限。 */
+export function isMissingScopeError(error: unknown, scope: string): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 403 &&
+    error.code === 'FORBIDDEN' &&
+    error.message === `缺少 ${scope} 权限`
+  );
+}
+
 /** 页面数据过期：409 版本冲突，或 428 缺 `If-Match`（两者都意味着「按旧版本写」）。 */
 export function isStaleVersionError(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
@@ -27,6 +59,9 @@ export function isStaleVersionError(error: unknown): boolean {
 export function describeWriteError(error: unknown, fallback = '操作失败，请稍后重试'): string {
   if (!(error instanceof ApiError)) {
     return error instanceof Error && error.message !== '' ? error.message : fallback;
+  }
+  if (isRequestOriginRejection(error)) {
+    return REQUEST_ORIGIN_REJECTION_MESSAGE;
   }
   switch (error.code) {
     case 'VERSION_CONFLICT':

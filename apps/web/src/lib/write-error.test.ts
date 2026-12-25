@@ -54,6 +54,27 @@ describe('describeWriteError', () => {
     );
   });
 
+  it.each([
+    'Cookie 认证的非安全请求必须携带同源 Origin 或 Referer',
+    'Cookie 认证的非安全请求来源与本站不同源',
+  ])('来源校验 403（%s）给统一可操作提示，不回显原文、地址、手机号或凭据', (message) => {
+    const text = describeWriteError(apiError(403, 'FORBIDDEN', message));
+    expect(text).toContain('请求来源未通过校验');
+    expect(text).toContain('使用正式 HTTPS 入口');
+    expect(text).toContain('联系维护人员');
+    expect(text).not.toContain(message);
+    expect(text).not.toContain('老板');
+    expect(text).not.toContain('没有该操作权限');
+    expect(text).not.toMatch(/https?:\/\//);
+    expect(text).not.toMatch(/1[0-9]{10}/);
+    expect(text).not.toMatch(/token|password|secret/i);
+  });
+
+  it('未知 403 不冒充来源校验失败', () => {
+    const text = describeWriteError(apiError(403, 'FORBIDDEN', '未知拒绝'));
+    expect(text).not.toContain('请求来源未通过校验');
+  });
+
   it('非 ApiError 用自身 message，空 message 用兜底文案', () => {
     expect(describeWriteError(new Error('网络中断'))).toBe('网络中断');
     expect(describeWriteError(new Error(''))).toBe('操作失败，请稍后重试');

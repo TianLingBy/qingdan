@@ -1,4 +1,8 @@
 import { ApiError } from '../../api/client';
+import {
+  REQUEST_ORIGIN_REJECTION_MESSAGE,
+  isRequestOriginRejection,
+} from '../../lib/write-error';
 import type {
   CompanyCandidate,
   EmployeeCreatePayload,
@@ -194,6 +198,12 @@ export function describeEmployeeCreateError(error: unknown): EmployeeCreateError
         '该手机号已被其他企业使用，请联系原企业管理员移除后再加入本企业，或更换手机号后重试。';
       return { message, phoneError: message };
     }
+    if (isRequestOriginRejection(error)) {
+      return {
+        message: `${REQUEST_ORIGIN_REJECTION_MESSAGE} 当前填写内容已保留。`,
+        phoneError: null,
+      };
+    }
     if (error.status === 401) {
       return {
         message: '登录已失效（401），请重新登录后再试；当前填写内容已保留。',
@@ -239,6 +249,9 @@ export function describeCandidateLoadError(kind: CandidateKind, error: unknown):
   const label = kind === 'company' ? '公司' : '岗位';
   const permission = kind === 'company' ? 'company.read' : 'permission.read';
   if (error instanceof ApiError) {
+    if (isRequestOriginRejection(error)) {
+      return `${REQUEST_ORIGIN_REJECTION_MESSAGE} 暂时不能提交。`;
+    }
     if (error.status === 403) {
       return `缺少读取${label}候选的权限（${permission}），暂时不能提交。`;
     }
