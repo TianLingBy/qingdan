@@ -1,11 +1,14 @@
 import type {
+  InternalTradeOrderDetail,
   InventoryBatch,
+  InventoryBatchDetail,
   InventoryFlow,
   Stocktake,
 } from '@qingdan/contracts';
-import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../api/client';
 import { createQueryClient } from '../../api/query';
 import {
   displayStocktakeNo,
@@ -16,6 +19,7 @@ import {
 import { ActiveCompanyProvider } from '../../layouts/company-switcher';
 import { isImplementedPage } from '../../router/implemented';
 import { authKeys } from '../auth/auth-api';
+import { internalTradeQueryKeys } from '../internal-trades/internal-trades-api';
 import { reversalsQueryKeys } from '../reversals/reversals-api';
 import {
   flowDeltaText,
@@ -44,6 +48,9 @@ const PRODUCT_ID = '00000000-0000-4000-8000-000000000003';
 const FLOW_ID = '00000000-0000-4000-8000-000000000004';
 const STOCKTAKE_ID = '00000000-0000-4000-8000-000000000005';
 const ALERT_BATCH_ID = BATCH_ID;
+const SOURCE_COMPANY_ID = '00000000-0000-4000-8000-000000000098';
+const SPLIT_ORDER_ID = '00000000-0000-4000-8000-000000000201';
+const SOURCE_BATCH_ID = '00000000-0000-4000-8000-000000000202';
 
 const BATCH: InventoryBatch = {
   id: BATCH_ID,
@@ -123,17 +130,56 @@ const INVENTORY_PAGE_FILTERS = {
   order: 'desc' as const,
 };
 
+function renderWithClient(
+  client: ReturnType<typeof createQueryClient>,
+  page: React.ReactElement,
+) {
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <ActiveCompanyProvider>{page}</ActiveCompanyProvider>
+    </QueryClientProvider>,
+  );
+}
+
 function render(
   page: React.ReactElement,
   seed: (client: ReturnType<typeof createQueryClient>) => void,
 ) {
   const client = createQueryClient();
   seed(client);
-  return renderToStaticMarkup(
-    <QueryClientProvider client={client}>
-      <ActiveCompanyProvider>{page}</ActiveCompanyProvider>
-    </QueryClientProvider>,
-  );
+  return renderWithClient(client, page);
+}
+
+/**
+ * 用真实 QueryClient + QueryObserver 复现「已有成功缓存，刷新失败」：
+ * TanStack Query 会保留旧 data，但 isSuccess=false、isError=true。
+ */
+async function failRefetchKeepingOldData(
+  client: ReturnType<typeof createQueryClient>,
+  queryKey: readonly unknown[],
+  oldData: unknown,
+  error: ApiError,
+) {
+  expect(client.getQueryData(queryKey)).toEqual(oldData);
+  const observer = new QueryObserver<unknown, ApiError>(client, {
+    queryKey,
+    queryFn: async () => {
+      throw error;
+    },
+    retry: false,
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await expect(observer.refetch({ throwOnError: true })).rejects.toBe(error);
+    const result = observer.getCurrentResult();
+    expect(result.isError).toBe(true);
+    expect(result.isSuccess).toBe(false);
+    expect(result.data).toEqual(oldData);
+    expect(client.getQueryState(queryKey)?.status).toBe('error');
+    expect(client.getQueryState(queryKey)?.data).toEqual(oldData);
+  } finally {
+    unsubscribe();
+  }
 }
 
 const ME = {
@@ -147,6 +193,158 @@ const ME = {
     { domain: 'stocktake', actions: ['read', 'create', 'delete', 'approve'] },
   ],
 };
+
+const SPLIT_ME = {
+  ...ME,
+  companyIds: [COMPANY_ID, SOURCE_COMPANY_ID],
+  scope: [
+    ...ME.scope,
+    { domain: 'internal_trade', actions: ['read'] },
+  ],
+};
+
+function batchDetail(
+  overrides: Partial<InventoryBatchDetail> = {},
+): InventoryBatchDetail {
+  return {
+    ...BATCH,
+    productName: '烘焙坚果礼盒',
+    productNo: null,
+    pendingOccupancies: [],
+    splitFromBatchId: SOURCE_BATCH_ID,
+    splitOrderId: SPLIT_ORDER_ID,
+    ...overrides,
+  };
+}
+
+function sourceBatchDetail(
+  overrides: Partial<InventoryBatchDetail> = {},
+): InventoryBatchDetail {
+  return batchDetail({
+    id: SOURCE_BATCH_ID,
+    companyId: SOURCE_COMPANY_ID,
+    batchNo: 'PB-0009-20261110-0009',
+    splitFromBatchId: null,
+    splitOrderId: null,
+    ...overrides,
+  });
+}
+
+function splitOrderDetail(
+  overrides: Partial<InternalTradeOrderDetail> = {},
+): InternalTradeOrderDetail {
+  return {
+    id: SPLIT_ORDER_ID,
+    tenantId: 't1',
+    fromCompanyId: SOURCE_COMPANY_ID,
+    fromCompanyName: '发出公司',
+    toCompanyId: COMPANY_ID,
+    toCompanyName: '接收公司',
+    orderNo: 'N-0001-20261210-0007',
+    status: '已完成',
+    handlerId: 'employee-1',
+    lines: [],
+    internalPrice: '0',
+    inTransitQty: '0',
+    version: 1,
+    createdAt: '2026-12-10T00:00:00.000Z',
+    updatedAt: '2026-12-10T00:00:00.000Z',
+    cancelable: { allowed: false, reason: null },
+    ...overrides,
+  };
+}
+
+function withSearch<T>(search: string, run: () => T): T {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    location: { search },
+  };
+  try {
+    return run();
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
+}
+
+function seedFlows(
+  client: ReturnType<typeof createQueryClient>,
+  companyId: string | undefined = undefined,
+) {
+  client.setQueryData(
+    inventoryQueryKeys.flows({
+      companyId,
+      batchId: BATCH_ID,
+      cursor: null,
+    }),
+    { items: [FLOW], nextCursor: null },
+  );
+}
+
+function seedSplitCaches(
+  client: ReturnType<typeof createQueryClient>,
+  options: {
+    readonly me?: typeof SPLIT_ME | typeof ME;
+    readonly withOrder?: boolean;
+    readonly withSourceBatch?: boolean;
+  } = {},
+) {
+  const {
+    me = SPLIT_ME,
+    withOrder = true,
+    withSourceBatch = true,
+  } = options;
+  client.setQueryData(inventoryQueryKeys.batch(BATCH_ID), batchDetail());
+  if (withOrder) {
+    client.setQueryData(
+      internalTradeQueryKeys.detail(SPLIT_ORDER_ID),
+      splitOrderDetail({ handlerId: me.employeeId }),
+    );
+  }
+  if (withSourceBatch) {
+    client.setQueryData(
+      inventoryQueryKeys.batch(SOURCE_BATCH_ID),
+      sourceBatchDetail(),
+    );
+  }
+}
+
+function seededSplitClient() {
+  const client = createQueryClient();
+  client.setQueryData(authKeys.me, SPLIT_ME);
+  seedFlows(client);
+  seedSplitCaches(client);
+  return client;
+}
+
+function splitViewProps() {
+  return {
+    state: 'filled' as const,
+    rows: [FLOW],
+    batchNoById: new Map([[BATCH_ID, 'P-0001']]),
+    unitByBatchId: new Map([[BATCH_ID, '箱']]),
+    sourceDocNoById: new Map([['E:SALE-0007', 'E-2611-0007']]),
+    employeeLabel: () => '仓管',
+    keyword: '',
+    direction: 'all' as const,
+    filterCounts: { all: 1, in: 0, out: 1 },
+    batchLabel: 'P-0001',
+    canExport: true,
+    pageIndex: 0,
+    hasNext: false,
+    onKeywordChange: () => {},
+    onDirectionChange: () => {},
+    onClearBatchFilter: () => {},
+    onExport: () => {},
+    onPrevious: () => {},
+    onNext: () => {},
+    onClearFilters: () => {},
+    onRetry: () => {},
+  };
+}
 
 /** 在 SSR 前把某个 queryKey 标成失败态，模拟 /inventory/alerts 请求报错（保留空缓存数据，保证乐观结果仍是 error）。 */
 function seedQueryError(
@@ -838,6 +1036,451 @@ describe('库存流水页（#143）', () => {
       ),
     ).rejects.toThrow('分页游标重复');
   });
+});
+
+describe('库存批次拆批来源（#619）', () => {
+  it('元信息行显示真实 N 单号与原批批次号，N 单可直达且不显示裸 UUID', () => {
+    const order = splitOrderDetail();
+    const source = sourceBatchDetail();
+    const html = renderToStaticMarkup(
+      <InventoryFlowsPageView
+        {...splitViewProps()}
+        splitTrace={{
+          orderId: SPLIT_ORDER_ID,
+          orderNo: order.orderNo,
+          fromBatchNo: source.batchNo,
+        }}
+      />,
+    );
+
+    expect(html).toContain('detail-meta');
+    expect(html).toContain('拆批来源：');
+    expect(html).toContain('N-2612-0007');
+    expect(html).toContain('P-0009');
+    expect(html).toContain(`href="/internal-trades?id=${SPLIT_ORDER_ID}"`);
+    expect(html).toContain(`title="打开拆批来源 N 单 ${order.orderNo}"`);
+    const withoutHref = html.replace(/href="[^"]*"/g, '');
+    expect(withoutHref).not.toContain(SPLIT_ORDER_ID);
+    expect(withoutHref).not.toContain(SOURCE_BATCH_ID);
+  });
+
+  it('只保留可读部分；没有可读编号时整行不渲染', () => {
+    const order = splitOrderDetail();
+    const source = sourceBatchDetail();
+
+    const orderOnly = renderToStaticMarkup(
+      <InventoryFlowsPageView
+        {...splitViewProps()}
+        splitTrace={{
+          orderId: SPLIT_ORDER_ID,
+          orderNo: order.orderNo,
+          fromBatchNo: null,
+        }}
+      />,
+    );
+    expect(orderOnly).toContain('拆批来源：');
+    expect(orderOnly).toContain('N-2612-0007');
+    expect(orderOnly).toContain(`href="/internal-trades?id=${SPLIT_ORDER_ID}"`);
+    expect(orderOnly).not.toContain('P-0009');
+    expect(orderOnly).not.toContain('detail-dot');
+
+    const batchOnly = renderToStaticMarkup(
+      <InventoryFlowsPageView
+        {...splitViewProps()}
+        splitTrace={{
+          orderId: null,
+          orderNo: null,
+          fromBatchNo: source.batchNo,
+        }}
+      />,
+    );
+    expect(batchOnly).toContain('拆批来源：');
+    expect(batchOnly).toContain('P-0009');
+    expect(batchOnly).not.toContain('/internal-trades?');
+    expect(batchOnly).not.toContain(SPLIT_ORDER_ID);
+
+    const none = renderToStaticMarkup(
+      <InventoryFlowsPageView
+        {...splitViewProps()}
+        splitTrace={{ orderId: null, orderNo: null, fromBatchNo: null }}
+      />,
+    );
+    expect(none).not.toContain('拆批来源');
+    expect(none).not.toContain('detail-meta');
+  });
+
+  it('从批次详情回填拆批来源，主流水保持正常且不露 UUID', () => {
+    const html = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      render(<InventoryFlowsPage />, (client) => {
+        client.setQueryData(authKeys.me, SPLIT_ME);
+        seedFlows(client);
+        seedSplitCaches(client);
+      }),
+    );
+
+    expect(html).toContain('拆批来源：');
+    expect(html).toContain('N-2612-0007');
+    expect(html).toContain('P-0009');
+    expect(html).toContain(`href="/internal-trades?id=${SPLIT_ORDER_ID}"`);
+    expect(html).toContain('−3');
+    expect(html).toContain('批次 P-0001');
+    const withoutHref = html.replace(/href="[^"]*"/g, '');
+    expect(withoutHref).not.toContain(SPLIT_ORDER_ID);
+    expect(withoutHref).not.toContain(SOURCE_BATCH_ID);
+  });
+
+  it('未拆批（双 null）整行不渲染，不显示空占位', () => {
+    const html = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      render(<InventoryFlowsPage />, (client) => {
+        client.setQueryData(authKeys.me, SPLIT_ME);
+        seedFlows(client);
+        client.setQueryData(
+          inventoryQueryKeys.batch(BATCH_ID),
+          batchDetail({ splitFromBatchId: null, splitOrderId: null }),
+        );
+      }),
+    );
+
+    expect(html).not.toContain('拆批来源');
+    expect(html).not.toContain('detail-meta');
+    expect(html).toContain('−3');
+  });
+
+  it('拆批编号只认详情接口，不从前 200 条批次列表兜底', () => {
+    const html = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      render(<InventoryFlowsPage />, (client) => {
+        client.setQueryData(authKeys.me, SPLIT_ME);
+        seedFlows(client);
+        client.setQueryData(
+          inventoryQueryKeys.batches({
+            companyId: undefined,
+            cursor: null,
+            limit: 200,
+          }),
+          {
+            items: [
+              BATCH,
+              sourceBatchDetail({ batchNo: 'PB-0009-20261110-0099' }),
+            ],
+            total: 2,
+            page: null,
+            pageSize: null,
+            nextCursor: null,
+          },
+        );
+        client.setQueryData(inventoryQueryKeys.batch(BATCH_ID), batchDetail());
+      }),
+    );
+
+    expect(html).not.toContain('拆批来源');
+    expect(html).not.toContain('P-0099');
+    expect(html).toContain('−3');
+  });
+
+  it('缺少 inventory_qty.read 时不渲染拆批来源，也不影响流水', () => {
+    const meNoInventory = {
+      ...SPLIT_ME,
+      scope: SPLIT_ME.scope.filter((entry) => entry.domain !== 'inventory_qty'),
+    };
+    const html = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      render(<InventoryFlowsPage />, (client) => {
+        client.setQueryData(authKeys.me, meNoInventory);
+        seedFlows(client);
+        seedSplitCaches(client, { me: meNoInventory });
+      }),
+    );
+
+    expect(html).not.toContain('拆批来源');
+    expect(html).not.toContain('/internal-trades?');
+    expect(html).toContain('−3');
+  });
+
+  it('缺少 internal_trade.read 时保留可读原批，不显示 N 单号或链接', () => {
+    const meNoTrade = {
+      ...SPLIT_ME,
+      scope: SPLIT_ME.scope.filter((entry) => entry.domain !== 'internal_trade'),
+    };
+    const html = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      render(<InventoryFlowsPage />, (client) => {
+        client.setQueryData(authKeys.me, meNoTrade);
+        seedFlows(client);
+        seedSplitCaches(client, { me: meNoTrade });
+      }),
+    );
+
+    expect(html).toContain('拆批来源：');
+    expect(html).toContain('P-0009');
+    expect(html).not.toContain('N-2612-0007');
+    expect(html).not.toContain('/internal-trades?');
+    const withoutHref = html.replace(/href="[^"]*"/g, '');
+    expect(withoutHref).not.toContain(SPLIT_ORDER_ID);
+    expect(withoutHref).not.toContain(SOURCE_BATCH_ID);
+  });
+
+  it('N 单不可读时保留原批；原批不可读时保留 N 单；都不可读则整行隐藏', () => {
+    const orderFailed = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      render(<InventoryFlowsPage />, (client) => {
+        client.setQueryData(authKeys.me, SPLIT_ME);
+        seedFlows(client);
+        seedSplitCaches(client, { withOrder: false });
+        seedQueryError(client, internalTradeQueryKeys.detail(SPLIT_ORDER_ID));
+      }),
+    );
+    expect(orderFailed).toContain('拆批来源：');
+    expect(orderFailed).toContain('P-0009');
+    expect(orderFailed).not.toContain('N-2612-0007');
+    expect(orderFailed).not.toContain('/internal-trades?');
+    expect(orderFailed.replace(/href="[^"]*"/g, '')).not.toContain(SPLIT_ORDER_ID);
+
+    const sourceFailed = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      render(<InventoryFlowsPage />, (client) => {
+        client.setQueryData(authKeys.me, SPLIT_ME);
+        seedFlows(client);
+        seedSplitCaches(client, { withSourceBatch: false });
+        seedQueryError(client, inventoryQueryKeys.batch(SOURCE_BATCH_ID));
+      }),
+    );
+    expect(sourceFailed).toContain('拆批来源：');
+    expect(sourceFailed).toContain('N-2612-0007');
+    expect(sourceFailed).toContain(`href="/internal-trades?id=${SPLIT_ORDER_ID}"`);
+    expect(sourceFailed).not.toContain('P-0009');
+    expect(sourceFailed.replace(/href="[^"]*"/g, '')).not.toContain(SOURCE_BATCH_ID);
+
+    const bothFailed = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      render(<InventoryFlowsPage />, (client) => {
+        client.setQueryData(authKeys.me, SPLIT_ME);
+        seedFlows(client);
+        client.setQueryData(inventoryQueryKeys.batch(BATCH_ID), batchDetail());
+        seedQueryError(client, internalTradeQueryKeys.detail(SPLIT_ORDER_ID));
+        seedQueryError(client, inventoryQueryKeys.batch(SOURCE_BATCH_ID));
+      }),
+    );
+    expect(bothFailed).not.toContain('拆批来源');
+    expect(bothFailed).toContain('−3');
+  });
+
+  it('批次读失败时静默隐藏拆批来源，流水主体保留', () => {
+    const html = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      render(<InventoryFlowsPage />, (client) => {
+        client.setQueryData(authKeys.me, SPLIT_ME);
+        seedFlows(client);
+        seedQueryError(client, inventoryQueryKeys.batch(BATCH_ID));
+      }),
+    );
+
+    expect(html).not.toContain('拆批来源');
+    expect(html).toContain('−3');
+  });
+
+  it('原批跨公司且不在授权公司内时隐藏原批，不借别家权限兜底', () => {
+    const meOnlyReceiving = { ...SPLIT_ME, companyIds: [COMPANY_ID] };
+    const html = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      render(<InventoryFlowsPage />, (client) => {
+        client.setQueryData(authKeys.me, meOnlyReceiving);
+        seedFlows(client);
+        seedSplitCaches(client, { me: meOnlyReceiving });
+      }),
+    );
+
+    expect(html).toContain('拆批来源：');
+    expect(html).toContain('N-2612-0007');
+    expect(html).toContain(`href="/internal-trades?id=${SPLIT_ORDER_ID}"`);
+    expect(html).not.toContain('P-0009');
+    const withoutHref = html.replace(/href="[^"]*"/g, '');
+    expect(withoutHref).not.toContain(SOURCE_BATCH_ID);
+  });
+
+  it('授权含原批公司时，选中接收公司仍显示后端可读的原批批次号', () => {
+    const C2 = '00000000-0000-4000-8000-000000000099';
+    const prevStorage = (globalThis as { sessionStorage?: Storage }).sessionStorage;
+    const store = new Map<string, string>([['qingdan.activeCompanyId', COMPANY_ID]]);
+    (globalThis as { sessionStorage?: unknown }).sessionStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+    try {
+      const html = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+        render(<InventoryFlowsPage />, (client) => {
+          client.setQueryData(authKeys.me, {
+            ...SPLIT_ME,
+            companyIds: [COMPANY_ID, SOURCE_COMPANY_ID, C2],
+          });
+          seedFlows(client, COMPANY_ID);
+          seedSplitCaches(client, {
+            me: { ...SPLIT_ME, companyIds: [COMPANY_ID, SOURCE_COMPANY_ID, C2] },
+          });
+        }),
+      );
+      expect(html).toContain('拆批来源：');
+      expect(html).toContain('N-2612-0007');
+      expect(html).toContain('P-0009');
+    } finally {
+      if (prevStorage === undefined) {
+        delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+      } else {
+        (globalThis as { sessionStorage?: Storage }).sessionStorage = prevStorage;
+      }
+    }
+  });
+
+  it('旧身份的订单缓存、错批/错单响应不串入当前拆批来源', () => {
+    const oldOrderHtml = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      render(<InventoryFlowsPage />, (client) => {
+        client.setQueryData(authKeys.me, SPLIT_ME);
+        seedFlows(client);
+        seedSplitCaches(client, { withOrder: false });
+        client.setQueryData(
+          internalTradeQueryKeys.detail(SPLIT_ORDER_ID),
+          splitOrderDetail({ handlerId: 'employee-other' }),
+        );
+      }),
+    );
+    expect(oldOrderHtml).toContain('拆批来源：');
+    expect(oldOrderHtml).toContain('P-0009');
+    expect(oldOrderHtml).not.toContain('N-2612-0007');
+    expect(oldOrderHtml).not.toContain('/internal-trades?');
+
+    const wrongBatchHtml = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      render(<InventoryFlowsPage />, (client) => {
+        client.setQueryData(authKeys.me, SPLIT_ME);
+        seedFlows(client);
+        seedSplitCaches(client);
+        client.setQueryData(
+          inventoryQueryKeys.batch(BATCH_ID),
+          batchDetail({ id: '00000000-0000-4000-8000-000000000203' }),
+        );
+      }),
+    );
+    expect(wrongBatchHtml).not.toContain('拆批来源');
+
+    const wrongOrderHtml = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      render(<InventoryFlowsPage />, (client) => {
+        client.setQueryData(authKeys.me, SPLIT_ME);
+        seedFlows(client);
+        seedSplitCaches(client);
+        client.setQueryData(
+          internalTradeQueryKeys.detail(SPLIT_ORDER_ID),
+          splitOrderDetail({ id: '00000000-0000-4000-8000-000000000204' }),
+        );
+      }),
+    );
+    expect(wrongOrderHtml).toContain('拆批来源：');
+    expect(wrongOrderHtml).toContain('P-0009');
+    expect(wrongOrderHtml).not.toContain('N-2612-0007');
+    expect(wrongOrderHtml).not.toContain('/internal-trades?');
+  });
+
+  it('选中公司筛选与当前批次不一致时，不串入该批次的拆批来源', () => {
+    const C2 = '00000000-0000-4000-8000-000000000099';
+    const prevStorage = (globalThis as { sessionStorage?: Storage }).sessionStorage;
+    const store = new Map<string, string>([['qingdan.activeCompanyId', C2]]);
+    (globalThis as { sessionStorage?: unknown }).sessionStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+    try {
+      const meAll = { ...SPLIT_ME, companyIds: [COMPANY_ID, SOURCE_COMPANY_ID, C2] };
+      const html = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+        render(<InventoryFlowsPage />, (client) => {
+          client.setQueryData(authKeys.me, meAll);
+          seedFlows(client, C2);
+          seedSplitCaches(client, { me: meAll });
+        }),
+      );
+      expect(html).not.toContain('拆批来源');
+      expect(html).toContain('−3');
+    } finally {
+      if (prevStorage === undefined) {
+        delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+      } else {
+        (globalThis as { sessionStorage?: Storage }).sessionStorage = prevStorage;
+      }
+    }
+  });
+
+  it('已有成功缓存后当前批次详情刷新失败，整行隐藏且主流水正常', async () => {
+    const client = seededSplitClient();
+    await failRefetchKeepingOldData(
+      client,
+      inventoryQueryKeys.batch(BATCH_ID),
+      batchDetail(),
+      new ApiError({
+        code: 'INTERNAL_ERROR',
+        message: '批次刷新失败',
+        status: 500,
+      }),
+    );
+
+    const html = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      renderWithClient(client, <InventoryFlowsPage />),
+    );
+    expect(html).not.toContain('拆批来源');
+    expect(html).not.toContain('detail-meta');
+    expect(html).not.toContain('/internal-trades?');
+    expect(html).not.toContain('N-2612-0007');
+    expect(html).not.toContain('P-0009');
+    expect(html).toContain('−3');
+    expect(html).toContain('批次 P-0001');
+  });
+
+  it('已有成功缓存后 N 单重读 403，不显示旧单号和链接，保留可读原批', async () => {
+    const client = seededSplitClient();
+    await failRefetchKeepingOldData(
+      client,
+      internalTradeQueryKeys.detail(SPLIT_ORDER_ID),
+      splitOrderDetail(),
+      new ApiError({
+        code: 'FORBIDDEN',
+        message: '无权查看 N 单',
+        status: 403,
+      }),
+    );
+
+    const html = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+      renderWithClient(client, <InventoryFlowsPage />),
+    );
+    expect(html).toContain('拆批来源：');
+    expect(html).toContain('P-0009');
+    expect(html).not.toContain('N-2612-0007');
+    expect(html).not.toContain(`href="/internal-trades?id=${SPLIT_ORDER_ID}"`);
+    expect(html.replace(/href="[^"]*"/g, '')).not.toContain(SPLIT_ORDER_ID);
+    expect(html).toContain('−3');
+  });
+
+  it.each([
+    { status: 404, code: 'NOT_FOUND', message: '原批不存在' },
+    { status: 500, code: 'INTERNAL_ERROR', message: '原批读取失败' },
+  ])(
+    '已有成功缓存后原批重读 $status，隐藏旧批号并保留可读 N 单与主流水',
+    async ({ status, code, message }) => {
+      const client = seededSplitClient();
+      await failRefetchKeepingOldData(
+        client,
+        inventoryQueryKeys.batch(SOURCE_BATCH_ID),
+        sourceBatchDetail(),
+        new ApiError({ code, message, status }),
+      );
+
+      const html = withSearch(`?batchId=${BATCH_ID}&batchNo=P-0001`, () =>
+        renderWithClient(client, <InventoryFlowsPage />),
+      );
+      expect(html).toContain('拆批来源：');
+      expect(html).toContain('N-2612-0007');
+      expect(html).toContain(`href="/internal-trades?id=${SPLIT_ORDER_ID}"`);
+      expect(html).not.toContain('P-0009');
+      expect(html).toContain('−3');
+    },
+  );
 });
 
 describe('盘点页（#143）', () => {
