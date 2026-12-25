@@ -48,38 +48,6 @@ jobs:
           hit=""
           for path in "${FROZEN[@]}"; do
             while IFS= read -r file; do
-              # #645：只对 #646 → main 按 26 个逐一核验的路径和候选内容临时放行。
-              if [[ "$PR_NUMBER" == 646 && "$BASE_REF" == main ]]; then
-                case "$file" in
-                  apps/api/migrations/20261225000100_pilot_six_fixes.sql|\
-                  apps/api/migrations/20261225000200_processor_holding_sources.sql|\
-                  apps/api/src/modules/internal-trade/repo.ts|\
-                  apps/api/src/modules/internal-trade/usecases/internal-trade-orders.test.ts|\
-                  apps/api/src/modules/inventory/inventory-http.test.ts|\
-                  apps/api/src/modules/inventory/repo-stocktakes.ts|\
-                  apps/api/src/modules/inventory/repo.ts|\
-                  apps/api/src/modules/inventory/services/ports.ts|\
-                  apps/api/src/modules/inventory/services/processor-holding-source-migration.test.ts|\
-                  apps/api/src/modules/inventory/services/stock-flow-create-batch.test.ts|\
-                  apps/api/src/modules/inventory/services/stock-flow-reservation.test.ts|\
-                  apps/api/src/modules/inventory/services/stock-flow.ts|\
-                  apps/api/src/modules/inventory/usecases/inventory.test.ts|\
-                  apps/api/src/modules/inventory/usecases/stocktakes.test.ts|\
-                  apps/api/src/modules/inventory/usecases/stocktakes.ts|\
-                  apps/api/src/modules/masterdata/masterdata-dedupe-merge.test.ts|\
-                  apps/api/src/modules/masterdata/repo-dedupe.ts|\
-                  apps/api/src/modules/processing/repo.ts|\
-                  apps/api/src/modules/processing/usecases/processing-orders.test.ts|\
-                  apps/api/src/modules/processing/usecases/processing-orders.ts|\
-                  apps/api/src/modules/purchase/usecases/purchase-orders-complete.test.ts|\
-                  apps/api/src/platform/db/schema-guard.ts|\
-                  apps/api/src/platform/services/registry.ts|\
-                  docs/api/openapi.yaml|\
-                  packages/contracts/src/inventory.test.ts|\
-                  packages/contracts/src/inventory.ts)
-                    if git diff --quiet 0bca9a52f168b0674931cae6c2e34cff6a6a9bb4 HEAD -- "$file"; then continue; fi ;;
-                esac
-              fi
               # #600 收尾：仅 #606 → main 的 12 个已批准文件，逐路径比对已审查版本。
               if [[ "$PR_NUMBER" == 606 && "$BASE_REF" == main ]]; then
                 case "$file" in
