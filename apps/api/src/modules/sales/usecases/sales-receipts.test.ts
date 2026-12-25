@@ -13,7 +13,11 @@ import {
   type TestDatabase,
 } from '../../../testing/pglite.js';
 import { inventoryServices } from '../../inventory/services/ports.js';
-import { createSalesOrder } from './sales-orders.js';
+import {
+  cancelSalesOrder,
+  createSalesOrder,
+  getSalesOrder,
+} from './sales-orders.js';
 import {
   createSalesReceipt,
   getSalesReceiptBlock,
@@ -28,11 +32,15 @@ const SALES_SCOPE: ScopeMatrix = [
   { domain: 'sales', actions: ['read', 'create', 'update', 'delete', 'view_price'] },
 ];
 const READ_ONLY_SCOPE: ScopeMatrix = [{ domain: 'sales', actions: ['read', 'view_price'] }];
+const NO_VIEW_PRICE_SCOPE: ScopeMatrix = [
+  { domain: 'sales', actions: ['read', 'create', 'update', 'delete'] },
+];
 
 interface FakeRequestInput {
   readonly principal: Principal;
   readonly params?: Record<string, unknown>;
   readonly body?: unknown;
+  readonly headers?: Record<string, string>;
   readonly auditReason?: string | null;
 }
 
@@ -42,7 +50,7 @@ function makeRequest(input: FakeRequestInput): FastifyRequest {
     params: input.params ?? {},
     query: {},
     body: input.body,
-    headers: {},
+    headers: input.headers ?? {},
     ip: '127.0.0.1',
     auditSource: 'web',
     auditReason: input.auditReason ?? null,
@@ -109,6 +117,7 @@ describe('sales 收款记录用例（PGlite + seed 演示租户）', () => {
     body: unknown,
     overrides: Partial<Principal> = {},
     auditReason: string | null = null,
+    headers: Record<string, string> = {},
   ) {
     const { reply, state } = makeReply();
     return {
@@ -118,6 +127,7 @@ describe('sales 收款记录用例（PGlite + seed 演示租户）', () => {
           principal: principal(overrides),
           params: { id },
           body,
+          headers,
           auditReason,
         }),
         reply,
@@ -252,6 +262,177 @@ describe('sales 收款记录用例（PGlite + seed 演示租户）', () => {
         company_id: DEMO_IDS.companyId,
       },
     ]);
+  });
+
+  it('收款 25 未结清余额不可直接取消；先登记 -25 退款到 0 后可正常取消', async () => {
+    const order = await createOrder();
+    await createSalesReceipt(
+      writeCtx(order.id, {
+        direction: '收款',
+        amount: '25',
+        method: '线下转账',
+        occurredAt: '2026-11-05T02:00:00.000Z',
+        remark: '首款',
+      }).ctx,
+    );
+
+    const detail = await getSalesOrder(readCtx({}, order.id));
+    expect(detail.receiptBalance).toBe('25');
+    expect(detail.cancelable).toEqual({
+      allowed: false,
+      reason: 'has_receipt_balance',
+    });
+
+    const failed = await cancelSalesOrder(
+      writeCtx(order.id, undefined, {}, '余额未清尝试取消', { 'if-match': '"1"' }).ctx,
+    ).catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(AppError);
+    expect(failed).toMatchObject({ code: 'VALIDATION_FAILED' });
+    expect((failed as AppError).message).toBe(
+      '该销售单仍有未结清收款余额，请核对收退款记录、将余额结清至 0 后再取消（系统不自动调账）',
+    );
+    expect((failed as AppError).message).not.toContain('25');
+    expect((failed as AppError).details).toEqual({ reason: 'has_receipt_balance' });
+
+    const persisted = await test.database.query<{
+      status: string;
+      version: number;
+    }>(`SELECT status, version FROM sales_order WHERE id = $1::uuid`, [order.id]);
+    expect(persisted.rows[0]).toEqual({ status: '进行中', version: 1 });
+    const receiptsAfterFail = await getSalesReceiptBlock(readCtx({}, order.id));
+    expect(receiptsAfterFail.receipts.map((row) => row.amount)).toEqual(['25']);
+    expect(receiptsAfterFail.receiptBalance).toBe('25');
+
+    await createSalesReceipt(
+      writeCtx(order.id, {
+        direction: '退款',
+        amount: '-25',
+        method: '原路退款',
+        occurredAt: '2026-11-05T03:00:00.000Z',
+        remark: '取消前退清',
+      }).ctx,
+    );
+    const cleared = await getSalesOrder(readCtx({}, order.id));
+    expect(cleared.receiptBalance).toBe('0');
+    expect(cleared.cancelable).toEqual({ allowed: true, reason: null });
+
+    const cancelled = await cancelSalesOrder(
+      writeCtx(order.id, undefined, {}, '退款为0后取消', { 'if-match': '"1"' }).ctx,
+    );
+    expect(cancelled).toMatchObject({ status: '已取消', version: 2 });
+
+    // 反方向：取消先成功后，再来的收款 / 退款都被已取消状态挡住，不会给已取消单挂余额。
+    await expectAppError(
+      createSalesReceipt(
+        writeCtx(order.id, {
+          direction: '收款',
+          amount: '1',
+          method: '线下转账',
+          occurredAt: '2026-11-05T04:00:00.000Z',
+          remark: '取消后补收款',
+        }).ctx,
+      ),
+      'VALIDATION_FAILED',
+    );
+    await expectAppError(
+      createSalesReceipt(
+        writeCtx(order.id, {
+          direction: '退款',
+          amount: '-1',
+          method: '原路退款',
+          occurredAt: '2026-11-05T05:00:00.000Z',
+          remark: '取消后退款',
+        }).ctx,
+      ),
+      'VALIDATION_FAILED',
+    );
+    const afterCancel = await getSalesReceiptBlock(readCtx({}, order.id));
+    expect(afterCancel.receipts.map((row) => row.amount)).toEqual(['25', '-25']);
+    expect(afterCancel.receiptBalance).toBe('0');
+  });
+
+  it('负余额：取消拒绝只提示核对收退款记录并结清至 0，不诱导继续退款、不自动调账', async () => {
+    const order = await createOrder();
+    await createSalesReceipt(
+      writeCtx(order.id, {
+        direction: '退款',
+        amount: '-25',
+        method: '原路退款',
+        occurredAt: '2026-11-05T02:00:00.000Z',
+        remark: '先形成负余额',
+      }).ctx,
+    );
+
+    const detail = await getSalesOrder(readCtx({}, order.id));
+    expect(detail.receiptBalance).toBe('-25');
+    expect(detail.cancelable).toEqual({
+      allowed: false,
+      reason: 'has_receipt_balance',
+    });
+
+    const failed = await cancelSalesOrder(
+      writeCtx(order.id, undefined, {}, '负余额尝试取消', { 'if-match': '"1"' }).ctx,
+    ).catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(AppError);
+    expect(failed).toMatchObject({ code: 'VALIDATION_FAILED' });
+    expect((failed as AppError).message).toBe(
+      '该销售单仍有未结清收款余额，请核对收退款记录、将余额结清至 0 后再取消（系统不自动调账）',
+    );
+    expect((failed as AppError).message).not.toContain('继续退款');
+    expect((failed as AppError).message).not.toContain('25');
+    expect((failed as AppError).details).toEqual({ reason: 'has_receipt_balance' });
+    const persisted = await test.database.query<{ status: string; version: number }>(
+      `SELECT status, version FROM sales_order WHERE id = $1::uuid`,
+      [order.id],
+    );
+    expect(persisted.rows[0]).toEqual({ status: '进行中', version: 1 });
+
+    await createSalesReceipt(
+      writeCtx(order.id, {
+        direction: '收款',
+        amount: '25',
+        method: '线下转账',
+        occurredAt: '2026-11-05T03:00:00.000Z',
+        remark: '核对后结清至 0',
+      }).ctx,
+    );
+    const cleared = await getSalesOrder(readCtx({}, order.id));
+    expect(cleared.receiptBalance).toBe('0');
+    expect(cleared.cancelable).toEqual({ allowed: true, reason: null });
+    const cancelled = await cancelSalesOrder(
+      writeCtx(order.id, undefined, {}, '余额为0后取消', { 'if-match': '"1"' }).ctx,
+    );
+    expect(cancelled).toMatchObject({ status: '已取消', version: 2 });
+  });
+
+  it('无看价权限：余额拒绝文案与 details 均不含金额，只回原因和操作提示', async () => {
+    const order = await createOrder();
+    await createSalesReceipt(
+      writeCtx(order.id, {
+        direction: '收款',
+        amount: '30',
+        method: '线下转账',
+        occurredAt: '2026-11-05T02:00:00.000Z',
+      }).ctx,
+    );
+
+    const failed = await cancelSalesOrder(
+      writeCtx(
+        order.id,
+        undefined,
+        { scope: NO_VIEW_PRICE_SCOPE },
+        '无看价尝试取消',
+        { 'if-match': '"1"' },
+      ).ctx,
+    ).catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(AppError);
+    expect(failed).toMatchObject({ code: 'VALIDATION_FAILED' });
+    expect((failed as AppError).message).toBe(
+      '该销售单仍有未结清收款余额，请核对收退款记录、将余额结清至 0 后再取消（系统不自动调账）',
+    );
+    expect((failed as AppError).message).not.toContain('30');
+    expect((failed as AppError).details).toEqual({ reason: 'has_receipt_balance' });
+    expect(JSON.stringify((failed as AppError).details)).not.toContain('30');
   });
 
   it('权限 / 公司隔离 / 已取消 / AI / 金额方向均拒绝且不落业务行', async () => {

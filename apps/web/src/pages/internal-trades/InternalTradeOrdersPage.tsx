@@ -12,15 +12,17 @@
  * N 单置为已完成，不可撤销。
  */
 
+import { Button, FormGrid } from '../../ui';
 import type {
   InternalTradeOrder,
   InternalTradeOrderDetail,
   InternalTradeOrderStatus,
+  InternalTradeProductMapping,
   InventoryBatch,
   Product,
 } from '@qingdan/contracts';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { ApiError } from '../../api/client';
 import { BatchPager } from '../../components/ListPager';
 import { StaleConflictNotice } from '../../components/StaleConflictNotice';
@@ -56,13 +58,14 @@ import {
   sumDecimal,
 } from '../../lib/decimal';
 import { authApi, authKeys } from '../auth/auth-api';
-import { extractIssues } from '../masterdata/masterdata-api';
+import { extractIssues, masterdataApi } from '../masterdata/masterdata-api';
 import {
   INTERNAL_TRADE_STATES,
   INTERNAL_TRADE_STATE_HINT,
   INTERNAL_TRADE_STATE_TONE,
   batchLabelOf,
   batchOptionLabel,
+  buildReceiveMappings,
   canEdit,
   dispatchDisabledReason,
   internalPriceGap,
@@ -71,13 +74,17 @@ import {
   lineAmountOf,
   linesTotal,
   productNameOf,
+  productOptionLabel,
   receiveDisabledReason,
+  receiveMappingError,
+  receiveSourceProductIds,
   totalLineQty,
   tradeRouteText,
   updateInputOf,
   validateDraft,
   type InternalTradeLineDraft,
 } from './internal-trades-api';
+import { CandidateControls, useCursorCandidates } from '../reversals/reversals-candidates';
 
 const PAGE_DESCRIPTION = '兄弟公司间调拨与往来，在途批次锁定，签收后转司（D22/D31）。';
 
@@ -151,6 +158,7 @@ interface OrderFormProps {
   readonly editing: InternalTradeOrderDetail | null;
   readonly companies: readonly CompanyOption[];
   readonly products: readonly Product[];
+  readonly productControls?: ReactNode;
   readonly batches: readonly InventoryBatch[];
   readonly batchesError: string | null;
   readonly handlerName: string;
@@ -178,6 +186,7 @@ function OrderForm({
   editing,
   companies,
   products,
+  productControls = null,
   batches,
   batchesError,
   handlerName,
@@ -287,6 +296,7 @@ function OrderForm({
             {formatQty(sumDecimal(lines.map((line) => line.qty)))} 件
           </span>
         </div>
+        {productControls}
 
         {lines.map((line, index) => {
           const rowBatches = batches.filter(
@@ -306,7 +316,7 @@ function OrderForm({
                     <option value="">请选择商品</option>
                     {products.map((product) => (
                       <option key={product.id} value={product.id}>
-                        {product.name}
+                        {productOptionLabel(product)}
                       </option>
                     ))}
                   </select>
@@ -746,13 +756,29 @@ export function InternalTradeOrdersPage() {
   const [detailId, setDetailId] = useState<string | null>(
     detailIdFromLocation,
   );
+  const detailIdRef = useRef<string | null>(detailId);
+  const receivingIdRef = useRef<string | null>(null);
+  const receiveSessionRef = useRef(0);
+  const receiveDraftRef = useRef(0);
+  const createPendingRef = useRef(false);
+  const [createdProducts, setCreatedProducts] = useState<Record<string, Product>>({});
   /** 撤销发货的原因草稿：点「撤销发货」只展开输入区，确认为空时不发请求。 */
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [revokeReason, setRevokeReason] = useState('');
   const [revokeError, setRevokeError] = useState<string | null>(null);
+  /** 到货确认必须先逐一选好接收公司商品；未确认映射前不提交。 */
+  const [receivingId, setReceivingId] = useState<string | null>(null);
+  const [receiveMappings, setReceiveMappings] = useState<Record<string, string>>({});
+  const [receiveError, setReceiveError] = useState<string | null>(null);
+  const [newProductFor, setNewProductFor] = useState<string | null>(null);
+  const [newProductName, setNewProductName] = useState('');
+  const [newProductUnit, setNewProductUnit] = useState('');
+  const [newProductNo, setNewProductNo] = useState('');
 
   const scope = me.data?.scope;
   const can = (action: ScopeAction) => allows(scope, 'internal_trade', action);
+  const canReadProducts = allows(scope, 'product', 'read');
+  const canCreateProduct = allows(scope, 'product', 'create');
   const myCompanyIds = me.data?.companyIds ?? [];
 
   useEffect(() => {
@@ -787,11 +813,108 @@ export function InternalTradeOrdersPage() {
     staleTime: 5 * 60_000,
   });
 
-  const products = useQuery({
-    queryKey: internalTradeQueryKeys.products,
-    queryFn: () => internalTradesApi.listProducts(),
-    staleTime: 5 * 60_000,
+  const listItems = list.data?.items ?? [];
+  const detailData = detail.data ?? null;
+  const receivingCompanyId =
+    receivingId !== null && detailData?.id === receivingId ? detailData.toCompanyId : '';
+
+  const sourceProducts = useCursorCandidates<Product>({
+    scopeKey: `internal-trade-source:${formFrom || 'all'}`,
+    queryKey: ({ keyword, cursor, limit }) => internalTradeQueryKeys.products(formFrom || undefined, { keyword, cursor, limit }),
+    fetchPage: (params) => internalTradesApi.listProducts(formFrom || undefined, params),
+    enabled: canReadProducts,
+    staleTime: 30_000,
   });
+
+  const targetProducts = useCursorCandidates<Product>({
+    scopeKey: `internal-trade-target:${receivingCompanyId}`,
+    queryKey: ({ keyword, cursor, limit }) =>
+      internalTradeQueryKeys.receiveProducts(receivingCompanyId, { keyword, cursor, limit }),
+    fetchPage: (params) => internalTradesApi.listProducts(receivingCompanyId, params),
+    enabled: receivingCompanyId.length > 0 && canReadProducts,
+    staleTime: 30_000,
+  });
+
+  // 明细只回 productId：已加载候选 + 当前引用商品的精确回填，保证第 201 条以后也能正确识别。
+  const referencedProductIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const order of listItems) {
+      for (const line of order.lines) ids.add(line.productId);
+    }
+    if (detailData) {
+      for (const line of detailData.lines) ids.add(line.productId);
+    }
+    for (const line of lines) {
+      if (line.productId) ids.add(line.productId);
+    }
+    return [...ids];
+  }, [list.data, detail.data, lines]);
+
+  const knownProductMap = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const product of sourceProducts.known.values()) map.set(product.id, product);
+    for (const product of targetProducts.known.values()) map.set(product.id, product);
+    for (const product of Object.values(createdProducts)) map.set(product.id, product);
+    return map;
+  }, [sourceProducts.known, targetProducts.known, createdProducts]);
+  const missingProductIds = referencedProductIds.filter((id) => !knownProductMap.has(id));
+  const productDetailQueries = useQueries({
+    queries: missingProductIds.map((id) => ({
+      queryKey: internalTradeQueryKeys.productDetail(id),
+      queryFn: () => internalTradesApi.getProduct(id),
+      enabled: canReadProducts,
+      staleTime: 5 * 60_000,
+      retry: false,
+    })),
+  });
+  const lookupProductMap = new Map(knownProductMap);
+  for (const query of productDetailQueries) {
+    if (query.data) lookupProductMap.set(query.data.id, query.data);
+  }
+  const lookupProducts = [...lookupProductMap.values()];
+
+  const sourceOptionMap = new Map<string, Product>();
+  for (const product of sourceProducts.items) sourceOptionMap.set(product.id, product);
+  for (const product of sourceProducts.knownItems) {
+    if (formFrom && product.companyId !== formFrom) continue;
+    sourceOptionMap.set(product.id, product);
+  }
+  for (const line of lines) {
+    if (!line.productId) continue;
+    const product = lookupProductMap.get(line.productId);
+    if (product && (!formFrom || product.companyId === formFrom)) {
+      sourceOptionMap.set(product.id, product);
+    }
+  }
+  const sourceOptionProducts = [...sourceOptionMap.values()];
+
+  const targetValidationMap = new Map<string, Product>();
+  for (const product of targetProducts.knownItems) {
+    if (!receivingCompanyId || product.companyId === receivingCompanyId) {
+      targetValidationMap.set(product.id, product);
+    }
+  }
+  for (const product of Object.values(createdProducts)) {
+    if (!receivingCompanyId || product.companyId === receivingCompanyId) {
+      targetValidationMap.set(product.id, product);
+    }
+  }
+  const targetValidationProducts = [...targetValidationMap.values()];
+  const targetOptionsFor = (sourceProductId: string): Product[] => {
+    const selectedId = receiveMappings[sourceProductId] ?? '';
+    const map = new Map<string, Product>();
+    for (const product of targetProducts.optionsFor(selectedId)) {
+      if (!receivingCompanyId || product.companyId === receivingCompanyId) {
+        map.set(product.id, product);
+      }
+    }
+    for (const product of Object.values(createdProducts)) {
+      if (!receivingCompanyId || product.companyId === receivingCompanyId) {
+        map.set(product.id, product);
+      }
+    }
+    return [...map.values()];
+  };
 
   // 批次只取**发出公司**的：跨公司的批次不该出现在下拉里（D22）。
   const batches = useQuery({
@@ -845,7 +968,7 @@ export function InternalTradeOrdersPage() {
     onSuccess: async (order) => {
       await queryClient.invalidateQueries({ queryKey: ['internal-trades'] });
       resetForm();
-      setDetailId(order.id);
+      selectDetail(order.id);
     },
     /**
      * 版本冲突（别人先改过）：保留草稿并把最新详情摆到用户面前，**不自动把
@@ -890,25 +1013,88 @@ export function InternalTradeOrdersPage() {
   });
 
   const receiveOrder = useMutation({
-    mutationFn: (order: InternalTradeOrderDetail) =>
-      internalTradesApi.receive(order.id, order.version),
-    onSuccess: async () => {
-      setActionError(null);
-      await queryClient.invalidateQueries({ queryKey: ['internal-trades'] });
+    mutationFn: (input: {
+      readonly order: InternalTradeOrderDetail;
+      readonly productMappings: readonly InternalTradeProductMapping[];
+      readonly receiveOrderId: string;
+      readonly detailId: string;
+      readonly sessionToken: number;
+      readonly draftToken: number;
+    }) =>
+      internalTradesApi.receive(input.order.id, input.order.version, input.productMappings),
+    onSuccess: async (_saved, input) => {
+      if (isCurrentReceiveDraft(input)) {
+        setActionError(null);
+        setReceiveError(null);
+        closeReceiveSession();
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['internal-trades'] }),
+        queryClient.invalidateQueries({ queryKey: ['inventory'] }),
+        queryClient.invalidateQueries({ queryKey: ['masterdata', 'products'] }),
+      ]);
     },
     /**
      * 到货确认撞版本冲突（别人刚改过 / 刚确认了这张单）：同步最新版本并说明，
      * 不自动重提——到货确认不可逆，让用户看清当前状态再点（D60）。
      */
-    onError: async (error, order) => {
-      const fresh = await recoverFromStaleVersion(error, order.id, internalTradesApi.detail);
+    onError: async (error, input) => {
+      if (!isCurrentReceiveDraft(input)) return;
+      const fresh = await recoverFromStaleVersion(error, input.order.id, internalTradesApi.detail);
+      if (!isCurrentReceiveDraft(input)) return;
       if (!fresh) {
-        setActionError(describeWriteError(error, '到货确认失败，请稍后重试'));
+        setReceiveError(describeWriteError(error, '到货确认失败，请稍后重试'));
         return;
       }
       setActionError(null);
+      setReceiveError(null);
+      closeReceiveSession();
       setStaleNotice(staleActionRetryText(fresh.version, '到货确认'));
       await queryClient.invalidateQueries({ queryKey: ['internal-trades'] });
+    },
+  });
+
+  const createTargetProduct = useMutation({
+    mutationFn: (input: {
+      readonly sourceProductId: string;
+      readonly companyId: string;
+      readonly name: string;
+      readonly unit: string;
+      readonly productNo?: string;
+      readonly receiveOrderId: string;
+      readonly detailId: string;
+      readonly sessionToken: number;
+      readonly draftToken: number;
+    }) =>
+      masterdataApi.createProduct({
+        companyId: input.companyId,
+        name: input.name,
+        unit: input.unit,
+        ...(input.productNo ? { productNo: input.productNo } : {}),
+      }),
+    onSuccess: async (saved, input) => {
+      if (isCurrentCreateDraft(input)) {
+        setCreatedProducts((current) => ({ ...current, [saved.id]: saved }));
+        setReceiveMappings((current) => ({ ...current, [input.sourceProductId]: saved.id }));
+        setReceiveError(null);
+        setNewProductFor(null);
+        setNewProductName('');
+        setNewProductUnit('');
+        setNewProductNo('');
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['masterdata', 'products'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['internal-trades', 'refs', 'receive-products', input.companyId],
+        }),
+      ]);
+    },
+    onError: (error, input) => {
+      if (!isCurrentCreateDraft(input)) return;
+      setReceiveError(describeWriteError(error, '新建接收公司商品失败，请稍后重试'));
+    },
+    onSettled: () => {
+      createPendingRef.current = false;
     },
   });
 
@@ -989,7 +1175,7 @@ export function InternalTradeOrdersPage() {
     setClientErrors([]);
     save.reset();
     setFormOpen(true);
-    setDetailId(null);
+    selectDetail(null);
   };
 
   const beginEdit = (order: InternalTradeOrderDetail) => {
@@ -1057,6 +1243,53 @@ export function InternalTradeOrdersPage() {
     cancelOrder.mutate(order);
   };
 
+  function selectDetail(id: string | null) {
+    if (detailIdRef.current === id) return;
+    detailIdRef.current = id;
+    // 切单即让旧单在途回调失效；旧回调只能刷新服务端数据，不能回写当前草稿。
+    if (receivingIdRef.current !== null && receivingIdRef.current !== id) {
+      receiveSessionRef.current += 1;
+      receiveDraftRef.current += 1;
+    }
+    setDetailId(id);
+  }
+
+  function closeReceiveSession() {
+    receivingIdRef.current = null;
+    receiveSessionRef.current += 1;
+    receiveDraftRef.current += 1;
+    setReceivingId(null);
+    setReceiveMappings({});
+    setReceiveError(null);
+    setNewProductFor(null);
+    setNewProductName('');
+    setNewProductUnit('');
+    setNewProductNo('');
+  }
+
+  function isCurrentReceiveDraft(input: {
+    readonly receiveOrderId: string;
+    readonly detailId: string;
+    readonly sessionToken: number;
+    readonly draftToken: number;
+  }): boolean {
+    return (
+      receivingIdRef.current === input.receiveOrderId &&
+      detailIdRef.current === input.detailId &&
+      receiveSessionRef.current === input.sessionToken &&
+      receiveDraftRef.current === input.draftToken
+    );
+  }
+
+  function isCurrentCreateDraft(input: {
+    readonly receiveOrderId: string;
+    readonly detailId: string;
+    readonly sessionToken: number;
+    readonly draftToken: number;
+  }): boolean {
+    return isCurrentReceiveDraft(input);
+  }
+
   const askReceive = (order: InternalTradeOrderDetail) => {
     // 仅「在途」能确认到货；其余状态即便因旧数据点到，也要把原因说出来。
     const reason = receiveDisabledReason(order.status);
@@ -1065,14 +1298,109 @@ export function InternalTradeOrdersPage() {
       return;
     }
     setActionError(null);
-    if (
-      globalThis.confirm?.(
-        `确认到货后，批次将在同一事务内转入接收公司、N 单 ${order.orderNo} 置为已完成，不可撤销。确认继续吗？`,
-      ) === false
-    ) {
+    setReceiveError(null);
+    setStaleNotice(null);
+    if (receivingIdRef.current !== order.id) {
+      receivingIdRef.current = order.id;
+      receiveSessionRef.current += 1;
+      receiveDraftRef.current += 1;
+      setReceivingId(order.id);
+      setReceiveMappings({});
+      setNewProductFor(null);
+      setNewProductName('');
+      setNewProductUnit('');
+      setNewProductNo('');
+    } else {
+      receiveDraftRef.current += 1;
+    }
+  };
+
+  const cancelReceive = () => {
+    closeReceiveSession();
+  };
+
+  const beginCreateTargetProduct = (sourceProductId: string) => {
+    receiveDraftRef.current += 1;
+    const source =
+      lookupProductMap.get(sourceProductId) ?? sourceProducts.known.get(sourceProductId);
+    setReceiveError(null);
+    setNewProductFor(sourceProductId);
+    setNewProductName(source?.name ?? '');
+    setNewProductUnit(source?.unit ?? '');
+    setNewProductNo('');
+  };
+
+  const cancelNewProduct = () => {
+    receiveDraftRef.current += 1;
+    setNewProductFor(null);
+    setNewProductName('');
+    setNewProductUnit('');
+    setNewProductNo('');
+  };
+
+  const submitCreateTargetProduct = (order: InternalTradeOrderDetail) => {
+    if (newProductFor === null || createPendingRef.current || createTargetProduct.isPending) {
       return;
     }
-    receiveOrder.mutate(order);
+    if (!canCreateProduct) {
+      setReceiveError('当前身份没有 product.create 权限，不能新建接收公司商品，请选择已有商品');
+      return;
+    }
+    const name = newProductName.trim();
+    const unit = newProductUnit.trim();
+    if (!name || !unit) {
+      setReceiveError('新建接收公司商品必须填写商品名称和单位');
+      return;
+    }
+    setReceiveError(null);
+    createPendingRef.current = true;
+    createTargetProduct.mutate({
+      sourceProductId: newProductFor,
+      companyId: order.toCompanyId,
+      name,
+      unit,
+      productNo: newProductNo.trim() || undefined,
+      receiveOrderId: order.id,
+      detailId: detailIdRef.current ?? order.id,
+      sessionToken: receiveSessionRef.current,
+      draftToken: receiveDraftRef.current,
+    });
+  };
+
+  const submitReceive = (order: InternalTradeOrderDetail) => {
+    if (receiveOrder.isPending) return;
+    if (createPendingRef.current || createTargetProduct.isPending) {
+      setReceiveError('新建接收公司商品尚未完成，请等待完成或取消后再确认到货，不能用旧映射提交');
+      return;
+    }
+    if (!canReadProducts) {
+      setReceiveError(
+        '当前身份没有 product.read 权限，无法核对接收公司商品，本次未提交；请先让有权限的人配置接收公司商品',
+      );
+      return;
+    }
+    if (targetProducts.error) {
+      setReceiveError('接收公司商品列表加载失败，本次未提交；请先重试加载商品');
+      return;
+    }
+    if (targetProducts.state === 'loading' || targetProducts.isFetching) {
+      setReceiveError('正在加载接收公司商品，请稍候再确认到货');
+      return;
+    }
+    const error = receiveMappingError(order, receiveMappings, targetValidationProducts);
+    if (error !== null) {
+      setReceiveError(error);
+      return;
+    }
+    setReceiveError(null);
+    receiveOrder.mutate({
+      order,
+      productMappings: buildReceiveMappings(order, receiveMappings),
+      receiveOrderId: order.id,
+      detailId: detailIdRef.current ?? order.id,
+      sessionToken: receiveSessionRef.current,
+      draftToken: receiveDraftRef.current,
+    });
   };
 
   const askDispatch = (order: InternalTradeOrderDetail) => {
@@ -1137,6 +1465,8 @@ export function InternalTradeOrdersPage() {
     isEmpty: visibleRows.length === 0,
   });
   const detailOrder = detail.data;
+  const receivingOrder =
+    detailOrder && receivingId === detailOrder.id ? detailOrder : null;
   const meData = me.data;
 
   /**
@@ -1334,7 +1664,30 @@ export function InternalTradeOrdersPage() {
         <OrderForm
           editing={editing}
           companies={companyOptions}
-          products={products.data?.items ?? []}
+          products={sourceOptionProducts}
+          productControls={
+            canReadProducts ? (
+              <CandidateControls
+                keyword={sourceProducts.keyword}
+                onKeywordChange={sourceProducts.setKeyword}
+                placeholder="搜索发出公司商品（名称 / 别名）"
+                ariaLabel="搜索发出公司商品"
+                pageIndex={sourceProducts.pageIndex}
+                hasPrev={sourceProducts.hasPrev}
+                hasNext={sourceProducts.hasNext}
+                onPrev={sourceProducts.onPrev}
+                onNext={sourceProducts.onNext}
+                state={sourceProducts.state}
+                loadingText="正在加载发出公司商品…"
+                emptyText="发出公司暂无商品"
+                noResultText="无结果：没有匹配的发出公司商品"
+              />
+            ) : (
+              <p className="alert alert-info">
+                当前身份没有 product.read 权限，无法搜索发出公司商品。
+              </p>
+            )
+          }
           batches={batches.data?.items ?? []}
           batchesError={batches.isError ? errorText(batches.error) : null}
           handlerName={
@@ -1451,11 +1804,11 @@ export function InternalTradeOrdersPage() {
                   */
                   style={{ '--i': rowIndex } as CSSProperties}
                   tabIndex={0}
-                  onClick={() => setDetailId(order.id)}
+                  onClick={() => selectDetail(order.id)}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault();
-                      setDetailId(order.id);
+                      selectDetail(order.id);
                     }
                   }}
                 >
@@ -1468,7 +1821,7 @@ export function InternalTradeOrdersPage() {
                   */}
                   <td>{tradeRouteText(order)}</td>
                   <td>
-                    <ProductCell products={products.data?.items ?? []} lines={order.lines} />
+                    <ProductCell products={lookupProducts} lines={order.lines} />
                   </td>
                   <td className="r num">{formatQty(totalLineQty(order.lines))}</td>
                   {/* 列表口径照稿子 `money()`（D9 选项 B）：整数不补 .00，与合计行同一套 */}
@@ -1580,7 +1933,7 @@ export function InternalTradeOrdersPage() {
           {detailOrder ? (
             <DetailPanel
               order={detailOrder}
-              products={products.data?.items ?? []}
+              products={lookupProducts}
               batches={detailBatches.data?.items ?? []}
               canUpdate={can('update')}
               canCancel={can('delete')}
@@ -1591,13 +1944,15 @@ export function InternalTradeOrdersPage() {
                 detailOrder.handlerId === me.data?.employeeId
               }
               busy={cancelOrder.isPending}
-              receiveBusy={receiveOrder.isPending}
+              receiveBusy={
+                receiveOrder.isPending && receiveOrder.variables?.order.id === detailOrder.id
+              }
               dispatchBusy={dispatchOrder.isPending}
               revokeBusy={revokeDispatchOrder.isPending}
               revoking={revokingId === detailOrder.id}
               revokeReason={revokeReason}
               revokeError={revokeError}
-              onClose={() => setDetailId(null)}
+              onClose={() => selectDetail(null)}
               onEdit={() => beginEdit(detailOrder)}
               onCancel={() => askCancel(detailOrder)}
               onReceive={() => askReceive(detailOrder)}
@@ -1607,6 +1962,185 @@ export function InternalTradeOrdersPage() {
               onSubmitRevoke={() => submitRevokeDispatch(detailOrder)}
               onCancelRevoke={cancelRevokeDispatch}
             />
+          ) : null}
+          {receivingOrder ? (
+            <section className="card detail" aria-label="到货商品对应">
+              <h3>到货商品对应（接收公司：{receivingOrder.toCompanyName}）</h3>
+              <p className="detail-why">
+                到货确认必须为本单每个发出方商品显式选择接收公司的对应商品。系统不会按名称或编号自动合并，
+                也不会自动新建商品；未确认映射前不会提交。
+              </p>
+              {canReadProducts ? (
+                <CandidateControls
+                  keyword={targetProducts.keyword}
+                  onKeywordChange={targetProducts.setKeyword}
+                  placeholder="搜索接收公司商品（名称 / 别名）"
+                  ariaLabel="搜索接收公司商品"
+                  pageIndex={targetProducts.pageIndex}
+                  hasPrev={targetProducts.hasPrev}
+                  hasNext={targetProducts.hasNext}
+                  onPrev={targetProducts.onPrev}
+                  onNext={targetProducts.onNext}
+                  state={targetProducts.state}
+                  loadingText="正在加载接收公司商品…"
+                  emptyText="接收公司暂无商品"
+                  noResultText="无结果：没有匹配的接收公司商品"
+                />
+              ) : null}
+              {!canReadProducts ? (
+                <p className="alert alert-bad">
+                  当前身份没有 product.read 权限，无法读取接收公司商品；请先让有权限的人配置接收公司商品。
+                </p>
+              ) : targetProducts.state === 'loading' ? (
+                <p className="alert alert-info">正在加载接收公司商品…</p>
+              ) : targetProducts.error ? (
+                <p className="alert alert-bad">
+                  接收公司商品加载失败：{errorText(targetProducts.error)}
+                </p>
+              ) : null}
+              {!canReadProducts || targetProducts.state === 'loading' || targetProducts.error ? null : (
+                <>
+                  {receiveSourceProductIds(receivingOrder).map((sourceProductId) => {
+                    const sourceName = productNameOf(lookupProducts, sourceProductId);
+                    const targetItems = targetOptionsFor(sourceProductId);
+                    return (
+                      <div key={sourceProductId} className="line-card">
+                        <FormGrid>
+                          <label>
+                            <span>发出方商品</span>
+                            <p className="fm-readonly">{sourceName}</p>
+                          </label>
+                          <label>
+                            <span>接收公司对应商品</span>
+                            <select
+                              value={receiveMappings[sourceProductId] ?? ''}
+                              aria-label={`接收公司对应商品（${sourceName}）`}
+                              onChange={(event) => {
+                                receiveDraftRef.current += 1;
+                                setReceiveMappings((current) => ({
+                                  ...current,
+                                  [sourceProductId]: event.target.value,
+                                }));
+                              }}
+                            >
+                              <option value="">请选择接收公司商品</option>
+                              {targetItems.map((product) => (
+                                <option key={product.id} value={product.id}>
+                                  {productOptionLabel(product)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          {canCreateProduct ? (
+                            <Button
+                              variant="ghost"
+                              onClick={() => beginCreateTargetProduct(sourceProductId)}
+                            >
+                              新建接收公司商品
+                            </Button>
+                          ) : (
+                            <span className="detail-why">
+                              当前身份没有 product.create 权限，不能新建商品，只能选择已有接收公司商品。
+                            </span>
+                          )}
+                        </FormGrid>
+                        {newProductFor === sourceProductId ? (
+                          <div className="alert alert-warn">
+                            <h4>确认新建接收公司商品</h4>
+                            <p>
+                              将在接收公司「{receivingOrder.toCompanyName}」新建商品；
+                              不会自动合并同名或同编号商品。
+                            </p>
+                            <FormGrid>
+                              <label>
+                                <span>商品名称</span>
+                                <input
+                                  value={newProductName}
+                                  onChange={(event) => {
+                                    receiveDraftRef.current += 1;
+                                    setNewProductName(event.target.value);
+                                  }}
+                                  maxLength={100}
+                                />
+                              </label>
+                              <label>
+                                <span>单位</span>
+                                <input
+                                  value={newProductUnit}
+                                  onChange={(event) => {
+                                    receiveDraftRef.current += 1;
+                                    setNewProductUnit(event.target.value);
+                                  }}
+                                  maxLength={20}
+                                />
+                              </label>
+                              <label>
+                                <span>商品编号（可空）</span>
+                                <input
+                                  value={newProductNo}
+                                  onChange={(event) => {
+                                    receiveDraftRef.current += 1;
+                                    setNewProductNo(event.target.value);
+                                  }}
+                                  maxLength={50}
+                                />
+                              </label>
+                            </FormGrid>
+                            <div className="detail-acts">
+                              <Button
+                                variant="pri"
+                                disabled={createTargetProduct.isPending}
+                                onClick={() => submitCreateTargetProduct(receivingOrder)}
+                              >
+                                {createTargetProduct.isPending ? '新建中…' : '确认新建并映射'}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                disabled={createTargetProduct.isPending}
+                                onClick={cancelNewProduct}
+                              >
+                                取消新建
+                              </Button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+              {receiveError ? (
+                <p className="alert alert-bad" role="alert">
+                  {receiveError}
+                </p>
+              ) : null}
+              <div className="detail-acts">
+                <Button
+                  variant="pri"
+                  disabled={
+                    receiveOrder.isPending ||
+                    createTargetProduct.isPending ||
+                    !canReadProducts ||
+                    targetProducts.isFetching ||
+                    targetProducts.state === 'loading'
+                  }
+                  onClick={() => submitReceive(receivingOrder)}
+                >
+                  {receiveOrder.isPending && receiveOrder.variables?.order.id === receivingOrder.id
+                    ? '到货确认中…'
+                    : '确认到货并转入接收公司'}
+                </Button>
+                <Button
+                  variant="ghost"
+                  disabled={
+                    receiveOrder.isPending && receiveOrder.variables?.order.id === receivingOrder.id
+                  }
+                  onClick={cancelReceive}
+                >
+                  取消到货确认
+                </Button>
+              </div>
+            </section>
           ) : null}
         </>
       ) : null}

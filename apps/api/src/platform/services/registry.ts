@@ -513,6 +513,11 @@ export interface StockBatchTransfer {
   readonly batchId: string;
   /** Omit to transfer the batch's full current in-transit quantity. */
   readonly qty?: string;
+  /**
+   * 接收公司中与源批次商品对应的目标商品 id（D15 商品归属单公司）。
+   * 必须显式给出：实现方校验目标商品属于接收公司且未被合并，绝不静默复用源商品。
+   */
+  readonly productId: string;
 }
 
 /**

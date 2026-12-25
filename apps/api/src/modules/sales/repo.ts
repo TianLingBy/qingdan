@@ -516,7 +516,7 @@ export async function lockSalesOrderState(
   id: string,
 ): Promise<SalesOrderState | null> {
   const result = await ctx.tx.query<StateRow>(
-    `SELECT id, company_id, customer_id, status, version
+    `SELECT id, company_id, customer_id, handler_id, status, version
        FROM sales_order
       WHERE id = $1::uuid
         AND tenant_id = $2
@@ -1017,7 +1017,7 @@ export async function cancelSalesOrder(
   id: string,
   expectedVersion: number,
 ): Promise<SalesOrder | null> {
-  const current = await loadSalesOrderState(ctx, id);
+  const current = await lockSalesOrderState(ctx, id);
   if (!current) return null;
   if (current.version !== expectedVersion) {
     throw new AppError(
@@ -1030,6 +1030,13 @@ export async function cancelSalesOrder(
     );
   }
 
+  if (current.status !== '进行中') {
+    throw new AppError(
+      'VALIDATION_FAILED',
+      '该状态不可取消，错账请走冲正单据',
+      { reason: current.status === '已完成' ? 'already_completed' : 'already_cancelled' },
+    );
+  }
   const result = await ctx.tx.query<{ id: string }>(
     `UPDATE sales_order
         SET status = '已取消',
@@ -1825,6 +1832,7 @@ async function assertCustomerReturnBatches(
         AND rl.company_id = $2::uuid
         AND r.original_sales_order_id = $3::uuid
         AND r.status <> '已取消'
+        AND r.return_type = '退货退款'
       ORDER BY rl.return_id, rl.line_no, b.line_no`,
     [ctx.tenantId, input.companyId, input.originalSalesOrderId],
   );
@@ -1862,6 +1870,8 @@ async function assertCustomerReturnBatches(
     });
   }
   for (const [batchId, reqMicros] of requestedByBatch) {
+    // D40：仅退款只纠资金，不占用实物退货数量。
+    if (input.returnType !== '退货退款') continue;
     const soldMicros = outboundByBatch.get(batchId) ?? 0n;
     const prevMicros = returnedByBatch.get(batchId) ?? 0n;
     if (prevMicros + reqMicros > soldMicros) {
@@ -1901,6 +1911,7 @@ async function assertCustomerReturnBatches(
         AND rl.company_id = $2::uuid
         AND r.original_sales_order_id = $3::uuid
         AND r.status <> '已取消'
+        AND r.return_type = '退货退款'
         AND rl.product_id = ANY($4::uuid[])
       GROUP BY rl.product_id`,
     [ctx.tenantId, input.companyId, input.originalSalesOrderId, productIds],
@@ -1917,6 +1928,8 @@ async function assertCustomerReturnBatches(
     );
   }
   for (const [productId, reqMicros] of requestedByProduct) {
+    // D40：仅退款只纠资金，不占用实物退货数量。
+    if (input.returnType !== '退货退款') continue;
     const soldMicros = soldByProduct.get(productId) ?? 0n;
     const prevMicros = returnedByProduct.get(productId) ?? 0n;
     if (prevMicros + reqMicros > soldMicros) {

@@ -1,4 +1,4 @@
-import type { SalesOrder } from '@qingdan/contracts';
+import { InventoryBatchDetailSchema, InventoryBatchSchema, type SalesOrder } from '@qingdan/contracts';
 import { buildApp } from '../../app.js';
 import { testConfig } from '../config.js';
 import { createPgDatabase } from './client.js';
@@ -40,6 +40,8 @@ const PROCESSOR_ID = '01900000-0000-7000-8000-000000006232';
 const OUTPUT_PRODUCT_ID = '01900000-0000-7000-8000-000000006233';
 /** N 内部交易的接收公司（与发出公司不同公司，才验得出「批次归属转移」）。 */
 const COMPANY_B_ID = '01900000-0000-7000-8000-000000006234';
+/** N 内部交易接收公司自己的商品：到货映射必须显式指向它，不能沿用发出公司商品。 */
+const RECEIVE_PRODUCT_ID = '01900000-0000-7000-8000-000000006235';
 
 let passed = 0;
 let failures = 0;
@@ -142,6 +144,12 @@ async function main(): Promise<void> {
         WHERE employee_id = $2::uuid AND company_id = $3::uuid
        ON CONFLICT DO NOTHING`,
       [COMPANY_B_ID, DEMO_IDS.ownerEmployeeId, DEMO_IDS.companyId],
+    );
+    await database.query(
+      `INSERT INTO product (id, tenant_id, company_id, product_no, name, aliases, unit)
+       VALUES ($1, $2, $3, 'E2E-RECV', 'E2E 接收商品', '{}', '件')
+       ON CONFLICT (id) DO NOTHING`,
+      [RECEIVE_PRODUCT_ID, DEMO_IDS.tenantId, COMPANY_B_ID],
     );
     await app.ready();
 
@@ -710,7 +718,12 @@ async function main(): Promise<void> {
         method: 'POST',
         url: `/api/v1/internal-trade-orders/${trade.id}/receive`,
         headers: writeHeaders({ 'if-match': `"${inTransit.version}"` }),
-        payload: { confirm: true },
+        payload: {
+          confirm: true,
+          productMappings: [
+            { sourceProductId: PRODUCT_ID, targetProductId: RECEIVE_PRODUCT_ID },
+          ],
+        },
       });
       assert(received.statusCode === 200, `N 单到货确认返回 ${received.statusCode}：${received.body.slice(0, 300)}`);
       assert(
@@ -721,15 +734,21 @@ async function main(): Promise<void> {
       // D112：到货确认不再改原批归属，而是「原批减本单在途+入库、接收公司得新批」。
       const source = await database.query<{
         company_id: string;
+        product_id: string;
         batch_no: string;
         in_transit_qty: string;
         inbound_qty: string;
         available_qty: string;
       }>(
-        `SELECT company_id, batch_no, trim_scale(in_transit_qty) AS in_transit_qty,
+        `SELECT company_id, product_id::text AS product_id, batch_no,
+                trim_scale(in_transit_qty) AS in_transit_qty,
                 trim_scale(inbound_qty) AS inbound_qty, trim_scale(available_qty) AS available_qty
            FROM inventory_batch WHERE id = $1::uuid`,
         [BATCH_B_ID],
+      );
+      assert(
+        source.rows[0]!.product_id === PRODUCT_ID,
+        `原批商品应为发出公司商品 ${PRODUCT_ID}，实际 ${source.rows[0]!.product_id}`,
       );
       assert(
         source.rows[0]!.company_id === DEMO_IDS.companyId,
@@ -749,7 +768,7 @@ async function main(): Promise<void> {
         `原批可用余量应保持 96.5，实际 ${source.rows[0]!.available_qty}`,
       );
 
-      // 接收公司的新批：唯一新批号、数量 1、成本/商品沿用原批，并能回溯原批与 N 单。
+      // 接收公司的新批：数量 1、成本沿用原批，商品取接收方档案，并能回溯原批与 N 单。
       const split = await database.query<{
         id: string;
         company_id: string;
@@ -771,7 +790,10 @@ async function main(): Promise<void> {
       );
       assert(split.rows.length === 1, `接收公司拆批批次期望 1 条，实际 ${split.rows.length}`);
       const splitBatch = split.rows[0]!;
-      assert(splitBatch.product_id === PRODUCT_ID, `新批商品期望沿用原商品，实际 ${splitBatch.product_id}`);
+      assert(
+        splitBatch.product_id === RECEIVE_PRODUCT_ID,
+        `新批商品期望显式映射到接收公司商品 ${RECEIVE_PRODUCT_ID}，实际 ${splitBatch.product_id}`,
+      );
       assert(splitBatch.locked_unit_cost === '20', `新批锁定成本期望 20，实际 ${splitBatch.locked_unit_cost}`);
       assert(splitBatch.inbound_qty === '1', `新批入库量期望 1，实际 ${splitBatch.inbound_qty}`);
       assert(splitBatch.available_qty === '1', `新批可用量期望 1，实际 ${splitBatch.available_qty}`);
@@ -788,6 +810,82 @@ async function main(): Promise<void> {
         `新批号不能复用原批号 ${source.rows[0]!.batch_no}`,
       );
       assert(/^PB-0002-\d{8}-\d{4}$/.test(splitBatch.batch_no), `新批号格式不符：${splitBatch.batch_no}`);
+
+      // 列表核对商品和数量，拆批追溯字段只在详情返回。PG numeric 可保留 6 位尾零。
+      const receivingList = await app.inject({
+        method: 'GET',
+        url: `/api/v1/inventory/batches?companyId=${COMPANY_B_ID}&keyword=${encodeURIComponent(splitBatch.batch_no)}`,
+        headers: { cookie, 'x-request-id': rid('n-recv-list') },
+      });
+      assert(
+        receivingList.statusCode === 200,
+        `接收公司库存列表返回 ${receivingList.statusCode}：${receivingList.body.slice(0, 300)}`,
+      );
+      const receiveListItems = InventoryBatchSchema.array().parse(receivingList.json().items);
+      const listed = receiveListItems.find((item) => item.id === splitBatch.id);
+      assert(listed !== undefined, `接收公司列表未返回拆批批次 ${splitBatch.id}`);
+      assert(
+        listed.productId === RECEIVE_PRODUCT_ID,
+        `接收公司列表商品 ID 期望 ${RECEIVE_PRODUCT_ID}，实际 ${listed.productId}`,
+      );
+      assert(listed.batchNo === splitBatch.batch_no, `接收公司列表批号不符：${listed.batchNo}`);
+      assert(listed.companyId === COMPANY_B_ID, '列表批次未归属接收公司');
+      const oneUnit = /^1(?:\.0{1,6})?$/;
+      assert(oneUnit.test(listed.availableQty), `接收公司列表可用量期望 1，实际 ${listed.availableQty}`);
+
+      const receivingDetail = await app.inject({
+        method: 'GET',
+        url: `/api/v1/inventory/batches/${splitBatch.id}`,
+        headers: { cookie, 'x-request-id': rid('n-recv-detail') },
+      });
+      assert(
+        receivingDetail.statusCode === 200,
+        `接收公司库存详情返回 ${receivingDetail.statusCode}：${receivingDetail.body.slice(0, 300)}`,
+      );
+      const detail = InventoryBatchDetailSchema.parse(receivingDetail.json());
+      assert(detail.companyId === COMPANY_B_ID, '详情批次未归属接收公司');
+      assert(detail.id === splitBatch.id, `库存详情批次 ID 不符：${detail.id}`);
+      assert(
+        detail.productId === RECEIVE_PRODUCT_ID,
+        `库存详情商品 ID 期望 ${RECEIVE_PRODUCT_ID}，实际 ${detail.productId}`,
+      );
+      assert(
+        detail.productName === 'E2E 接收商品',
+        `库存详情商品名称期望「E2E 接收商品」，实际「${detail.productName}」`,
+      );
+      assert(detail.batchNo === splitBatch.batch_no, `库存详情批号不符：${detail.batchNo}`);
+      assert(oneUnit.test(detail.inboundQty), `库存详情入库量期望 1，实际 ${detail.inboundQty}`);
+      assert(oneUnit.test(detail.availableQty), `库存详情可用量期望 1，实际 ${detail.availableQty}`);
+      assert(
+        detail.splitFromBatchId === BATCH_B_ID,
+        `库存详情来源批次期望 ${BATCH_B_ID}，实际 ${detail.splitFromBatchId}`,
+      );
+      assert(
+        detail.splitOrderId === trade.id,
+        `库存详情来源 N 单期望 ${trade.id}，实际 ${detail.splitOrderId}`,
+      );
+
+      const receivingExport = await app.inject({
+        method: 'GET',
+        url: `/api/v1/inventory/batches/export?companyId=${COMPANY_B_ID}&keyword=${encodeURIComponent(splitBatch.batch_no)}`,
+        headers: { cookie, 'x-request-id': rid('n-recv-export') },
+      });
+      assert(
+        receivingExport.statusCode === 200,
+        `接收公司库存导出返回 ${receivingExport.statusCode}：${receivingExport.body.slice(0, 300)}`,
+      );
+      assert(
+        receivingExport.body.includes(splitBatch.batch_no),
+        `接收公司导出缺少拆批批号 ${splitBatch.batch_no}`,
+      );
+      assert(
+        receivingExport.body.includes('E2E 接收商品'),
+        '接收公司导出缺少接收商品名称',
+      );
+      assert(
+        !receivingExport.body.includes(source.rows[0]!.batch_no),
+        `接收公司导出不应包含发出公司原批 ${source.rows[0]!.batch_no}`,
+      );
 
       // #208 口径 3：N 单是所有权/保管权转移，不是物理出入库，记流水会污染出入库统计。
       const flowAfter = await database.query<{ total: string }>(

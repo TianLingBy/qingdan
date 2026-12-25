@@ -145,6 +145,7 @@ export const CANCEL_REASON_TEXT: Readonly<Record<string, string>> = {
   already_completed: '单据已完成，不能取消（错账请走冲正 R / S / I）',
   already_cancelled: '单据已取消',
   has_downstream: '存在下游单据，需先取消下游',
+  has_receipt_balance: '仍有未结清收款余额，请核对收退款记录、将余额结清至 0 后再取消（系统不自动调账）',
 };
 
 /** 服务端 `cancelable.reason` → 人话；`null` 表示「可以取消」。 */

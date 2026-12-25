@@ -99,7 +99,12 @@ function seedClient(input: {
     ],
     nextCursor: null,
   });
-  client.setQueryData(internalTradeQueryKeys.products, { items: [PRODUCT], nextCursor: null });
+  for (const companyId of [undefined, FROM, TO]) {
+    client.setQueryData(internalTradeQueryKeys.products(companyId), {
+      items: [PRODUCT],
+      nextCursor: null,
+    });
+  }
   client.setQueryData(internalTradeQueryKeys.batches(''), { items: [], nextCursor: null });
   client.setQueryData(
     internalTradeQueryKeys.list({

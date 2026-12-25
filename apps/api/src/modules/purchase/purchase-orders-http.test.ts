@@ -642,4 +642,191 @@ describe('purchase 采购单 HTTP（PGlite + seed 演示租户）', () => {
     );
     expect(row.rows[0]?.status).toBe('进行中');
   });
+
+  it('采购单数量修改保留逐行直发加工厂去向：详情回读、旧版本冲突保留、混行增删、发货默认仍走甲厂', async () => {
+    const order = await createOne(nextRequestId('transit-edit'), {
+      lines: [
+        {
+          productId: PRODUCT_ID,
+          qty: '2',
+          unitPrice: '12.5',
+          amount: '25',
+          transitTo: 'processor',
+          processorId: PROCESSOR_ID,
+        },
+        {
+          productId: PRODUCT_2_ID,
+          qty: '1',
+          unitPrice: '4',
+          amount: '4',
+          transitTo: 'warehouse',
+        },
+      ],
+    });
+
+    // 前端数量改单：逐行回填并回传各自去向（payload 只含允许字段，不带 lineNo）。
+    const edited = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/purchase-orders/${order.id}`,
+      headers: writeHeaders(ownerCookie, nextRequestId('transit-edit-qty'), {
+        'if-match': '"1"',
+      }),
+      payload: {
+        lines: [
+          {
+            productId: PRODUCT_ID,
+            qty: '5',
+            unitPrice: '12.5',
+            amount: '62.5',
+            transitTo: 'processor',
+            processorId: PROCESSOR_ID,
+          },
+          {
+            productId: PRODUCT_2_ID,
+            qty: '1',
+            unitPrice: '4',
+            amount: '4',
+            transitTo: 'warehouse',
+          },
+        ],
+      },
+    });
+    expect(edited.statusCode, edited.body).toBe(200);
+    expect(edited.headers.etag).toBe('"2"');
+    const editedLines = (edited.json() as PurchaseOrderDetail).lines;
+    expect(editedLines).toMatchObject([
+      {
+        lineNo: 1,
+        productId: PRODUCT_ID,
+        qty: '5',
+        transitTo: 'processor',
+        processorId: PROCESSOR_ID,
+      },
+      { lineNo: 2, productId: PRODUCT_2_ID, qty: '1', transitTo: 'warehouse' },
+    ]);
+    expect(editedLines[1]?.processorId).toBeUndefined();
+
+    const readBack = await app.inject({
+      method: 'GET',
+      url: `/api/v1/purchase-orders/${order.id}`,
+      headers: readHeaders(ownerCookie, nextRequestId('transit-edit-readback')),
+    });
+    expect(readBack.statusCode).toBe(200);
+    expect(readBack.json()).toMatchObject({
+      id: order.id,
+      version: 2,
+      lines: [
+        {
+          lineNo: 1,
+          qty: '5',
+          transitTo: 'processor',
+          processorId: PROCESSOR_ID,
+        },
+        { lineNo: 2, qty: '1', transitTo: 'warehouse' },
+      ],
+    });
+
+    // 旧版本冲突：不得覆盖已保存的甲厂去向；重新读取仍是甲厂。
+    const conflict = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/purchase-orders/${order.id}`,
+      headers: writeHeaders(ownerCookie, nextRequestId('transit-edit-conflict'), {
+        'if-match': '"1"',
+      }),
+      payload: {
+        lines: [
+          {
+            productId: PRODUCT_ID,
+            qty: '99',
+            unitPrice: '12.5',
+            amount: '1237.5',
+            transitTo: 'warehouse',
+          },
+        ],
+      },
+    });
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json()).toMatchObject({ code: 'VERSION_CONFLICT' });
+    const afterConflict = await app.inject({
+      method: 'GET',
+      url: `/api/v1/purchase-orders/${order.id}`,
+      headers: readHeaders(ownerCookie, nextRequestId('transit-edit-after-conflict')),
+    });
+    expect(afterConflict.json()).toMatchObject({
+      version: 2,
+      lines: [
+        {
+          lineNo: 1,
+          qty: '5',
+          transitTo: 'processor',
+          processorId: PROCESSOR_ID,
+        },
+        { lineNo: 2, qty: '1', transitTo: 'warehouse' },
+      ],
+    });
+
+    // 删掉原仓施行、保留并改数量直发甲厂行、再加一行仓施行：逐行去向不串。
+    const mixed = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/purchase-orders/${order.id}`,
+      headers: writeHeaders(ownerCookie, nextRequestId('transit-edit-mixed'), {
+        'if-match': '"2"',
+      }),
+      payload: {
+        lines: [
+          {
+            productId: PRODUCT_ID,
+            qty: '6',
+            unitPrice: '12.5',
+            amount: '75',
+            transitTo: 'processor',
+            processorId: PROCESSOR_ID,
+          },
+          {
+            productId: PRODUCT_2_ID,
+            qty: '7',
+            unitPrice: '4',
+            amount: '28',
+            transitTo: 'warehouse',
+          },
+        ],
+      },
+    });
+    expect(mixed.statusCode, mixed.body).toBe(200);
+    const mixedLines = (mixed.json() as PurchaseOrderDetail).lines;
+    expect(mixedLines).toMatchObject([
+      {
+        lineNo: 1,
+        productId: PRODUCT_ID,
+        qty: '6',
+        transitTo: 'processor',
+        processorId: PROCESSOR_ID,
+      },
+      { lineNo: 2, productId: PRODUCT_2_ID, qty: '7', transitTo: 'warehouse' },
+    ]);
+    expect(mixedLines[1]?.processorId).toBeUndefined();
+
+    // 发货只显式指定第 2 行回仓；第 1 行未列出时沿用单据保存的甲厂去向，不会因改数量丢默认。
+    const shipped = await app.inject({
+      method: 'POST',
+      url: `/api/v1/purchase-orders/${order.id}/ship`,
+      headers: writeHeaders(ownerCookie, nextRequestId('transit-edit-ship'), {
+        'if-match': '"3"',
+      }),
+      payload: { lines: [{ lineNo: 2, transitTo: 'warehouse' }] },
+    });
+    expect(shipped.statusCode, shipped.body).toBe(200);
+    expect(shipped.json()).toMatchObject({
+      status: '在途',
+      version: 4,
+      lines: [
+        {
+          lineNo: 1,
+          transitTo: 'processor',
+          processorId: PROCESSOR_ID,
+        },
+        { lineNo: 2, transitTo: 'warehouse' },
+      ],
+    });
+  });
 });

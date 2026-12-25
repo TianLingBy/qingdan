@@ -1681,6 +1681,23 @@ export function SalesOrdersPage() {
       await queryClient.invalidateQueries({ queryKey: ['sales-orders'] });
     },
     onError: async (error, order) => {
+      const reason =
+        error instanceof ApiError &&
+        error.details !== null &&
+        typeof error.details === 'object' &&
+        'reason' in (error.details as Record<string, unknown>)
+          ? (error.details as { reason?: unknown }).reason
+          : null;
+      if (reason === 'has_receipt_balance') {
+        // 余额未清：正负余额都只提示核对收退款记录并结清到 0，不自动调账；刷新详情同步按钮与原因。
+        setActionError(
+          error instanceof Error && error.message !== ''
+            ? error.message
+            : '仍有未结清收款余额，请核对收退款记录、将余额结清至 0 后再取消（系统不自动调账）',
+        );
+        await queryClient.invalidateQueries({ queryKey: ['sales-orders'] });
+        return;
+      }
       const fresh = await recoverFromStaleVersion(error, order.id, salesApi.detail);
       if (!fresh) {
         setActionError(describeWriteError(error, '取消失败，请稍后重试'));

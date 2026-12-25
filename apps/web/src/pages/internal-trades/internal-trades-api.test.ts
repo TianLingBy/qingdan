@@ -1,13 +1,19 @@
+import type { Product } from '@qingdan/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import {
   INTERNAL_TRADE_STATES,
+  buildReceiveMappings,
   canEdit,
   createInternalTradesApi,
   dispatchDisabledReason,
   internalPriceGap,
   lineAmountOf,
   linesTotal,
+  productNameOf,
+  productOptionLabel,
   receiveDisabledReason,
+  receiveMappingError,
+  receiveSourceProductIds,
   totalLineQty,
   tradeRouteText,
   updateInputOf,
@@ -52,17 +58,86 @@ describe('N 单是独立四态，不是单据三态（D68②）', () => {
   });
 });
 
+describe('关联商品分页检索与可辨识标签', () => {
+  it('商品列表按公司 / 关键词 / 游标 / limit 查询，不再固定只取 200 条', async () => {
+    const get = vi.fn().mockResolvedValue({ items: [], nextCursor: null });
+    const client = { get } as unknown as Parameters<typeof createInternalTradesApi>[0];
+    const api = createInternalTradesApi(client);
+
+    await api.listProducts('co-receive', { keyword: '合页', cursor: 'cursor-2', limit: 50 });
+    expect(get).toHaveBeenLastCalledWith('/products', {
+      query: { companyId: 'co-receive', keyword: '合页', cursor: 'cursor-2', limit: 50 },
+    });
+
+    await api.listProducts();
+    expect(get).toHaveBeenLastCalledWith('/products', { query: { limit: 50 } });
+  });
+
+  it('商品详情可精确回填被订单引用但不在当前页的商品', async () => {
+    const get = vi.fn().mockResolvedValue({ id: 'p-late' });
+    const client = { get } as unknown as Parameters<typeof createInternalTradesApi>[0];
+    const api = createInternalTradesApi(client);
+
+    await api.getProduct('p-late');
+    expect(get).toHaveBeenLastCalledWith('/products/p-late');
+  });
+
+  it('同名同编号商品标签带规格 / 单位 / 完整 ID，取不到时也不再用 8 位前缀猜', () => {
+    const base: Product = {
+      id: '00000000-0000-4000-8000-000000000201',
+      tenantId: 't1',
+      companyId: DRAFT.toCompanyId,
+      productNo: 'P-SAME',
+      name: '同名合页',
+      aliases: [],
+      specification: '50/箱',
+      unit: '箱',
+      defaultSalePrice: null,
+      version: 1,
+      createdAt: '2026-11-08T00:00:00.000Z',
+      updatedAt: '2026-11-08T00:00:00.000Z',
+    };
+    const second: Product = {
+      ...base,
+      id: '00000000-0000-4000-8000-000000000202',
+      specification: '20/包',
+      unit: '包',
+    };
+    const firstLabel = productOptionLabel(base);
+    const secondLabel = productOptionLabel(second);
+    expect(firstLabel).toContain('同名合页');
+    expect(firstLabel).toContain('P-SAME');
+    expect(firstLabel).toContain('50/箱');
+    expect(firstLabel).toContain('箱');
+    expect(firstLabel).toContain(base.id);
+    expect(secondLabel).toContain('20/包');
+    expect(secondLabel).toContain(second.id);
+    expect(firstLabel).not.toBe(secondLabel);
+
+    const missing = productNameOf([], base.id);
+    expect(missing).not.toBe(base.id.slice(0, 8));
+    expect(missing).toContain('商品信息不可见');
+    expect(missing).toContain(base.id);
+  });
+});
+
 describe('到货确认（D31 / D68③）', () => {
-  it('receive 打到 /internal-trade-orders/{id}/receive，body 是 { confirm: true }，带 If-Match', async () => {
+  it('receive 打到 /internal-trade-orders/{id}/receive，body 必须带显式商品映射，带 If-Match', async () => {
     const post = vi.fn().mockResolvedValue({});
     const client = { post } as unknown as Parameters<typeof createInternalTradesApi>[0];
     const api = createInternalTradesApi(client);
+    const mappings = [
+      {
+        sourceProductId: '00000000-0000-4000-8000-000000000101',
+        targetProductId: '00000000-0000-4000-8000-000000000201',
+      },
+    ];
 
-    await api.receive('n1', 2);
+    await api.receive('n1', 2, mappings);
 
     expect(post).toHaveBeenCalledWith(
       '/internal-trade-orders/n1/receive',
-      { confirm: true },
+      { confirm: true, productMappings: mappings },
       { headers: { 'If-Match': '"2"' } },
     );
   });
@@ -72,6 +147,54 @@ describe('到货确认（D31 / D68③）', () => {
     expect(receiveDisabledReason('进行中')).toContain('还没发货');
     expect(receiveDisabledReason('已完成')).toContain('已到货确认');
     expect(receiveDisabledReason('已取消')).toContain('已作废');
+  });
+
+  it('到货映射：每个源商品都要显式选目标商品，且目标必须属于接收公司、不能多个源共用一个目标', () => {
+    const order = {
+      lines: [LINE, { ...LINE, batchIds: ['00000000-0000-4000-8000-000000000402'] }],
+    };
+    const sourceId = LINE.productId;
+    const target: Product = {
+      id: '00000000-0000-4000-8000-000000000201',
+      tenantId: '00000000-0000-4000-8000-000000000010',
+      companyId: DRAFT.toCompanyId,
+      productNo: null,
+      name: '接收方商品',
+      aliases: [],
+      specification: null,
+      unit: '箱',
+      defaultSalePrice: null,
+      version: 1,
+      createdAt: '2026-11-08T00:00:00.000Z',
+      updatedAt: '2026-11-08T00:00:00.000Z',
+    };
+    expect(receiveSourceProductIds(order)).toEqual([sourceId]);
+    expect(receiveMappingError(order, {}, [target])).toContain('每个发出方商品');
+    expect(receiveMappingError(order, { [sourceId]: target.id }, [target])).toBeNull();
+    expect(
+      receiveMappingError(
+        order,
+        { [sourceId]: '00000000-0000-4000-8000-000000009999' },
+        [target],
+      ),
+    ).toContain('不属于接收公司');
+    expect(buildReceiveMappings(order, { [sourceId]: target.id })).toEqual([
+      { sourceProductId: sourceId, targetProductId: target.id },
+    ]);
+
+    const twoSources = {
+      lines: [LINE, { ...LINE, productId: '00000000-0000-4000-8000-000000000102' }],
+    };
+    expect(
+      receiveMappingError(
+        twoSources,
+        {
+          [LINE.productId]: target.id,
+          '00000000-0000-4000-8000-000000000102': target.id,
+        },
+        [target],
+      ),
+    ).toContain('不能同时对应多个');
   });
 });
 

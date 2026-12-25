@@ -8575,8 +8575,27 @@ paths:
                 confirm:
                   type: boolean
                   const: true
+                productMappings:
+                  minItems: 1
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      sourceProductId:
+                        type: string
+                        format: uuid
+                        pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                      targetProductId:
+                        type: string
+                        format: uuid
+                        pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                    required:
+                      - sourceProductId
+                      - targetProductId
+                    additionalProperties: false
               required:
                 - confirm
+                - productMappings
               additionalProperties: false
   /api/v1/settlement-orders:
     get:
@@ -15028,6 +15047,7 @@ components:
                     - already_completed
                     - already_cancelled
                     - has_downstream
+                    - has_receipt_balance
                 - type: "null"
           required:
             - allowed

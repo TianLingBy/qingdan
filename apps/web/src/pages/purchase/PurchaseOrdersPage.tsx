@@ -154,10 +154,47 @@ function SortableHead(props: {
   );
 }
 
+type LineTransitTo = 'warehouse' | 'processor';
+
 interface LineDraft {
   productId: string;
   qty: string;
   unitPrice: string;
+  /** 行级到货去向（D94 ①）：编辑时随草稿保留，保存时原样回传；新增行不带默认去向。 */
+  transitTo?: LineTransitTo;
+  /** 直发加工厂 id（仅 transitTo === 'processor' 时使用）；按行保存，不串行。 */
+  processorId?: string;
+}
+
+/** 详情行 → 编辑草稿：只取允许编辑的字段，逐行保留 transitTo / processorId（缺失不补默认值）。 */
+export function lineDraftFromDetail(line: PurchaseOrderDetail['lines'][number]): LineDraft {
+  return {
+    productId: line.productId,
+    qty: line.qty,
+    unitPrice: line.unitPrice ?? '',
+    ...(line.transitTo === undefined ? {} : { transitTo: line.transitTo }),
+    ...(line.processorId === undefined ? {} : { processorId: line.processorId }),
+  };
+}
+
+/** 编辑草稿 → 修改入参行：只回传契约允许字段；缺失的去向字段不凭空补默认值。 */
+export function linePayloadFromDraft(line: LineDraft): {
+  productId: string;
+  qty: string;
+  unitPrice: string;
+  amount: string;
+  transitTo?: LineTransitTo;
+  processorId?: string;
+} {
+  const processorId = line.processorId?.trim();
+  return {
+    productId: line.productId.trim(),
+    qty: line.qty.trim(),
+    unitPrice: line.unitPrice.trim(),
+    amount: multiplyDecimal(line.qty.trim(), line.unitPrice.trim()),
+    ...(line.transitTo === undefined ? {} : { transitTo: line.transitTo }),
+    ...(processorId ? { processorId } : {}),
+  };
 }
 
 interface FeeDraft {
@@ -243,13 +280,22 @@ function StatusBadge({ status }: { status: PurchaseOrderStatus }) {
   return <DocPill label={status} tone={STATUS_TONE[status] ?? 'cancel'} />;
 }
 
-function feeAmountOf(fee: FeeDraft): string {
-  const manual = fee.amount.trim();
-  if (manual.length > 0) return manual;
+function autoFeeAmountOf(fee: FeeDraft): string {
   if (isPositiveDecimal(fee.qty) && isPositiveDecimal(fee.unitPrice)) {
     return multiplyDecimal(fee.qty, fee.unitPrice);
   }
   return '0';
+}
+
+/**
+ * 费用金额预览值（求和 / placeholder 用）：
+ * 手填输入保持原样存在 `fee.amount` 里；只有合法非负小数才参与合计，中间态（`1.`、`abc`、负数）
+ * 先按 0 参与预览，由 validateDraft 拦截提交，绝不让 sumDecimal 抛错炸掉整页。
+ */
+export function feeAmountOf(fee: FeeDraft): string {
+  const manual = fee.amount.trim();
+  if (manual.length > 0) return isPositiveDecimal(manual) ? manual : '0';
+  return autoFeeAmountOf(fee);
 }
 
 function lineAmountOf(line: LineDraft): string | null {
@@ -284,6 +330,9 @@ export function validateDraft(
     if (!isPositiveDecimal(line.qty)) errors.push(`${row}：数量必须是非负数字（最多 6 位小数）`);
     else if (Number(line.qty) === 0) errors.push(`${row}：数量必须大于 0`);
     if (!isPositiveDecimal(line.unitPrice)) errors.push(`${row}：单价必须是非负数字`);
+    if (line.transitTo === 'processor' && !line.processorId?.trim()) {
+      errors.push(`${row}：直发加工厂必须选择加工厂`);
+    }
   });
 
   fees.forEach((fee, index) => {
@@ -730,7 +779,7 @@ export function OrderForm({
                   <th>费用名称</th>
                   <th className="num">数量</th>
                   <th className="num">单价</th>
-                  <th className="num">金额（可负）</th>
+                  <th className="num">金额（非负，留空自动算）</th>
                   <th>备注</th>
                   <th />
                 </tr>
@@ -768,7 +817,7 @@ export function OrderForm({
                         inputMode="decimal"
                         value={fee.amount}
                         onChange={(event) => onFeeChange(index, { amount: event.target.value })}
-                        placeholder={feeAmountOf({ ...fee, amount: '' })}
+                        placeholder={autoFeeAmountOf(fee)}
                         className="ipt"
                       />
                     </td>
@@ -1317,12 +1366,7 @@ export function PurchaseOrdersPage() {
   const save = useMutation({
     mutationFn: async () => {
       if (!meData) throw new Error('会话未就绪，请刷新后重试');
-      const payloadLines = lines.map((line) => ({
-        productId: line.productId.trim(),
-        qty: line.qty.trim(),
-        unitPrice: line.unitPrice.trim(),
-        amount: multiplyDecimal(line.qty.trim(), line.unitPrice.trim()),
-      }));
+      const payloadLines = lines.map(linePayloadFromDraft);
       const payloadFees = fees.map((fee) => ({
         feeName: fee.feeName.trim(),
         qty: fee.qty.trim(),
@@ -1606,13 +1650,8 @@ export function PurchaseOrdersPage() {
     setEditing(order);
     setFormSupplierId(order.supplierId);
     // 无看价权限时单价是 null，改单会把这些行改成 0：干脆不让改（按钮已禁用，这里再兜一层）。
-    setLines(
-      order.lines.map((line) => ({
-        productId: line.productId,
-        qty: line.qty,
-        unitPrice: line.unitPrice ?? '',
-      })),
-    );
+    // 逐行带回 transitTo / processorId：只改数量不能把直发加工厂去向洗掉。
+    setLines(order.lines.map(lineDraftFromDetail));
     setFees(
       order.fees.map((fee) => ({
         feeName: fee.feeName,

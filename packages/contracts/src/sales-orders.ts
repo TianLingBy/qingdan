@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import type { CancelDecision } from './documents.js';
 import { defineRoute, type RouteDef } from './registry.js';
 import { PageQuerySchema, PageableSchema, pagedResultSchema } from './pagination.js';
 import { SalesReceiptSchema } from './sales-receipts.js';
@@ -142,12 +141,19 @@ export const SalesOrderSchema = z.object({
 export type SalesOrder = z.infer<typeof SalesOrderSchema>;
 
 /**
- * 「是否可取消」口径（D21）：与 `documents.ts` 的 `CancelDecision` 一一对应，
- * 由实现侧调用 `canCancel` 推导后回给前端，前端直接渲染，不自行重算。
+ * 「是否可取消」口径（D21）：在通用 `canCancel` 的三种原因上，E 单额外要求
+ * 收款余额必须先退到 0（`has_receipt_balance`），否则取消后余额会挂在已取消单上。
+ * 由实现侧推导后回给前端，前端直接渲染，不自行重算。
  */
-export const SalesOrderCancelableSchema: z.ZodType<CancelDecision> = z.object({
+export const SALES_ORDER_CANCEL_REASONS = [
+  'already_completed',
+  'already_cancelled',
+  'has_downstream',
+  'has_receipt_balance',
+] as const;
+export const SalesOrderCancelableSchema = z.object({
   allowed: z.boolean(),
-  reason: z.enum(['already_completed', 'already_cancelled', 'has_downstream']).nullable(),
+  reason: z.enum(SALES_ORDER_CANCEL_REASONS).nullable(),
 });
 export type SalesOrderCancelable = z.infer<typeof SalesOrderCancelableSchema>;
 
