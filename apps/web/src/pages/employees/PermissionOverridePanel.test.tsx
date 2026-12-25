@@ -149,6 +149,61 @@ describe('读取 / 保存失败提示（401/403/404/409/422/网络必须分得�
   });
 });
 
+describe('个人权限预览 / 保存：来源校验失败按来源提示复用，不冒充权限不足', () => {
+  const error = (status: number, code: string, message: string, details?: unknown) =>
+    new ApiError({ status, code, message, details });
+  const sourceMessages = [
+    'Cookie 认证的非安全请求必须携带同源 Origin 或 Referer',
+    'Cookie 认证的非安全请求来源与本站不同源',
+  ] as const;
+
+  it.each(sourceMessages)('保存失败提示（%s）准确可操作且不回显原文', (message) => {
+    const text = describeOverrideSaveError(error(403, 'FORBIDDEN', message));
+    expect(text).toContain('请求来源未通过校验');
+    expect(text).toContain('使用正式 HTTPS 入口');
+    expect(text).toContain('联系维护人员');
+    expect(text).not.toContain(message);
+    expect(text).not.toContain('permission.read');
+    expect(text).not.toContain('permission.update');
+    expect(text).not.toContain('老板');
+    expect(text).not.toMatch(/https?:\/\//);
+    expect(text).not.toMatch(/1[0-9]{10}/);
+    expect(text).not.toMatch(/token|password|secret/i);
+  });
+
+  it.each(sourceMessages)('保存请求收到来源 403（%s）：只发一次原 PATCH（原 If-Match / 请求体），不自动重试也不重读', async (message) => {
+    const fetchMock = vi.fn();
+    fetchMock.mockResolvedValueOnce(jsonResponse({ code: 'FORBIDDEN', message }, 403));
+    vi.stubGlobal('fetch', fetchMock);
+    const payload: PermissionOverrideEntry[] = [{ domain: 'audit', action: 'read', granted: true }];
+
+    const outcome = await saveOverridesAndReload('emp-2', payload, { etag: '"8"' });
+
+    expect(outcome.status).toBe('error');
+    expect(outcome.message.kind).toBe('error');
+    expect(outcome.message.text).toContain('请求来源未通过校验');
+    expect(outcome.message.text).toContain('HTTPS');
+    expect(outcome.message.text).toContain('联系维护人员');
+    expect(outcome.message.text).not.toContain(message);
+    expect(outcome.message.text).not.toContain('老板');
+    expect(outcome.reloaded).toBeNull();
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[0]).toBe('/api/v1/employees/emp-2/permissions');
+    expect(calls[0]?.[1]?.method).toBe('PATCH');
+    expect(new Headers(calls[0]?.[1]?.headers).get('If-Match')).toBe('"8"');
+    expect(JSON.parse(String(calls[0]?.[1]?.body))).toEqual({ overrides: payload });
+  });
+
+  it('读取若收到来源 403 也复用来源提示，而非误报 permission.read', () => {
+    const message = sourceMessages[0];
+    const text = describeOverridesReadError(error(403, 'FORBIDDEN', message));
+    expect(text).toContain('请求来源未通过校验');
+    expect(text).not.toContain('permission.read');
+    expect(text).not.toContain(message);
+  });
+});
+
 describe('PermissionOverrideReader：延迟返回切换员工必须丢弃旧数据', () => {
   it('读取当前员工覆盖并回调加载中 / 成功 / 结束', async () => {
     const calls: { employeeId: string; signal: AbortSignal | undefined }[] = [];

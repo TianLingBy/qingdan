@@ -13,6 +13,10 @@ import {
 } from '../../api/platform';
 import { ApiError } from '../../api/client';
 import { allows } from '../../lib/access';
+import {
+  REQUEST_ORIGIN_REJECTION_MESSAGE,
+  isRequestOriginRejection,
+} from '../../lib/write-error';
 import { ACTION_WORDS, DOMAIN_WORDS, describeDeny, hasFullScope } from './domain-words';
 
 /**
@@ -82,6 +86,9 @@ export function formatOverrideEntries(entries: readonly PermissionOverrideEntry[
 /** 读取个人覆盖失败的人话提示（401 未登录 / 403 缺 permission.read / 404 跨户或不存在 / 网络）。 */
 export function describeOverridesReadError(error: unknown): string {
   if (error instanceof ApiError) {
+    if (isRequestOriginRejection(error)) {
+      return `读取个人覆盖失败：${REQUEST_ORIGIN_REJECTION_MESSAGE}`;
+    }
     if (error.status === 401) {
       return '登录已失效（401），请重新登录后再读取个人权限覆盖。';
     }
@@ -102,6 +109,9 @@ export function describeOverridesReadError(error: unknown): string {
 /** 保存个人覆盖失败的人话提示（401 / 403 / 404 / 409 / 422 / 网络都不假成功）。 */
 export function describeOverrideSaveError(error: unknown): string {
   if (error instanceof ApiError) {
+    if (isRequestOriginRejection(error)) {
+      return `保存失败：${REQUEST_ORIGIN_REJECTION_MESSAGE}`;
+    }
     if (error.status === 401) {
       return '登录已失效（401），保存未生效，请重新登录后再试。';
     }
@@ -541,7 +551,9 @@ export function PermissionOverridePanel({
       }
     } catch (error) {
       if (!isActiveTarget(targetId)) return;
-      if (error instanceof ApiError && error.status === 403) {
+      if (isRequestOriginRejection(error)) {
+        setMessage({ kind: 'error', text: `提交失败：${REQUEST_ORIGIN_REJECTION_MESSAGE}` });
+      } else if (error instanceof ApiError && error.status === 403) {
         setMessage({ kind: 'error', text: describeDeny(error.details) });
       } else if (error instanceof ApiError) {
         setMessage({ kind: 'error', text: `${error.message}（${error.code}）` });

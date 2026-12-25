@@ -7,6 +7,11 @@ import { Icon } from '../../components/icons/Icon';
 import { ACTION_WORDS, DOMAIN_WORDS } from '../employees/domain-words';
 import { authApi, authKeys } from '../auth/auth-api';
 import { allows } from '../../lib/access';
+import {
+  REQUEST_ORIGIN_REJECTION_MESSAGE,
+  isMissingScopeError,
+  isRequestOriginRejection,
+} from '../../lib/write-error';
 import { Actions, Alert, Button, LoadingState, PageHeader, Seg, StateBlock, StateCenter } from '../../ui';
 
 /**
@@ -409,7 +414,7 @@ export function PermissionsPage() {
   );
 }
 
-function describeError(e: unknown, fallback: string): string {
+export function describeError(e: unknown, fallback: string): string {
   if (e instanceof ApiError) {
     if (e.status === 428) return `${fallback}：缺少 If-Match 版本头，请刷新后重试。`;
     const reason = (e.details as { reason?: string } | null)?.reason;
@@ -420,7 +425,15 @@ function describeError(e: unknown, fallback: string): string {
       return `${fallback}：当前状态不允许该操作，请按提示调整后重试。`;
     }
     if (e.status === 409) return `${fallback}：版本冲突（别人已先改过）`;
-    if (e.status === 403) return `${fallback}：缺少权限设置权限（permission.update），请联系老板开通。`;
+    if (e.status === 403) {
+      if (isRequestOriginRejection(e)) {
+        return `${fallback}：${REQUEST_ORIGIN_REJECTION_MESSAGE}`;
+      }
+      if (isMissingScopeError(e, 'permission.update')) {
+        return `${fallback}：缺少权限设置权限（permission.update），请联系老板开通。`;
+      }
+      return `${fallback}：服务端拒绝了本次操作（403），无法确认具体原因；请刷新页面后重试，仍失败请联系维护人员。`;
+    }
     return `${fallback}：${e.message}（${e.code}）`;
   }
   return fallback;

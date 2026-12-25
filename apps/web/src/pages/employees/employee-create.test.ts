@@ -271,6 +271,24 @@ describe('新增员工：错误提示保留草稿且不误报成功', () => {
     }
   });
 
+  it.each([
+    'Cookie 认证的非安全请求必须携带同源 Origin 或 Referer',
+    'Cookie 认证的非安全请求来源与本站不同源',
+  ])('新增员工遇到来源校验 403（%s）：提示来源与正式 HTTPS 入口，保留填写内容，不误报 employee.create', (message) => {
+    const result = describeEmployeeCreateError(apiError(403, 'FORBIDDEN', message));
+    expect(result.message).toContain('请求来源未通过校验');
+    expect(result.message).toContain('使用正式 HTTPS 入口');
+    expect(result.message).toContain('联系维护人员');
+    expect(result.message).toContain('当前填写内容已保留');
+    expect(result.message).not.toContain(message);
+    expect(result.message).not.toContain('employee.create');
+    expect(result.message).not.toContain('老板');
+    expect(result.message).not.toMatch(/https?:\/\//);
+    expect(result.message).not.toMatch(/1[0-9]{10}/);
+    expect(result.message).not.toMatch(/token|password|secret/i);
+    expect(result.phoneError).toBeNull();
+  });
+
   it('候选读取失败的提示区分 403 缺权限与普通失败', () => {
     const forbidden = describeCandidateLoadError(
       'company',
@@ -282,6 +300,17 @@ describe('新增员工：错误提示保留草稿且不误报成功', () => {
     const failed = describeCandidateLoadError('position', apiError(500, 'INTERNAL_ERROR', '服务暂不可用'));
     expect(failed).toContain('岗位候选读取失败');
     expect(failed).toContain('暂时不能提交');
+  });
+
+  it('候选读取若收到来源校验 403，也复用来源提示而非误报缺读取权限', () => {
+    const message = 'Cookie 认证的非安全请求来源与本站不同源';
+    const text = describeCandidateLoadError('position', apiError(403, 'FORBIDDEN', message));
+    expect(text).toContain('请求来源未通过校验');
+    expect(text).toContain('使用正式 HTTPS 入口');
+    expect(text).toContain('联系维护人员');
+    expect(text).toContain('暂时不能提交');
+    expect(text).not.toContain('permission.read');
+    expect(text).not.toContain(message);
   });
 
   it('成功文案只念工号和姓名，不冒充已设置密码', () => {
