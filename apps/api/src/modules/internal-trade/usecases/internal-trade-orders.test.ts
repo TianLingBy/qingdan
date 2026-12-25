@@ -270,8 +270,8 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     );
     await test.database.query(
       `UPDATE inventory_batch
-          SET inbound_qty = 1000, in_transit_qty = 0, pending_execution_qty = 0,
-              company_id = $1::uuid
+          SET inbound_qty = 1000, in_transit_qty = 0, outbound_transit_qty = 0,
+              pending_execution_qty = 0, company_id = $1::uuid
         WHERE tenant_id = $2
           AND batch_no IN ('N-UNIT-A', 'N-UNIT-B', 'N-UNIT-C')`,
       [DEMO_IDS.companyId, DEMO_IDS.tenantId],
@@ -873,7 +873,7 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     expect(audit.rows).toEqual([{ action: 'internal_trade.order.dispatch', result: 'success' }]);
 
     await test.database.query(
-      `UPDATE inventory_batch SET in_transit_qty = 0 WHERE id IN ($1::uuid, $2::uuid)`,
+      `UPDATE inventory_batch SET in_transit_qty = 0, outbound_transit_qty = 0 WHERE id IN ($1::uuid, $2::uuid)`,
       [BATCH_A_ID, BATCH_B_ID],
     );
   });
@@ -1078,7 +1078,7 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     expect(state.headers.ETag).toBe('"4"');
 
     await test.database.query(
-      `UPDATE inventory_batch SET in_transit_qty = 0 WHERE id IN ($1::uuid, $2::uuid)`,
+      `UPDATE inventory_batch SET in_transit_qty = 0, outbound_transit_qty = 0 WHERE id IN ($1::uuid, $2::uuid)`,
       [BATCH_A_ID, BATCH_B_ID],
     );
   });
@@ -1136,7 +1136,7 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     );
 
     await test.database.query(
-      `UPDATE inventory_batch SET in_transit_qty = 0 WHERE id IN ($1::uuid, $2::uuid)`,
+      `UPDATE inventory_batch SET in_transit_qty = 0, outbound_transit_qty = 0 WHERE id IN ($1::uuid, $2::uuid)`,
       [BATCH_A_ID, BATCH_B_ID],
     );
   });
@@ -1150,7 +1150,7 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     }).ctx);
     // 外部把 BATCH_A 的在途量改小，模拟数据被别处动过。
     await test.database.query(
-      `UPDATE inventory_batch SET in_transit_qty = 0 WHERE id = $1::uuid`,
+      `UPDATE inventory_batch SET in_transit_qty = 0, outbound_transit_qty = 0 WHERE id = $1::uuid`,
       [BATCH_A_ID],
     );
 
@@ -1177,7 +1177,7 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     expect(batches.rows).toEqual([{ in_transit_qty: '0' }, { in_transit_qty: '1' }]);
 
     await test.database.query(
-      `UPDATE inventory_batch SET in_transit_qty = 0 WHERE id IN ($1::uuid, $2::uuid)`,
+      `UPDATE inventory_batch SET in_transit_qty = 0, outbound_transit_qty = 0 WHERE id IN ($1::uuid, $2::uuid)`,
       [BATCH_A_ID, BATCH_B_ID],
     );
   });
@@ -1206,7 +1206,7 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     );
 
     await test.database.query(
-      `UPDATE inventory_batch SET in_transit_qty = 0 WHERE id IN ($1::uuid, $2::uuid)`,
+      `UPDATE inventory_batch SET in_transit_qty = 0, outbound_transit_qty = 0 WHERE id IN ($1::uuid, $2::uuid)`,
       [BATCH_A_ID, BATCH_B_ID],
     );
   });
@@ -1446,7 +1446,7 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
       await test.database.query(
         `UPDATE inventory_batch
             SET inbound_qty = inbound_qty + $1::amount, in_transit_qty = 0,
-                company_id = $2::uuid
+                outbound_transit_qty = 0, company_id = $2::uuid
           WHERE id = $3::uuid`,
         [split.rows[0].inbound_qty, DEMO_IDS.companyId, BATCH_A_ID],
       );
@@ -1589,7 +1589,7 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
       );
       await test.database.query(
         `UPDATE inventory_batch
-            SET inbound_qty = 1000, in_transit_qty = 0, company_id = $2::uuid
+            SET inbound_qty = 1000, in_transit_qty = 0, outbound_transit_qty = 0, company_id = $2::uuid
           WHERE id = $1::uuid`,
         [BATCH_A_ID, DEMO_IDS.companyId],
       );
@@ -1763,7 +1763,7 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
       );
       await test.database.query(
         `UPDATE inventory_batch
-            SET inbound_qty = 1000, in_transit_qty = 0, company_id = $2::uuid
+            SET inbound_qty = 1000, in_transit_qty = 0, outbound_transit_qty = 0, company_id = $2::uuid
           WHERE id = $1::uuid`,
         [BATCH_A_ID, DEMO_IDS.companyId],
       );
@@ -1803,7 +1803,9 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
       );
       // 人为把在途量压到本单数量以下，让 transferBatches 在扣减阶段失败。
       await test.database.query(
-        `UPDATE inventory_batch SET in_transit_qty = $1::amount WHERE id = $2::uuid`,
+        `UPDATE inventory_batch
+            SET in_transit_qty = $1::amount, outbound_transit_qty = $1::amount
+          WHERE id = $2::uuid`,
         [before.rows[0]!.in_transit_qty, BATCH_B_ID],
       );
 
@@ -1849,7 +1851,8 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
       );
       await test.database.query(
         `UPDATE inventory_batch
-            SET inbound_qty = $1::amount, in_transit_qty = $2::amount, company_id = $3::uuid
+            SET inbound_qty = $1::amount, in_transit_qty = $2::amount,
+                outbound_transit_qty = $2::amount, company_id = $3::uuid
           WHERE id = $4::uuid`,
         [
           before.rows[0]!.inbound_qty,
@@ -1859,5 +1862,212 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
         ],
       );
     }
+  });
+
+  it('试点3：批次100执行占用40时，N 发60成功、再发40拒绝；收60成功且原批余40仍占用40', async () => {
+    await test.database.query(
+      `UPDATE inventory_batch
+          SET inbound_qty = 100, referenced_qty = 0, in_transit_qty = 0,
+              outbound_transit_qty = 0, pending_execution_qty = 40
+        WHERE id = $1::uuid`,
+      [BATCH_A_ID],
+    );
+    const first = await createOne({
+      lines: [{ productId: PRODUCT_ID, batchIds: [BATCH_A_ID], qty: '60', unitPrice: '15', amount: '900' }],
+    });
+    const second = await createOne({
+      lines: [{ productId: PRODUCT_ID, batchIds: [BATCH_A_ID], qty: '40', unitPrice: '15', amount: '600' }],
+    });
+
+    const dispatched = await dispatchInternalTradeOrder(
+      writeCtx({}, {
+        params: { id: first.id },
+        body: { confirm: true },
+        headers: { 'if-match': '"1"' },
+      }).ctx,
+    );
+    expect(dispatched.status).toBe('在途');
+    const afterFirst = await test.database.query<{
+      inbound_qty: string;
+      pending_execution_qty: string;
+      in_transit_qty: string;
+      available_qty: string;
+    }>(
+      `SELECT trim_scale(inbound_qty) AS inbound_qty,
+              trim_scale(pending_execution_qty) AS pending_execution_qty,
+              trim_scale(in_transit_qty) AS in_transit_qty,
+              trim_scale(available_qty) AS available_qty
+         FROM inventory_batch WHERE id = $1::uuid`,
+      [BATCH_A_ID],
+    );
+    expect(afterFirst.rows[0]).toEqual({
+      inbound_qty: '100',
+      pending_execution_qty: '40',
+      in_transit_qty: '60',
+      available_qty: '0',
+    });
+
+    await expectAppError(
+      () =>
+        dispatchInternalTradeOrder(
+          writeCtx({}, {
+            params: { id: second.id },
+            body: { confirm: true },
+            headers: { 'if-match': '"1"' },
+          }).ctx,
+        ),
+      'VERSION_CONFLICT',
+    );
+    const secondState = await test.database.query<{ status: string; version: number }>(
+      `SELECT status, version FROM internal_trade_order WHERE id = $1::uuid`,
+      [second.id],
+    );
+    expect(secondState.rows[0]).toEqual({ status: '进行中', version: 1 });
+
+    const received = await receiveInternalTradeOrder(
+      writeCtx({}, {
+        params: { id: first.id },
+        body: { confirm: true },
+        headers: { 'if-match': '"2"' },
+      }).ctx,
+    );
+    expect(received.status).toBe('已完成');
+    const original = await test.database.query<{
+      inbound_qty: string;
+      pending_execution_qty: string;
+      in_transit_qty: string;
+      available_qty: string;
+    }>(
+      `SELECT trim_scale(inbound_qty) AS inbound_qty,
+              trim_scale(pending_execution_qty) AS pending_execution_qty,
+              trim_scale(in_transit_qty) AS in_transit_qty,
+              trim_scale(available_qty) AS available_qty
+         FROM inventory_batch WHERE id = $1::uuid`,
+      [BATCH_A_ID],
+    );
+    expect(original.rows[0]).toEqual({
+      inbound_qty: '40',
+      pending_execution_qty: '40',
+      in_transit_qty: '0',
+      available_qty: '0',
+    });
+    const split = await test.database.query<{
+      inbound_qty: string;
+      available_qty: string;
+      split_from_batch_id: string;
+    }>(
+      `SELECT trim_scale(inbound_qty) AS inbound_qty,
+              trim_scale(available_qty) AS available_qty,
+              split_from_batch_id::text AS split_from_batch_id
+         FROM inventory_batch WHERE split_order_id = $1::uuid`,
+      [first.id],
+    );
+    expect(split.rows[0]).toEqual({
+      inbound_qty: '60',
+      available_qty: '60',
+      split_from_batch_id: BATCH_A_ID,
+    });
+  });
+
+  it('试点3：逆序占用与多段部分发/收/撤销不互相误伤，保留剩余未占用库存可发', async () => {
+    await test.database.query(
+      `UPDATE inventory_batch
+          SET inbound_qty = 150, referenced_qty = 0, in_transit_qty = 0,
+              outbound_transit_qty = 0, pending_execution_qty = 0
+        WHERE id = $1::uuid`,
+      [BATCH_A_ID],
+    );
+    const first = await createOne({
+      lines: [{ productId: PRODUCT_ID, batchIds: [BATCH_A_ID], qty: '60', unitPrice: '15', amount: '900' }],
+    });
+    await dispatchInternalTradeOrder(
+      writeCtx({}, {
+        params: { id: first.id },
+        body: { confirm: true },
+        headers: { 'if-match': '"1"' },
+      }).ctx,
+    );
+    // N 先占用 60 后，再出现 40 执行占用（逆序）；剩余未占用 50 仍可发。
+    await test.database.query(
+      `UPDATE inventory_batch SET pending_execution_qty = 40 WHERE id = $1::uuid`,
+      [BATCH_A_ID],
+    );
+    const second = await createOne({
+      lines: [{ productId: PRODUCT_ID, batchIds: [BATCH_A_ID], qty: '45', unitPrice: '15', amount: '675' }],
+    });
+    await dispatchInternalTradeOrder(
+      writeCtx({}, {
+        params: { id: second.id },
+        body: { confirm: true },
+        headers: { 'if-match': '"1"' },
+      }).ctx,
+    );
+    const afterBoth = await test.database.query<{
+      in_transit_qty: string;
+      available_qty: string;
+    }>(
+      `SELECT trim_scale(in_transit_qty) AS in_transit_qty,
+              trim_scale(available_qty) AS available_qty
+         FROM inventory_batch WHERE id = $1::uuid`,
+      [BATCH_A_ID],
+    );
+    expect(afterBoth.rows[0]).toEqual({ in_transit_qty: '105', available_qty: '5' });
+
+    const received = await receiveInternalTradeOrder(
+      writeCtx({}, {
+        params: { id: first.id },
+        body: { confirm: true },
+        headers: { 'if-match': '"2"' },
+      }).ctx,
+    );
+    expect(received.status).toBe('已完成');
+    const afterReceive = await test.database.query<{
+      inbound_qty: string;
+      pending_execution_qty: string;
+      in_transit_qty: string;
+      available_qty: string;
+    }>(
+      `SELECT trim_scale(inbound_qty) AS inbound_qty,
+              trim_scale(pending_execution_qty) AS pending_execution_qty,
+              trim_scale(in_transit_qty) AS in_transit_qty,
+              trim_scale(available_qty) AS available_qty
+         FROM inventory_batch WHERE id = $1::uuid`,
+      [BATCH_A_ID],
+    );
+    expect(afterReceive.rows[0]).toEqual({
+      inbound_qty: '90',
+      pending_execution_qty: '40',
+      in_transit_qty: '45',
+      available_qty: '5',
+    });
+
+    const revoked = await revokeDispatchInternalTradeOrder(
+      writeCtx({}, {
+        params: { id: second.id },
+        body: { confirm: true, reason: '恢复剩余库存' },
+        headers: { 'if-match': '"2"' },
+        auditReason: '恢复剩余库存',
+      }).ctx,
+    );
+    expect(revoked.status).toBe('进行中');
+    const afterRevoke = await test.database.query<{
+      inbound_qty: string;
+      pending_execution_qty: string;
+      in_transit_qty: string;
+      available_qty: string;
+    }>(
+      `SELECT trim_scale(inbound_qty) AS inbound_qty,
+              trim_scale(pending_execution_qty) AS pending_execution_qty,
+              trim_scale(in_transit_qty) AS in_transit_qty,
+              trim_scale(available_qty) AS available_qty
+         FROM inventory_batch WHERE id = $1::uuid`,
+      [BATCH_A_ID],
+    );
+    expect(afterRevoke.rows[0]).toEqual({
+      inbound_qty: '90',
+      pending_execution_qty: '40',
+      in_transit_qty: '0',
+      available_qty: '50',
+    });
   });
 });

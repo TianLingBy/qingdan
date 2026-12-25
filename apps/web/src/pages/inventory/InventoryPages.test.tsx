@@ -66,6 +66,18 @@ const BATCH: InventoryBatch = {
   pendingExecutionQty: '3',
   availableQty: '82',
   custodianId: 'employee-1',
+  processorHoldings: [
+    {
+      processorId: '00000000-0000-4000-8000-000000000011',
+      processorName: '甲加工厂',
+      qty: '100',
+    },
+    {
+      processorId: '00000000-0000-4000-8000-000000000012',
+      processorName: '乙加工厂',
+      qty: '100',
+    },
+  ],
   version: 1,
   createdAt: '2026-11-10T00:00:00.000Z',
   updatedAt: '2026-11-10T00:00:00.000Z',
@@ -439,6 +451,7 @@ describe('库存数量页（#143）', () => {
     });
 
     expect(html).toContain('公司 / 保管人');
+    expect(html).toContain('加工厂持仓：甲加工厂 100 / 乙加工厂 100');
     expect(html).toContain('构成');
     expect(html).toContain('低库存预警');
     expect(html).toContain('有在途');
@@ -455,6 +468,33 @@ describe('库存数量页（#143）', () => {
     expect(html).toContain('background:var(--transit)');
     expect(html).toContain('background:var(--warn)');
     expect(html).toContain('background:var(--ok)');
+  });
+
+  it('旧批只有加工厂持有字段且无明细时显示可读历史提示，不显示 UUID 也不伪造数量', () => {
+    const legacyBatch: InventoryBatch = {
+      ...BATCH,
+      processorHoldings: [],
+      heldByProcessorId: '00000000-0000-4000-8000-000000000099',
+    };
+    const html = render(<InventoryPage />, (client) => {
+      client.setQueryData(authKeys.me, ME);
+      client.setQueryData(inventoryQueryKeys.batches(INVENTORY_PAGE_FILTERS), {
+        items: [legacyBatch],
+        total: 1,
+        page: 1,
+        pageSize: 20,
+        nextCursor: null,
+      });
+      client.setQueryData(inventoryQueryKeys.alerts(COMPANY_ID), {
+        items: [],
+      });
+    });
+
+    expect(html).toContain('加工厂持仓：历史持有（无明细）');
+    expect(html).not.toContain('00000000-0000-4000-8000-000000000099');
+    const holdingLine = html.match(/加工厂持仓：[^<]*/)?.[0] ?? '';
+    expect(holdingLine).toBe('加工厂持仓：历史持有（无明细）');
+    expect(holdingLine).not.toMatch(/\d/);
   });
 
   it('无 inventory_qty.export 时导出按钮禁用并写明权限', () => {

@@ -26,6 +26,10 @@ export interface StockAdjustmentCommand {
   readonly sourceDocId: string;
   /** 经手人（人类发起人；AI 发起时是委托人，D52）。 */
   readonly handledBy: string;
+  /** 需要核对账面可用量时传入（盘点审批）；锁批次后与当前可用量不一致则 409。 */
+  readonly expectedAvailableQty?: string;
+  /** B 单加工/撤销材料调整时，同步扣减/恢复该加工厂的批次持有量。 */
+  readonly processorId?: string;
 }
 
 export interface StockAdjustmentReceipt {
@@ -105,6 +109,8 @@ export interface StockTransitLineCommand {
   readonly lines: readonly StockReservationLine[];
   /** 加工厂持有 / 释放时使用；null 表示清空持有人。 */
   readonly heldByProcessorId?: string | null;
+  /** B 材料撤销发货：释放 heldByProcessorId 对应的加工厂持有量。 */
+  readonly releaseProcessorHolding?: boolean;
 }
 
 /** 按来源单据处理整批 A 单在途批次（到货 / 撤销发货）。 */
@@ -114,6 +120,22 @@ export interface StockTransitSourceCommand {
   readonly sourceDocType: 'A';
   readonly sourceDocId: string;
   readonly handledBy: string;
+}
+
+/** 到厂后改 B 单：按新加工厂与材料行核对/释放/迁移本单实际持有。 */
+export interface StockOrderHoldingReconcileCommand {
+  readonly tenantId: string;
+  readonly companyId: string;
+  readonly sourceDocId: string;
+  readonly processorId: string;
+  readonly lines: readonly StockReservationLine[];
+}
+
+/** 取消 B 单：释放本单全部实际到厂持有。 */
+export interface StockOrderHoldingReleaseCommand {
+  readonly tenantId: string;
+  readonly companyId: string;
+  readonly sourceDocId: string;
 }
 
 /** 库存写入端口：由 inventory 实现，内部就是 `inventory/services/stock-flow.ts`。 */
@@ -154,6 +176,16 @@ export interface StockFlowPort {
     tx: SqlClient,
     command: StockReservationCommand,
   ): Promise<StockReservationReceipt>;
+  /** 到厂后改 B 单：按新厂/新材料释放或迁移本单实际持有。 */
+  reconcileOrderProcessorHolding(
+    tx: SqlClient,
+    command: StockOrderHoldingReconcileCommand,
+  ): Promise<void>;
+  /** 取消 B 单：释放本单实际到厂持有。 */
+  releaseOrderProcessorHolding(
+    tx: SqlClient,
+    command: StockOrderHoldingReleaseCommand,
+  ): Promise<void>;
 }
 
 /** C 结算单草稿命令（D19 / D70；由 E / N 单完成方发起）。 */

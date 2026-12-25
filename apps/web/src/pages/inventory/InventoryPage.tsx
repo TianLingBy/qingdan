@@ -357,6 +357,14 @@ function InventoryPageView({
                               `small` 里是一个文本节点，拆成两段会让读屏把一个词读成两截，
                               `ui:dom` 也按节点逐个比对。 */}
                           <small>{`保管 ${employeeLabel(batch.custodianId)}`}</small>
+                          {batch.processorHoldings && batch.processorHoldings.length > 0 ? (
+                            <small>{`加工厂持仓：${batch.processorHoldings
+                              .map((holding) => `${holding.processorName} ${formatQty(holding.qty)}`)
+                              .join(' / ')}`}</small>
+                          ) : batch.heldByProcessorId ? (
+                            // 历史批次只有旧单列、没有明细与数量时不臆造数量，也不把 UUID 当工厂名。
+                            <small>加工厂持仓：历史持有（无明细）</small>
+                          ) : null}
                         </td>
                         <NumericCell>{formatQty(batch.inboundQty)}</NumericCell>
                         <td>

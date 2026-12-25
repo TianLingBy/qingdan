@@ -8,6 +8,8 @@ import {
   moveTransitToPending as moveTransitBatchesToPending,
   receiveTransit,
   receiveTransitBySource,
+  reconcileOrderProcessorHolding,
+  releaseOrderProcessorHolding,
   releasePendingReservations,
   reservePendingReservations,
   revokeTransitBatch,
@@ -35,6 +37,8 @@ export const inventoryServices: Pick<
         sourceDocType: command.sourceDocType,
         sourceDocId: command.sourceDocId,
         handledBy: command.handledBy,
+        expectedAvailableQty: command.expectedAvailableQty,
+        processorId: command.processorId,
       }),
     createBatch: async (tx, command) =>
       createStockBatch(tx, {
@@ -77,6 +81,8 @@ export const inventoryServices: Pick<
         handledBy: command.handledBy,
         lines: command.lines,
       }),
+    reconcileOrderProcessorHolding,
+    releaseOrderProcessorHolding,
   },
   // 打印用只读查询：sales 客户联要显示批次号，但不得直读 inventory_batch。
   batchDirectory: {

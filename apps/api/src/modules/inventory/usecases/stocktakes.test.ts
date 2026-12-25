@@ -399,4 +399,197 @@ describe('盘点驳回用例（PGlite + seed 演示租户）', () => {
       'AI_ACTION_FORBIDDEN',
     );
   });
+
+  it('试点2：审批以当前可用量核对账面，盘盈/盘亏正常调整；中途变化明确冲突且不落任何写入', async () => {
+    const gainBatch = '01900000-0000-7000-8000-000000000331';
+    const lossBatch = '01900000-0000-7000-8000-000000000332';
+    const changedBatch = '01900000-0000-7000-8000-000000000333';
+    const occupiedBatch = '01900000-0000-7000-8000-000000000334';
+    const gainStocktake = '01900000-0000-7000-8000-000000000341';
+    const lossStocktake = '01900000-0000-7000-8000-000000000342';
+    const changedStocktake = '01900000-0000-7000-8000-000000000343';
+    const occupiedStocktake = '01900000-0000-7000-8000-000000000344';
+    const insertDetailedBatch = async (
+      id: string,
+      batchNo: string,
+      inboundQty: string,
+      referencedQty: string,
+    ): Promise<void> => {
+      await test.database.query(
+        `INSERT INTO inventory_batch
+           (id, tenant_id, company_id, product_id, batch_no, locked_unit_cost,
+            inbound_qty, referenced_qty, in_transit_qty, pending_execution_qty, custodian_id)
+         VALUES ($1, $2, $3, $4, $5, '10', $6, $7, '0', '0', $8)`,
+        [
+          id,
+          DEMO_IDS.tenantId,
+          DEMO_IDS.companyId,
+          PRODUCT_ID,
+          batchNo,
+          inboundQty,
+          referencedQty,
+          DEMO_IDS.ownerEmployeeId,
+        ],
+      );
+    };
+    const batchOf = async (id: string) =>
+      (
+        await test.database.query<{
+          inbound_qty: string;
+          available_qty: string;
+          version: number;
+        }>(
+          `SELECT trim_scale(inbound_qty) AS inbound_qty,
+                  trim_scale(available_qty) AS available_qty,
+                  version
+             FROM inventory_batch WHERE id = $1::uuid`,
+          [id],
+        )
+      ).rows[0];
+    const flowCountOf = async (id: string) =>
+      (
+        await test.database.query<{ count: number }>(
+          `SELECT count(*)::int AS count FROM inventory_flow WHERE source_doc_id = $1::uuid`,
+          [id],
+        )
+      ).rows[0]?.count;
+
+    // 盘盈：账面是可用量 45（入库 50、已引用 5），不是入库量 50。
+    await insertDetailedBatch(gainBatch, 'ST-PILOT-GAIN', '50', '5');
+    await insertStocktakeRow(test, {
+      id: gainStocktake,
+      stocktakeNo: 'I-0001-20261225-0601',
+      batchId: gainBatch,
+      bookQty: '45',
+      actualQty: '50',
+    });
+    const gained = await approveStocktake(
+      rejectCtx({}, {
+        params: { id: gainStocktake },
+        headers: { 'if-match': '"1"' },
+      }),
+    );
+    expect(gained).toMatchObject({ status: '已批准', version: 2 });
+    expect(await batchOf(gainBatch)).toEqual({
+      inbound_qty: '55',
+      available_qty: '50',
+      version: 2,
+    });
+    expect(await flowCountOf(gainStocktake)).toBe(1);
+
+    // 盘亏：账面可用量 45，实盘 40。
+    await insertDetailedBatch(lossBatch, 'ST-PILOT-LOSS', '50', '5');
+    await insertStocktakeRow(test, {
+      id: lossStocktake,
+      stocktakeNo: 'I-0001-20261225-0602',
+      batchId: lossBatch,
+      bookQty: '45',
+      actualQty: '40',
+    });
+    const lost = await approveStocktake(
+      rejectCtx({}, {
+        params: { id: lossStocktake },
+        headers: { 'if-match': '"1"' },
+      }),
+    );
+    expect(lost).toMatchObject({ status: '已批准', version: 2 });
+    expect(await batchOf(lossBatch)).toEqual({
+      inbound_qty: '45',
+      available_qty: '40',
+      version: 2,
+    });
+    const lostFlow = await test.database.query<{ delta: string }>(
+      `SELECT trim_scale(delta) AS delta FROM inventory_flow WHERE source_doc_id = $1::uuid`,
+      [lossStocktake],
+    );
+    expect(lostFlow.rows).toEqual([{ delta: '-5' }]);
+
+    // 中途库存变化：建单账面 30，审批前可用量变成 25，必须冲突且整笔回滚。
+    await insertDetailedBatch(changedBatch, 'ST-PILOT-CHANGED', '30', '0');
+    await insertStocktakeRow(test, {
+      id: changedStocktake,
+      stocktakeNo: 'I-0001-20261225-0603',
+      batchId: changedBatch,
+      bookQty: '30',
+      actualQty: '20',
+    });
+    await test.database.query(
+      `UPDATE inventory_batch SET inbound_qty = '25' WHERE id = $1::uuid`,
+      [changedBatch],
+    );
+    await expect(
+      approveStocktake(
+        rejectCtx({}, {
+          params: { id: changedStocktake },
+          headers: { 'if-match': '"1"' },
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'VERSION_CONFLICT',
+      details: {
+        reason: 'STOCKTAKE_BOOK_QTY_CHANGED',
+        batchId: changedBatch,
+        bookQty: '30',
+        currentAvailableQty: '25',
+      },
+    });
+    const changedRow = await test.database.query<{ status: string; version: number }>(
+      `SELECT status, version FROM inventory_stocktake WHERE id = $1::uuid`,
+      [changedStocktake],
+    );
+    expect(changedRow.rows[0]).toEqual({ status: '待审批', version: 1 });
+    expect(await batchOf(changedBatch)).toEqual({
+      inbound_qty: '25',
+      available_qty: '25',
+      version: 1,
+    });
+    expect(await flowCountOf(changedStocktake)).toBe(0);
+
+    // 另一类中途变化：库存未动，但被新单占用，可用量从 30 变成 25，同样拒绝。
+    await insertDetailedBatch(occupiedBatch, 'ST-PILOT-OCCUPIED', '30', '0');
+    await insertStocktakeRow(test, {
+      id: occupiedStocktake,
+      stocktakeNo: 'I-0001-20261225-0604',
+      batchId: occupiedBatch,
+      bookQty: '30',
+      actualQty: '20',
+    });
+    await test.database.query(
+      `UPDATE inventory_batch SET pending_execution_qty = '5' WHERE id = $1::uuid`,
+      [occupiedBatch],
+    );
+    let occupiedFailure: unknown;
+    try {
+      await approveStocktake(
+        rejectCtx({}, {
+          params: { id: occupiedStocktake },
+          headers: { 'if-match': '"1"' },
+        }),
+      );
+    } catch (error) {
+      occupiedFailure = error;
+    }
+    expect(occupiedFailure).toBeInstanceOf(AppError);
+    expect(occupiedFailure).toMatchObject({
+      code: 'VERSION_CONFLICT',
+      details: {
+        reason: 'STOCKTAKE_BOOK_QTY_CHANGED',
+        bookQty: '30',
+        currentAvailableQty: '25',
+      },
+    });
+    expect((occupiedFailure as AppError).message).toContain('刷新');
+    expect((occupiedFailure as AppError).message).toContain('重新盘点');
+    const occupiedRow = await test.database.query<{ status: string; version: number }>(
+      `SELECT status, version FROM inventory_stocktake WHERE id = $1::uuid`,
+      [occupiedStocktake],
+    );
+    expect(occupiedRow.rows[0]).toEqual({ status: '待审批', version: 1 });
+    expect(await flowCountOf(occupiedStocktake)).toBe(0);
+    expect(await batchOf(occupiedBatch)).toEqual({
+      inbound_qty: '30',
+      available_qty: '25',
+      version: 1,
+    });
+  });
 });

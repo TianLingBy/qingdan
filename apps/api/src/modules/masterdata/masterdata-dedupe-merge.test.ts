@@ -421,6 +421,46 @@ describe('主数据合并（PGlite + seed 演示租户）', () => {
     const purchaseLineId = await purchaseOrderLine(purchaseId, productId, pair.leftId);
     const batchId = await inventoryBatch(productId, pair.leftId);
     const quoteId = await processorQuote(pair.leftId);
+    // 同批次源/目标都有持有明细时合并累加，不能因唯一键冲突丢失数量。
+    await test.database.query(
+      `INSERT INTO inventory_batch_processor_holding
+         (tenant_id, company_id, batch_id, processor_id, qty)
+       VALUES ($1, $2, $3, $4, 40),
+              ($1, $2, $3, $5, 60)`,
+      [DEMO_IDS.tenantId, DEMO_IDS.companyId, batchId, pair.leftId, pair.rightId],
+    );
+    const sourceHoldLeftId = randomUUID();
+    const sourceHoldRightId = randomUUID();
+    const consumerDocId = randomUUID();
+    await test.database.query(
+      `INSERT INTO inventory_batch_processor_holding_source
+         (tenant_id, company_id, batch_id, processor_id, source_doc_type, source_doc_id, qty, consumed_qty)
+       VALUES ($1, $2, $3, $4, 'B', $6, 40, 10),
+              ($1, $2, $3, $5, 'B', $7, 60, 0)`,
+      [
+        DEMO_IDS.tenantId,
+        DEMO_IDS.companyId,
+        batchId,
+        pair.leftId,
+        pair.rightId,
+        sourceHoldLeftId,
+        sourceHoldRightId,
+      ],
+    );
+    await test.database.query(
+      `INSERT INTO inventory_batch_processor_holding_consumption
+         (tenant_id, company_id, batch_id, processor_id,
+          source_doc_type, source_doc_id, consumer_doc_type, consumer_doc_id, qty)
+       VALUES ($1, $2, $3, $4, 'B', $5, 'B', $6, 10)`,
+      [
+        DEMO_IDS.tenantId,
+        DEMO_IDS.companyId,
+        batchId,
+        pair.leftId,
+        sourceHoldLeftId,
+        consumerDocId,
+      ],
+    );
 
     const result = await merge(ownerCookie, 'req-merge-processor', pair.pairId, {
       direction: 'left_into_right',
@@ -430,8 +470,72 @@ describe('主数据合并（PGlite + seed 演示租户）', () => {
     expect(moved(result.body, 'processing_order', 'processor_id')).toBe(1);
     expect(moved(result.body, 'purchase_order_line', 'processor_id')).toBe(1);
     expect(moved(result.body, 'inventory_batch', 'held_by_processor_id')).toBe(1);
+    expect(moved(result.body, 'inventory_batch_processor_holding', 'processor_id')).toBe(1);
+    expect(moved(result.body, 'inventory_batch_processor_holding_source', 'processor_id')).toBe(1);
+    expect(moved(result.body, 'inventory_batch_processor_holding_consumption', 'processor_id')).toBe(1);
     // 任务书漏列、仓库实测存在的引用（`0007_masterdata_processor.sql:54`）。
     expect(moved(result.body, 'processor_quote', 'processor_id')).toBe(1);
+
+    const holdings = await test.database.query<{ processor_id: string; qty: string }>(
+      `SELECT processor_id::text AS processor_id, trim_scale(qty) AS qty
+         FROM inventory_batch_processor_holding
+        WHERE batch_id = $1
+        ORDER BY processor_id`,
+      [batchId],
+    );
+    expect(holdings.rows).toEqual([{ processor_id: pair.rightId, qty: '100' }]);
+    const holdingSources = await test.database.query<{
+      processor_id: string;
+      source_doc_id: string;
+      qty: string;
+      consumed_qty: string;
+    }>(
+      `SELECT processor_id::text AS processor_id,
+              source_doc_id::text AS source_doc_id,
+              trim_scale(qty) AS qty,
+              trim_scale(consumed_qty) AS consumed_qty
+         FROM inventory_batch_processor_holding_source
+        WHERE batch_id = $1
+        ORDER BY qty`,
+      [batchId],
+    );
+    expect(holdingSources.rows).toEqual([
+      {
+        processor_id: pair.rightId,
+        source_doc_id: sourceHoldLeftId,
+        qty: '40',
+        consumed_qty: '10',
+      },
+      {
+        processor_id: pair.rightId,
+        source_doc_id: sourceHoldRightId,
+        qty: '60',
+        consumed_qty: '0',
+      },
+    ]);
+    const holdingConsumptions = await test.database.query<{
+      processor_id: string;
+      source_doc_id: string;
+      consumer_doc_id: string;
+      qty: string;
+    }>(
+      `SELECT processor_id::text AS processor_id,
+              source_doc_id::text AS source_doc_id,
+              consumer_doc_id::text AS consumer_doc_id,
+              trim_scale(qty) AS qty
+         FROM inventory_batch_processor_holding_consumption
+        WHERE batch_id = $1
+        ORDER BY source_doc_id`,
+      [batchId],
+    );
+    expect(holdingConsumptions.rows).toEqual([
+      {
+        processor_id: pair.rightId,
+        source_doc_id: sourceHoldLeftId,
+        consumer_doc_id: consumerDocId,
+        qty: '10',
+      },
+    ]);
 
     const processing = await test.database.query<{ processor_id: string }>(
       `SELECT processor_id FROM processing_order WHERE id = $1`,

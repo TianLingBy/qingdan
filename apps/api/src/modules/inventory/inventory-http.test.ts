@@ -880,8 +880,8 @@ describe('inventory HTTP 只读切片（PGlite + 0008）', () => {
       companyId: DEMO_IDS.companyId,
       stocktakeNo: 'I-0001-20261105-0201',
       batchId: STOCK_BATCH_APPROVE_ID,
-      bookQty: '50',
-      actualQty: '55',
+      bookQty: '45',
+      actualQty: '50',
     });
 
     const missingIfMatch = await approveStocktakeRequest(
@@ -1023,7 +1023,7 @@ describe('inventory HTTP 只读切片（PGlite + 0008）', () => {
     });
   });
 
-  it('盘点审批盘亏：可用量足够则冲减；会变负则 409 且不落任何写入', async () => {
+  it('盘点审批盘亏：可用量足够则冲减；账面可用量已变化则 409 且不落任何写入', async () => {
     await insertBatch(test, {
       id: STOCK_BATCH_SHORTAGE_ID,
       companyId: DEMO_IDS.companyId,
@@ -1101,15 +1101,16 @@ describe('inventory HTTP 只读切片（PGlite + 0008）', () => {
     expect(insufficientBody).toMatchObject({
       code: 'VERSION_CONFLICT',
       details: {
-        reason: 'insufficient_available_qty',
+        reason: 'STOCKTAKE_BOOK_QTY_CHANGED',
         batchId: STOCK_BATCH_TIGHT_ID,
         batchNo: 'HTTP-STOCK-TIGHT',
-        availableQty: '2',
-        delta: '-10',
+        bookQty: '10',
+        currentAvailableQty: '2',
       },
     });
-    // #269：盘点保留「盘亏调整」口吻，并带批次号便于定位。
-    expect(insufficientBody.message).toContain('盘亏调整');
+    // 账面与当前可用量不一致时明确提示刷新并重新盘点，并带批次号便于定位。
+    expect(insufficientBody.message).toContain('刷新');
+    expect(insufficientBody.message).toContain('重新盘点');
     expect(insufficientBody.message).toContain('HTTP-STOCK-TIGHT');
 
     const tightStocktake = await test.database.query<{ status: string; version: number }>(

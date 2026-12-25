@@ -14372,6 +14372,25 @@ components:
               format: uuid
               pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
             - type: "null"
+        processorHoldings:
+          type: array
+          items:
+            type: object
+            properties:
+              processorId:
+                type: string
+                format: uuid
+                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+              processorName:
+                type: string
+              qty:
+                type: string
+                pattern: ^\d{1,12}(\.\d{1,6})?$
+            required:
+              - processorId
+              - processorName
+              - qty
+            additionalProperties: false
         version:
           type: integer
           minimum: -9007199254740991
@@ -14444,6 +14463,25 @@ components:
               format: uuid
               pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
             - type: "null"
+        processorHoldings:
+          type: array
+          items:
+            type: object
+            properties:
+              processorId:
+                type: string
+                format: uuid
+                pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+              processorName:
+                type: string
+              qty:
+                type: string
+                pattern: ^\d{1,12}(\.\d{1,6})?$
+            required:
+              - processorId
+              - processorName
+              - qty
+            additionalProperties: false
         version:
           type: integer
           minimum: -9007199254740991

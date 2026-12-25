@@ -332,6 +332,18 @@ describe('purchase A 采购单完成用例（PGlite + seed 演示租户）', () 
       held_by_processor_id: null,
       custodian_id: DEMO_IDS.ownerEmployeeId,
     });
+    const directHoldings = await test.database.query<{ processor_id: string; qty: string }>(
+      `SELECT h.processor_id::text AS processor_id, trim_scale(h.qty) AS qty
+         FROM inventory_batch_processor_holding h
+         JOIN inventory_flow f
+           ON f.batch_id = h.batch_id
+          AND f.tenant_id = h.tenant_id
+          AND f.company_id = h.company_id
+          AND f.source_doc_type = 'A'
+          AND f.source_doc_id = $1::uuid`,
+      [order.id],
+    );
+    expect(directHoldings.rows).toEqual([{ processor_id: PROCESSOR_ID, qty: '2' }]);
 
     const received = await receive(order.id, 2);
     expect(received).toMatchObject({ status: '已完成', version: 3 });
@@ -339,8 +351,73 @@ describe('purchase A 采购单完成用例（PGlite + seed 演示租户）', () 
     expect(arrived.map((row) => row.in_transit_qty)).toEqual(['0', '0']);
     expect(arrived.map((row) => row.available_qty)).toEqual(['2', '3']);
     expect(arrived[0]?.held_by_processor_id).toBe(PROCESSOR_ID);
+    // 到货只是从在途转可用；直发加工厂持有明细继续保留。
+    const holdingsAfterReceive = await test.database.query<{ processor_id: string; qty: string }>(
+      `SELECT h.processor_id::text AS processor_id, trim_scale(h.qty) AS qty
+         FROM inventory_batch_processor_holding h
+         JOIN inventory_flow f
+           ON f.batch_id = h.batch_id
+          AND f.tenant_id = h.tenant_id
+          AND f.company_id = h.company_id
+          AND f.source_doc_type = 'A'
+          AND f.source_doc_id = $1::uuid`,
+      [order.id],
+    );
+    expect(holdingsAfterReceive.rows).toEqual([{ processor_id: PROCESSOR_ID, qty: '2' }]);
 
     await expectAppError(revoke(order.id, 3), 'STATE_CONFLICT');
+  });
+
+  it('撤销直发加工厂发货时清理该批持有明细与旧持有人，不在途残留', async () => {
+    const order = await createOne();
+    await ship(order.id, [
+      { lineNo: 1, transitTo: 'processor', processorId: PROCESSOR_ID },
+      { lineNo: 2, transitTo: 'processor', processorId: PROCESSOR_ID },
+    ]);
+    const before = await test.database.query<{ qty: string }>(
+      `SELECT trim_scale(h.qty) AS qty
+         FROM inventory_batch_processor_holding h
+         JOIN inventory_flow f
+           ON f.batch_id = h.batch_id
+          AND f.tenant_id = h.tenant_id
+          AND f.company_id = h.company_id
+          AND f.source_doc_type = 'A'
+          AND f.source_doc_id = $1::uuid
+        ORDER BY h.batch_id`,
+      [order.id],
+    );
+    expect(before.rows.map((row) => row.qty).sort()).toEqual(['2', '3']);
+
+    const revoked = await revoke(order.id, 2);
+    expect(revoked).toMatchObject({ status: '进行中', version: 3 });
+    const after = await test.database.query<{ count: number }>(
+      `SELECT count(*)::int AS count
+         FROM inventory_batch_processor_holding h
+         JOIN inventory_flow f
+           ON f.batch_id = h.batch_id
+          AND f.tenant_id = h.tenant_id
+          AND f.company_id = h.company_id
+          AND f.source_doc_type = 'A'
+          AND f.source_doc_id = $1::uuid`,
+      [order.id],
+    );
+    expect(after.rows[0]?.count).toBe(0);
+    const batches = await test.database.query<{
+      in_transit_qty: string;
+      outbound_transit_qty: string;
+      held_by_processor_id: string | null;
+    }>(
+      `SELECT DISTINCT trim_scale(b.in_transit_qty) AS in_transit_qty,
+              trim_scale(b.outbound_transit_qty) AS outbound_transit_qty,
+              b.held_by_processor_id::text AS held_by_processor_id
+         FROM inventory_flow f
+         JOIN inventory_batch b ON b.id = f.batch_id
+        WHERE f.source_doc_type = 'A' AND f.source_doc_id = $1::uuid`,
+      [order.id],
+    );
+    expect(batches.rows).toEqual([
+      { in_transit_qty: '0', outbound_transit_qty: '0', held_by_processor_id: null },
+    ]);
   });
 
   it('撤销发货把在途批次冲回，订单回到进行中并可继续改单', async () => {
