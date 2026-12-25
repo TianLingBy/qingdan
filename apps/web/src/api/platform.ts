@@ -93,6 +93,84 @@ export async function fetchPositions(): Promise<{ items: PositionSummary[]; next
   });
 }
 
+/** 新增员工请求体：严格只含契约 `EmployeeCreateInputSchema` 的四个业务字段。 */
+export interface EmployeeCreatePayload {
+  readonly name: string;
+  readonly phone: string;
+  readonly companyIds: readonly string[];
+  readonly positionIds: readonly string[];
+}
+
+/**
+ * 新增员工（#649，`POST /employees`，需 `employee.create`）。
+ * 只发送 name / phone / companyIds / positionIds；不传 isOwner、employeeNo、If-Match。
+ */
+export async function createEmployee(payload: EmployeeCreatePayload): Promise<EmployeeSummary> {
+  return apiClient.post<EmployeeSummary>('/employees', {
+    name: payload.name.trim(),
+    phone: payload.phone.trim(),
+    companyIds: [...payload.companyIds],
+    positionIds: [...payload.positionIds],
+  });
+}
+
+/** 公司候选（`GET /companies`，需 company.read）；字段只取页面渲染必需项。 */
+export interface CompanyCandidate {
+  readonly id: string;
+  readonly name: string;
+  readonly code: string | null;
+  /** 契约 Company 无 status；若服务端后续返回，停用项按无效候选排除。 */
+  readonly status?: string;
+}
+
+/** 岗位候选（`GET /positions`，需 permission.read）；status = 启用 / 停用。 */
+export interface PositionCandidate {
+  readonly id: string;
+  readonly name: string;
+  readonly status: string;
+}
+
+const CANDIDATE_PAGE_LIMIT = 100;
+
+/**
+ * 遍历游标分页，取回全部候选；任何一页失败都向上抛错，绝不把残缺结果伪装成完整候选。
+ * 游标重复时报错，避免死循环或静默截断。
+ */
+async function fetchAllCandidatePages<T>(path: '/companies' | '/positions'): Promise<T[]> {
+  const items: T[] = [];
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await apiClient.get<{ items?: T[]; nextCursor?: string | null }>(path, {
+      query: {
+        limit: CANDIDATE_PAGE_LIMIT,
+        ...(cursor ? { cursor } : {}),
+      },
+    });
+    if (!Array.isArray(page?.items)) {
+      throw new Error('候选数据格式不正确：缺少 items 数组');
+    }
+    items.push(...page.items);
+    const next = typeof page.nextCursor === 'string' && page.nextCursor.length > 0 ? page.nextCursor : null;
+    if (next === null) return items;
+    if (seenCursors.has(next)) {
+      throw new Error('候选分页游标重复，无法读取完整候选');
+    }
+    seenCursors.add(next);
+    cursor = next;
+  }
+}
+
+/** 读取全部公司候选页（`GET /companies`，需 `company.read`）。 */
+export async function fetchCompanyCandidates(): Promise<CompanyCandidate[]> {
+  return fetchAllCandidatePages<CompanyCandidate>('/companies');
+}
+
+/** 读取全部岗位候选页（`GET /positions`，需 `permission.read`）。 */
+export async function fetchPositionCandidates(): Promise<PositionCandidate[]> {
+  return fetchAllCandidatePages<PositionCandidate>('/positions');
+}
+
 /**
  * 有效强版本 ETag：必须形如 `"<数字>"`（与后端 permission-overrides.ts 的强 ETag 一致）。
  * 缺失、空字符串、空白、弱 ETag（`W/"..."`）、无引号或其它格式错误一律返回 null（不可用）。
