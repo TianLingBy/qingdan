@@ -640,30 +640,49 @@ export async function receiveProcessingFinished(
   return getProcessingOrder(ctx, id);
 }
 
-/** 撤销任意在途段：回到进行中，并清掉 finished 阶段已锁定的快照。 */
+/**
+ * 撤销在途发货：回到进行中。
+ * - materials：保留发货前预填的预期损耗 / 可售量（以及任何未完成快照为空的状态）；
+ * - finished：清掉本次成品产出、成本与实际损耗快照。
+ */
 export async function revokeProcessingTransit(
   ctx: ProcessingOrderRepoContext,
   id: string,
   expectedVersion: number,
+  stage: 'materials' | 'finished',
 ): Promise<ProcessingOrder | null> {
   const changed = await ctx.tx.query<{ id: string }>(
-    `UPDATE processing_order
-        SET status = '进行中',
-            transit_stage = NULL,
-            transit_to = NULL,
-            loss_qty = NULL,
-            sellable_qty = NULL,
-            output_batch_id = NULL,
-            material_cost_amount = NULL,
-            loss_amount = NULL,
-            partial_loss_amount = NULL,
-            version = version + 1
-      WHERE id = $1::uuid
-        AND tenant_id = $2
-        AND company_id = ANY($3::uuid[])
-        AND version = $4
-        AND status = '在途'
-      RETURNING id`,
+    stage === 'materials'
+      ? `UPDATE processing_order
+            SET status = '进行中',
+                transit_stage = NULL,
+                transit_to = NULL,
+                version = version + 1
+          WHERE id = $1::uuid
+            AND tenant_id = $2
+            AND company_id = ANY($3::uuid[])
+            AND version = $4
+            AND status = '在途'
+            AND transit_stage = 'materials'
+          RETURNING id`
+      : `UPDATE processing_order
+            SET status = '进行中',
+                transit_stage = NULL,
+                transit_to = NULL,
+                loss_qty = NULL,
+                sellable_qty = NULL,
+                output_batch_id = NULL,
+                material_cost_amount = NULL,
+                loss_amount = NULL,
+                partial_loss_amount = NULL,
+                version = version + 1
+          WHERE id = $1::uuid
+            AND tenant_id = $2
+            AND company_id = ANY($3::uuid[])
+            AND version = $4
+            AND status = '在途'
+            AND transit_stage = 'finished'
+          RETURNING id`,
     [id, ctx.tenantId, [...ctx.companyIds], expectedVersion],
   );
   if (changed.rows.length === 0) {

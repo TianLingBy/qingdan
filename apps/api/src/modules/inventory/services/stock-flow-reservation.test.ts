@@ -307,8 +307,9 @@ describe('库存待执行占用 / 释放', () => {
     await test.database.query(
       `INSERT INTO inventory_batch
          (id, tenant_id, company_id, product_id, batch_no, locked_unit_cost,
-          inbound_qty, referenced_qty, in_transit_qty, pending_execution_qty, custodian_id)
-       VALUES ($1, $2, $3, $4, 'RESERVE-OUTBOUND-B', '10', '10', '5', '5', '0', $5)
+          inbound_qty, referenced_qty, in_transit_qty, outbound_transit_qty,
+          pending_execution_qty, custodian_id)
+       VALUES ($1, $2, $3, $4, 'RESERVE-OUTBOUND-B', '10', '10', '5', '5', '5', '0', $5)
        ON CONFLICT (id) DO NOTHING`,
       [OUTBOUND_BATCH_ID, DEMO_IDS.tenantId, DEMO_IDS.companyId, PRODUCT_ID, DEMO_IDS.ownerEmployeeId],
     );
@@ -380,8 +381,9 @@ describe('库存待执行占用 / 释放', () => {
     await test.database.query(
       `INSERT INTO inventory_batch
          (id, tenant_id, company_id, product_id, batch_no, locked_unit_cost,
-          inbound_qty, referenced_qty, in_transit_qty, pending_execution_qty, custodian_id)
-       VALUES ($1, $2, $3, $4, 'RESERVE-OUTBOUND-N', '10', '10', '0', '6', '0', $5)
+          inbound_qty, referenced_qty, in_transit_qty, outbound_transit_qty,
+          pending_execution_qty, custodian_id)
+       VALUES ($1, $2, $3, $4, 'RESERVE-OUTBOUND-N', '10', '10', '0', '6', '6', '0', $5)
        ON CONFLICT (id) DO NOTHING`,
       [N_BATCH_ID, DEMO_IDS.tenantId, DEMO_IDS.companyId, PRODUCT_ID, DEMO_IDS.ownerEmployeeId],
     );

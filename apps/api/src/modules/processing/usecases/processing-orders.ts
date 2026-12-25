@@ -183,6 +183,33 @@ function decimal(value: bigint): string {
   return negative ? `-${text}` : text;
 }
 
+/** 四舍五入（远离 0）到 6 位小数微单位：numerator / denominator 的结果就是微单位。 */
+function roundDiv(numerator: bigint, denominator: bigint): bigint {
+  const negative = (numerator < 0n) !== (denominator < 0n);
+  const absNumerator = numerator < 0n ? -numerator : numerator;
+  const absDenominator = denominator < 0n ? -denominator : denominator;
+  const quotient = (2n * absNumerator + absDenominator) / (2n * absDenominator);
+  return negative ? -quotient : quotient;
+}
+
+/** 合并后的材料行合计必须严格等于投入量；历史脏数据在完成/成品发运前也过同一道闸。 */
+function assertMaterialTotalMatches(order: {
+  readonly inputQty: string;
+  readonly materialBatchIds: readonly ProcessingMaterialInput[];
+}): void {
+  const materialTotal = order.materialBatchIds.reduce(
+    (sum, material) => sum + micros(material.qty),
+    0n,
+  );
+  if (materialTotal !== micros(order.inputQty)) {
+    throw new AppError('VALIDATION_FAILED', '加工单材料数量合计必须等于投入数量，请重新核对或换单', {
+      reason: 'MATERIAL_QTY_MISMATCH',
+      inputQty: order.inputQty,
+      materialTotal: decimal(materialTotal),
+    });
+  }
+}
+
 function maskProcessingOrderAmounts<T extends ProcessingOrder>(
   order: T,
   canViewPrice: boolean,
@@ -617,8 +644,18 @@ export async function updateProcessingOrder(
     const before = await repo.loadProcessingOrderState(context, id);
     if (!before) throw new AppError('NOT_FOUND', '加工单不存在');
     requireScopeOrHandler(principal, 'update', before.handlerId);
-    const previous =
-      input.materialBatchIds !== undefined ? await repo.getProcessingOrder(context, id) : null;
+    const needsQuantityValidation =
+      input.materialBatchIds !== undefined || input.inputQty !== undefined;
+    const previous = needsQuantityValidation
+      ? await repo.getProcessingOrder(context, id)
+      : null;
+    if (needsQuantityValidation) {
+      if (!previous) throw new AppError('NOT_FOUND', '加工单不存在');
+      assertMaterialTotalMatches({
+        inputQty: input.inputQty ?? previous.inputQty,
+        materialBatchIds: input.materialBatchIds ?? previous.materialBatchIds,
+      });
+    }
     const updated = await repo.updateProcessingOrder(
       context,
       id,
@@ -653,6 +690,16 @@ export async function updateProcessingOrder(
           })
         ).lines;
       }
+    }
+    if (input.materialBatchIds !== undefined || input.processorId !== undefined) {
+      // 到厂后改料或换厂：按新单核对本单实际持有（旧批/旧厂不残留，新批不凭空有持有）。
+      await stockFlowPort().reconcileOrderProcessorHolding(tx, {
+        tenantId: principal.tenantId,
+        companyId: updated.companyId,
+        sourceDocId: updated.id,
+        processorId: updated.processorId,
+        lines: processingReservationLines(updated.materialBatchIds),
+      });
     }
     audit.companyId = updated.companyId;
     audit.changeSummary = {
@@ -726,6 +773,11 @@ export async function cancelProcessingOrder(
       handledBy: principal.employeeId,
       lines: processingReservationLines(current.materialBatchIds),
     });
+    await stockFlowPort().releaseOrderProcessorHolding(tx, {
+      tenantId: principal.tenantId,
+      companyId: current.companyId,
+      sourceDocId: current.id,
+    });
     const cancelled = await repo.cancelProcessingOrder(
       context,
       id,
@@ -778,6 +830,7 @@ export async function completeProcessingOrder(
     if (loss > inputQty) throw new AppError('VALIDATION_FAILED', '损耗量不能大于投入量');
     const sellable = inputQty - loss;
     if (sellable === 0n && input.confirmFullLoss !== true) throw new AppError('VALIDATION_FAILED', '全损耗必须二次确认 confirmFullLoss=true');
+    assertMaterialTotalMatches(order);
 
     const batches = await stockBatchInspectionPort().inspectBatches(tx, {
       tenantId: principal.tenantId,
@@ -785,7 +838,7 @@ export async function completeProcessingOrder(
       batchIds: order.materialBatchIds.map((row) => row.batchId),
     });
     const costs = new Map(batches.map((row) => [row.batchId, row.lockedUnitCost]));
-    let materialCost = 0n;
+    let materialCostRaw = 0n;
     const released = await stockFlowPort().releasePending(tx, {
       tenantId: principal.tenantId,
       companyId: order.companyId,
@@ -797,7 +850,7 @@ export async function completeProcessingOrder(
     for (const material of order.materialBatchIds) {
       const cost = costs.get(material.batchId);
       if (!cost) throw new AppError('NOT_FOUND', '材料批次不存在');
-      materialCost += micros(material.qty) * micros(cost) / SCALE;
+      materialCostRaw += micros(material.qty) * micros(cost);
       await stockFlowPort().applyAdjustment(tx, {
         tenantId: principal.tenantId,
         companyId: order.companyId,
@@ -806,18 +859,20 @@ export async function completeProcessingOrder(
         sourceDocType: 'B',
         sourceDocId: id,
         handledBy: principal.employeeId,
+        processorId: order.processorId,
       });
     }
+    const materialCost = roundDiv(materialCostRaw, SCALE);
     const fees = order.fees.reduce((sum, fee) => sum + micros(fee.amount), 0n);
     const totalCost = materialCost + fees;
-    const lossAmount = sellable === 0n ? totalCost : totalCost * loss / inputQty;
+    const lossAmount = sellable === 0n ? totalCost : roundDiv(totalCost * loss, inputQty);
     let outputBatchId: string | null = null;
     let outputBatch: ProcessingOrderCompleteResult['outputBatch'] = null;
     if (sellable > 0n) {
       if (!order.outputProductId) {
         throw new AppError('VALIDATION_FAILED', '加工单缺少成品商品，无法生成产出批次');
       }
-      const unitCost = decimal(totalCost * SCALE / sellable);
+      const unitCost = decimal(roundDiv(totalCost * SCALE, sellable));
       const created = await stockFlowPort().createBatch(tx, {
         tenantId: principal.tenantId,
         companyId: order.companyId,
@@ -951,6 +1006,7 @@ export async function shipProcessingOrder(
     if (sellable === 0n && input.confirmFullLoss !== true) {
       throw new AppError('VALIDATION_FAILED', '全损耗必须二次确认 confirmFullLoss=true');
     }
+    assertMaterialTotalMatches(order);
 
     const batches = await stockBatchInspectionPort().inspectBatches(tx, {
       tenantId: principal.tenantId,
@@ -966,11 +1022,11 @@ export async function shipProcessingOrder(
       handledBy: principal.employeeId,
       lines: processingReservationLines(order.materialBatchIds),
     });
-    let materialCost = 0n;
+    let materialCostRaw = 0n;
     for (const material of order.materialBatchIds) {
       const cost = costs.get(material.batchId);
       if (!cost) throw new AppError('NOT_FOUND', '材料批次不存在');
-      materialCost += micros(material.qty) * micros(cost) / SCALE;
+      materialCostRaw += micros(material.qty) * micros(cost);
       await stockFlowPort().applyAdjustment(tx, {
         tenantId: principal.tenantId,
         companyId: order.companyId,
@@ -979,18 +1035,20 @@ export async function shipProcessingOrder(
         sourceDocType: 'B',
         sourceDocId: id,
         handledBy: principal.employeeId,
+        processorId: order.processorId,
       });
     }
+    const materialCost = roundDiv(materialCostRaw, SCALE);
     const fees = order.fees.reduce((sum, fee) => sum + micros(fee.amount), 0n);
     const totalCost = materialCost + fees;
-    const lossAmount = sellable === 0n ? totalCost : totalCost * loss / inputQty;
+    const lossAmount = sellable === 0n ? totalCost : roundDiv(totalCost * loss, inputQty);
     let outputBatchId: string | null = null;
     let outputBatch: ProcessingOrderCompleteResult['outputBatch'] = null;
     if (sellable > 0n) {
       if (!order.outputProductId) {
         throw new AppError('VALIDATION_FAILED', '加工单缺少成品商品，无法生成产出批次');
       }
-      const unitCost = decimal(totalCost * SCALE / sellable);
+      const unitCost = decimal(roundDiv(totalCost * SCALE, sellable));
       const created = await stockFlowPort().createTransitBatch(tx, {
         tenantId: principal.tenantId,
         companyId: order.companyId,
@@ -1171,7 +1229,8 @@ export async function revokeProcessingOrderShip(
         sourceDocId: id,
         handledBy: principal.employeeId,
         lines: processingReservationLines(order.materialBatchIds),
-        heldByProcessorId: null,
+        heldByProcessorId: order.processorId,
+        releaseProcessorHolding: true,
       });
     } else {
       if (state.outputBatchId && state.sellableQty && state.sellableQty !== '0') {
@@ -1193,6 +1252,7 @@ export async function revokeProcessingOrderShip(
           sourceDocType: 'B',
           sourceDocId: id,
           handledBy: principal.employeeId,
+          processorId: order.processorId,
         });
       }
       await stockFlowPort().reservePending(tx, {
@@ -1205,7 +1265,12 @@ export async function revokeProcessingOrderShip(
       });
     }
 
-    const result = await repo.revokeProcessingTransit(context, id, expectedVersion);
+    const result = await repo.revokeProcessingTransit(
+      context,
+      id,
+      expectedVersion,
+      state.transitStage,
+    );
     if (!result) throw new AppError('NOT_FOUND', '加工单不存在');
     audit.companyId = result.companyId;
     audit.changeSummary = {

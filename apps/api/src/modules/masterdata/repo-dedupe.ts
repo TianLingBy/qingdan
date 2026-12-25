@@ -345,6 +345,9 @@ export const DEDUPE_MERGE_REFERENCES: Readonly<Record<DedupeKind, readonly Refer
     { table: 'processing_order', column: 'processor_id' },
     { table: 'purchase_order_line', column: 'processor_id' },
     { table: 'inventory_batch', column: 'held_by_processor_id' },
+    { table: 'inventory_batch_processor_holding', column: 'processor_id' },
+    { table: 'inventory_batch_processor_holding_source', column: 'processor_id' },
+    { table: 'inventory_batch_processor_holding_consumption', column: 'processor_id' },
     { table: 'processor_quote', column: 'processor_id' },
   ],
   product: [
@@ -418,7 +421,115 @@ export async function moveReferences(
   targetId: string,
 ): Promise<{ table: string; column: string; rows: number }[]> {
   const moved: { table: string; column: string; rows: number }[] = [];
+  const holdingBatchIds = new Set<string>();
+  let movedHoldingSourceRows: number | null = null;
+  let movedHoldingConsumptionRows: number | null = null;
   for (const reference of DEDUPE_MERGE_REFERENCES[kind]) {
+    if (reference.table === 'inventory_batch_processor_holding') {
+      // 同一批次可能同时存在源/目标加工厂持有行，唯一键 (batch, processor) 不允许直接
+      // UPDATE；先按批次把源持有量累加到目标加工厂，再删除源行，避免覆盖或冲突。
+      const sourceRows = await ctx.tx.query<{ batch_id: string }>(
+        `SELECT batch_id::text AS batch_id
+           FROM inventory_batch_processor_holding
+          WHERE tenant_id = $1
+            AND company_id = $2
+            AND processor_id = $3
+          ORDER BY batch_id
+          FOR UPDATE`,
+        [ctx.tenantId, companyId, sourceId],
+      );
+      if (sourceRows.rows.length > 0) {
+        for (const row of sourceRows.rows) holdingBatchIds.add(row.batch_id);
+        await ctx.tx.query(
+          `INSERT INTO inventory_batch_processor_holding
+             (tenant_id, company_id, batch_id, processor_id, qty)
+           SELECT tenant_id, company_id, batch_id, $1::uuid, qty
+             FROM inventory_batch_processor_holding
+            WHERE tenant_id = $2
+              AND company_id = $3
+              AND processor_id = $4
+           ON CONFLICT (tenant_id, company_id, batch_id, processor_id)
+           DO UPDATE SET qty = inventory_batch_processor_holding.qty + EXCLUDED.qty`,
+          [targetId, ctx.tenantId, companyId, sourceId],
+        );
+        // 来源单持有明细也按来源单据累加到目标加工厂；必须在删除源聚合行前转移，
+        // 否则聚合行 ON DELETE CASCADE 会把来源明细一起删掉。
+        const sourceHoldingDetails = await ctx.tx.query<{ rows: number }>(
+          `WITH moved AS (
+             INSERT INTO inventory_batch_processor_holding_source
+               (tenant_id, company_id, batch_id, processor_id,
+                source_doc_type, source_doc_id, qty, consumed_qty)
+             SELECT tenant_id, company_id, batch_id, $1::uuid,
+                    source_doc_type, source_doc_id, qty, consumed_qty
+               FROM inventory_batch_processor_holding_source
+              WHERE tenant_id = $2
+                AND company_id = $3
+                AND processor_id = $4
+             ON CONFLICT (tenant_id, company_id, batch_id, processor_id, source_doc_type, source_doc_id)
+             DO UPDATE SET qty = inventory_batch_processor_holding_source.qty + EXCLUDED.qty,
+                           consumed_qty = inventory_batch_processor_holding_source.consumed_qty + EXCLUDED.consumed_qty
+             RETURNING 1
+           )
+           SELECT count(*)::int AS rows FROM moved`,
+          [targetId, ctx.tenantId, companyId, sourceId],
+        );
+        movedHoldingSourceRows = sourceHoldingDetails.rows[0]?.rows ?? 0;
+        // 消耗归因也随来源明细迁到目标加工厂，必须在级联删除源聚合行前完成，
+        // 否则成品撤销会找不到本单对 A 直发持有的实际消耗。
+        const sourceHoldingConsumptions = await ctx.tx.query<{ rows: number }>(
+          `WITH moved AS (
+             INSERT INTO inventory_batch_processor_holding_consumption
+               (tenant_id, company_id, batch_id, processor_id,
+                source_doc_type, source_doc_id, consumer_doc_type, consumer_doc_id, qty)
+             SELECT tenant_id, company_id, batch_id, $1::uuid,
+                    source_doc_type, source_doc_id, consumer_doc_type, consumer_doc_id, qty
+               FROM inventory_batch_processor_holding_consumption
+              WHERE tenant_id = $2
+                AND company_id = $3
+                AND processor_id = $4
+             ON CONFLICT (tenant_id, company_id, batch_id, processor_id,
+                          source_doc_type, source_doc_id, consumer_doc_type, consumer_doc_id)
+             DO UPDATE SET qty = inventory_batch_processor_holding_consumption.qty + EXCLUDED.qty
+             RETURNING 1
+           )
+           SELECT count(*)::int AS rows FROM moved`,
+          [targetId, ctx.tenantId, companyId, sourceId],
+        );
+        movedHoldingConsumptionRows = sourceHoldingConsumptions.rows[0]?.rows ?? 0;
+        await ctx.tx.query(
+          `DELETE FROM inventory_batch_processor_holding
+            WHERE tenant_id = $1
+              AND company_id = $2
+              AND processor_id = $3`,
+          [ctx.tenantId, companyId, sourceId],
+        );
+      }
+      moved.push({
+        table: reference.table,
+        column: reference.column,
+        rows: sourceRows.rows.length,
+      });
+      continue;
+    }
+    if (reference.table === 'inventory_batch_processor_holding_source') {
+      // 已在聚合持有分支随源行转移并累加，这里只登记改写行数，避免再按 processor_id
+      // 做一次 UPDATE 撞唯一键或漏掉已随源聚合行级联删除的明细。
+      moved.push({
+        table: reference.table,
+        column: reference.column,
+        rows: movedHoldingSourceRows ?? 0,
+      });
+      continue;
+    }
+    if (reference.table === 'inventory_batch_processor_holding_consumption') {
+      // 已随来源明细一起转移并累加，避免按 processor_id 更新时撞复合主键。
+      moved.push({
+        table: reference.table,
+        column: reference.column,
+        rows: movedHoldingConsumptionRows ?? 0,
+      });
+      continue;
+    }
     const { rows } = await ctx.tx.query<{ rows: number }>(
       `WITH moved AS (
          UPDATE ${reference.table}
@@ -430,6 +541,36 @@ export async function moveReferences(
       [targetId, ctx.tenantId, companyId, sourceId],
     );
     moved.push({ table: reference.table, column: reference.column, rows: rows[0]?.rows ?? 0 });
+  }
+  if (kind === 'processor' && holdingBatchIds.size > 0) {
+    for (const batchId of holdingBatchIds) {
+      // 合并后按「唯一正持有者」重算旧单列，避免多加工厂持有时旧列还指向某一家。
+      const stats = await ctx.tx.query<{
+        total: number;
+        positive: number;
+        processor_id: string | null;
+      }>(
+        `SELECT count(*)::int AS total,
+                count(*) FILTER (WHERE qty > 0::amount)::int AS positive,
+                min(processor_id::text) FILTER (WHERE qty > 0::amount) AS processor_id
+           FROM inventory_batch_processor_holding
+          WHERE tenant_id = $1
+            AND company_id = $2
+            AND batch_id = $3::uuid`,
+        [ctx.tenantId, companyId, batchId],
+      );
+      const stat = stats.rows[0];
+      if (!stat || stat.total === 0) continue;
+      const holder = stat.positive === 1 ? stat.processor_id : null;
+      await ctx.tx.query(
+        `UPDATE inventory_batch
+            SET held_by_processor_id = $4::uuid
+          WHERE tenant_id = $1
+            AND company_id = $2
+            AND id = $3::uuid`,
+        [ctx.tenantId, companyId, batchId, holder],
+      );
+    }
   }
   return moved;
 }

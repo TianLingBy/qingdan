@@ -164,6 +164,7 @@ describe('库存契约（inventory）', () => {
         'availableQty',
         'custodianId',
         'heldByProcessorId',
+        'processorHoldings',
         'version',
         'createdAt',
         'updatedAt',
@@ -174,6 +175,30 @@ describe('库存契约（inventory）', () => {
     expect(keys).toContain('availableQty');
 
     expect(InventoryBatchSchema.safeParse(BATCH).success).toBe(true);
+    expect(
+      InventoryBatchSchema.safeParse({
+        ...BATCH,
+        processorHoldings: [
+          {
+            processorId: '00000000-0000-4000-8000-000000000011',
+            processorName: '甲加工厂',
+            qty: '100',
+          },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      InventoryBatchSchema.safeParse({
+        ...BATCH,
+        processorHoldings: [
+          {
+            processorId: 'not-a-uuid',
+            processorName: '甲加工厂',
+            qty: '100',
+          },
+        ],
+      }).success,
+    ).toBe(false);
     // 数量/金额传 number 一律拒绝（D54：契约边界用 decimal 字符串，避免浮点误差）。
     for (const field of [
       'lockedUnitCost',

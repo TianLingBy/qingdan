@@ -837,7 +837,8 @@ export async function occupyBatchesForDispatch(
   for (const { batchId, qty } of quantities) {
     await ctx.tx.query(
       `UPDATE inventory_batch
-          SET in_transit_qty = in_transit_qty + $1::amount
+          SET in_transit_qty = in_transit_qty + $1::amount,
+              outbound_transit_qty = outbound_transit_qty + $1::amount
         WHERE id = $2::uuid
           AND tenant_id = $3
           AND company_id = $4::uuid`,
@@ -897,11 +898,13 @@ export async function releaseBatchesForRevoke(
   for (const { batchId, qty } of quantities) {
     const released = await ctx.tx.query<{ id: string }>(
       `UPDATE inventory_batch
-          SET in_transit_qty = in_transit_qty - $1::amount
+          SET in_transit_qty = in_transit_qty - $1::amount,
+              outbound_transit_qty = outbound_transit_qty - $1::amount
         WHERE id = $2::uuid
           AND tenant_id = $3
           AND company_id = $4::uuid
           AND in_transit_qty >= $1::amount
+          AND outbound_transit_qty >= $1::amount
         RETURNING id`,
       [qty, batchId, ctx.tenantId, fromCompanyId],
     );

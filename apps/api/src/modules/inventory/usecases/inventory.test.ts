@@ -24,6 +24,8 @@ const FLOW_3_ID = '01900000-0000-7000-8000-000000000123';
 const SOURCE_1_ID = '01900000-0000-7000-8000-000000000131';
 const SOURCE_2_ID = '01900000-0000-7000-8000-000000000132';
 const SOURCE_3_ID = '01900000-0000-7000-8000-000000000133';
+const PROCESSOR_1_ID = '01900000-0000-7000-8000-000000000141';
+const PROCESSOR_2_ID = '01900000-0000-7000-8000-000000000142';
 
 const INVENTORY_SCOPE: ScopeMatrix = [
   { domain: 'inventory_qty', actions: ['read'] },
@@ -201,6 +203,27 @@ describe('inventory 只读用例（PGlite + 0008）', () => {
       inTransitQty: '0',
       pendingExecutionQty: '0',
     });
+    await test.database.query(
+      `INSERT INTO processor (id, tenant_id, company_id, processor_no, name, contact_name)
+       VALUES ($1, $2, $3, NULL, '甲加工厂', NULL),
+              ($4, $2, $3, NULL, '乙加工厂', NULL)`,
+      [PROCESSOR_1_ID, DEMO_IDS.tenantId, DEMO_IDS.companyId, PROCESSOR_2_ID],
+    );
+    await test.database.query(
+      `INSERT INTO inventory_batch_processor_holding
+         (tenant_id, company_id, batch_id, processor_id, qty)
+       VALUES ($1, $2, $3, $4, 10),
+              ($1, $2, $3, $5, 5),
+              ($1, $2, $6, $4, 0)`,
+      [
+        DEMO_IDS.tenantId,
+        DEMO_IDS.companyId,
+        BATCH_1_ID,
+        PROCESSOR_1_ID,
+        PROCESSOR_2_ID,
+        BATCH_2_ID,
+      ],
+    );
     await insertFlow(
       test,
       FLOW_1_ID,
@@ -250,6 +273,13 @@ describe('inventory 只读用例（PGlite + 0008）', () => {
     expect(Number(batch.availableQty)).toBe(85);
     // 无 inventory_qty.view_price 时 lockedUnitCost 脱敏为 null；有 view_price 时可见原单价。
     expect(batch.lockedUnitCost).toBeNull();
+    // #645 试点 4：同一批次多家加工厂持有分别展示，0 行不展示；无明细批次为空数组。
+    expect(batch.processorHoldings).toEqual([
+      { processorId: PROCESSOR_1_ID, processorName: '甲加工厂', qty: '10' },
+      { processorId: PROCESSOR_2_ID, processorName: '乙加工厂', qty: '5' },
+    ]);
+    const batch2 = page.items.find((item) => item.id === BATCH_2_ID)!;
+    expect(batch2.processorHoldings).toEqual([]);
 
     const detail = await getBatch(readCtx({}, { params: { id: BATCH_1_ID } }));
     expect(detail).toMatchObject({
@@ -258,6 +288,10 @@ describe('inventory 只读用例（PGlite + 0008）', () => {
       productNo: 'P-001',
       lockedUnitCost: null,
       pendingOccupancies: [],
+      processorHoldings: [
+        { processorId: PROCESSOR_1_ID, processorName: '甲加工厂', qty: '10' },
+        { processorId: PROCESSOR_2_ID, processorName: '乙加工厂', qty: '5' },
+      ],
     });
 
     const withPriceScope: ScopeMatrix = [

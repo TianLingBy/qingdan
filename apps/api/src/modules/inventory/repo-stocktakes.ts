@@ -49,6 +49,7 @@ export interface StocktakeState {
   readonly companyId: string;
   readonly batchId: string;
   readonly status: StocktakeStatus;
+  readonly bookQty: string;
   readonly diffQty: string;
   readonly rejectReason: string | null;
   readonly version: number;
@@ -78,6 +79,7 @@ interface StocktakeStateRow {
   company_id: string;
   batch_id: string;
   status: string;
+  book_qty: string | number;
   diff_qty: string | number;
   reject_reason: string | null;
   version: number;
@@ -211,6 +213,7 @@ export async function loadStocktakeState(
             s.company_id,
             s.batch_id,
             s.status,
+            trim_scale(s.book_qty) AS book_qty,
             trim_scale(s.diff_qty) AS diff_qty,
             s.reject_reason,
             s.version
@@ -227,6 +230,7 @@ export async function loadStocktakeState(
     companyId: row.company_id,
     batchId: row.batch_id,
     status: row.status as StocktakeStatus,
+    bookQty: decimal(row.book_qty),
     diffQty: decimal(row.diff_qty),
     rejectReason: row.reject_reason,
     version: row.version,

@@ -123,6 +123,12 @@ export const REQUIRED_MIGRATIONS: readonly string[] = [
   '20261224000100_developer_dual_identity.sql',
   // 开发者内测密码登录：代码直接读写 admin_password / admin_password_login_attempt。
   '20261224000200_developer_password_pilot.sql',
+  // 试点六项修复（#645）：库存读写直接依赖 outbound_transit_qty 与加工厂持有明细表；
+  // 缺列/缺表会让库存查询与发货收货路径直接 500，必须启动期拦住。
+  '20261225000100_pilot_six_fixes.sql',
+  // #645 补修：加工厂持有来源明细表支撑按单实际持有/扣减/恢复；缺表会让库存
+  // 持有与加工单发货路径直接 500，必须启动期拦住。
+  '20261225000200_processor_holding_sources.sql',
 ];
 
 export class SchemaOutOfDateError extends Error {

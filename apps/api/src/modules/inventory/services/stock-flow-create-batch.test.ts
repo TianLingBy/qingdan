@@ -301,7 +301,7 @@ describe('inventory createBatch（#136 / #137）', () => {
       createBatch(tx, BASE_COMMAND),
     );
     await test.database.query(
-      `UPDATE inventory_batch SET in_transit_qty = 5
+      `UPDATE inventory_batch SET in_transit_qty = 5, outbound_transit_qty = 5
         WHERE id = $1::uuid AND company_id = $2::uuid`,
       [created.batchId, DEMO_IDS.companyId],
     );
@@ -405,7 +405,7 @@ describe('inventory createBatch（#136 / #137）', () => {
       createBatch(tx, { ...BASE_COMMAND, qty: '100' }),
     );
     await test.database.query(
-      `UPDATE inventory_batch SET in_transit_qty = 15
+      `UPDATE inventory_batch SET in_transit_qty = 15, outbound_transit_qty = 15
         WHERE id = $1::uuid AND company_id = $2::uuid`,
       [created.batchId, DEMO_IDS.companyId],
     );
@@ -485,7 +485,7 @@ describe('inventory createBatch（#136 / #137）', () => {
       createBatch(tx, { ...BASE_COMMAND, qty: '10' }),
     );
     await test.database.query(
-      `UPDATE inventory_batch SET in_transit_qty = 4
+      `UPDATE inventory_batch SET in_transit_qty = 4, outbound_transit_qty = 4
         WHERE id = $1::uuid AND company_id = $2::uuid`,
       [created.batchId, DEMO_IDS.companyId],
     );
@@ -552,7 +552,7 @@ describe('inventory createBatch（#136 / #137）', () => {
       createBatch(tx, BASE_COMMAND),
     );
     await test.database.query(
-      `UPDATE inventory_batch SET in_transit_qty = 2
+      `UPDATE inventory_batch SET in_transit_qty = 2, outbound_transit_qty = 2
         WHERE id = $1::uuid AND company_id = $2::uuid`,
       [created.batchId, DEMO_IDS.companyId],
     );
@@ -596,30 +596,26 @@ describe('inventory createBatch（#136 / #137）', () => {
     expect(splitCount.rows[0]?.count).toBe(0);
   });
 
-  it('P1-02 有待执行占用的批次拒绝拆批，且不改数量', async () => {
+  it('P1-02 原批有待执行占用时仍可只拆本单在途量，原批保留占用与余量', async () => {
     const created = await withTenant(test.database, DEMO_IDS.tenantId, (tx) =>
       createBatch(tx, BASE_COMMAND),
     );
     await test.database.query(
-      `UPDATE inventory_batch SET in_transit_qty = 3, pending_execution_qty = 1
+      `UPDATE inventory_batch
+          SET in_transit_qty = 3, outbound_transit_qty = 3, pending_execution_qty = 1
         WHERE id = $1::uuid AND company_id = $2::uuid`,
       [created.batchId, DEMO_IDS.companyId],
     );
 
-    await expect(
-      withTenant(test.database, DEMO_IDS.tenantId, (tx) =>
-        transferBatches(tx, {
-          tenantId: DEMO_IDS.tenantId,
-          fromCompanyId: DEMO_IDS.companyId,
-          toCompanyId: OTHER_COMPANY_ID,
-          transfers: [{ batchId: created.batchId, qty: '3', productId: OTHER_PRODUCT_ID }],
-          orderId: TRADE_ORDER_ID,
-        }),
-      ),
-    ).rejects.toMatchObject({
-      code: 'STATE_CONFLICT',
-      details: { reason: 'HAS_PENDING_OCCUPANCY' },
-    });
+    await withTenant(test.database, DEMO_IDS.tenantId, (tx) =>
+      transferBatches(tx, {
+        tenantId: DEMO_IDS.tenantId,
+        fromCompanyId: DEMO_IDS.companyId,
+        toCompanyId: OTHER_COMPANY_ID,
+        transfers: [{ batchId: created.batchId, qty: '3', productId: OTHER_PRODUCT_ID }],
+        orderId: TRADE_ORDER_ID,
+      }),
+    );
 
     const original = await test.database.query<{
       company_id: string;
@@ -637,18 +633,19 @@ describe('inventory createBatch（#136 / #137）', () => {
     );
     expect(original.rows[0]).toEqual({
       company_id: DEMO_IDS.companyId,
-      inbound_qty: '12.5',
-      in_transit_qty: '3',
+      inbound_qty: '9.5',
+      in_transit_qty: '0',
       pending_execution_qty: '1',
-      // D94 生成列：pending 已被 in_transit 覆盖时不重复扣，12.5 - 3 = 9.5。
-      available_qty: '9.5',
+      available_qty: '8.5',
     });
-    const splitCount = await test.database.query<{ count: number }>(
-      `SELECT count(*)::int AS count FROM inventory_batch
+    const split = await test.database.query<{ inbound_qty: string; available_qty: string }>(
+      `SELECT trim_scale(inbound_qty) AS inbound_qty,
+              trim_scale(available_qty) AS available_qty
+         FROM inventory_batch
         WHERE tenant_id = $1 AND split_from_batch_id = $2::uuid`,
       [DEMO_IDS.tenantId, created.batchId],
     );
-    expect(splitCount.rows[0]?.count).toBe(0);
+    expect(split.rows).toEqual([{ inbound_qty: '3', available_qty: '3' }]);
   });
 
   it('P1-02 新批写入失败时事务整体回滚，原批不出现半扣减', async () => {
@@ -656,7 +653,7 @@ describe('inventory createBatch（#136 / #137）', () => {
       createBatch(tx, { ...BASE_COMMAND, qty: '10' }),
     );
     await test.database.query(
-      `UPDATE inventory_batch SET in_transit_qty = 4
+      `UPDATE inventory_batch SET in_transit_qty = 4, outbound_transit_qty = 4
         WHERE id = $1::uuid AND company_id = $2::uuid`,
       [created.batchId, DEMO_IDS.companyId],
     );
