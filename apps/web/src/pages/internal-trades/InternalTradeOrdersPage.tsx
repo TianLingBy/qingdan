@@ -12,6 +12,7 @@
  * N 单置为已完成，不可撤销。
  */
 
+import { Button, FormGrid } from '../../ui';
 import type {
   InternalTradeOrder,
   InternalTradeOrderDetail,
@@ -2004,7 +2005,7 @@ export function InternalTradeOrdersPage() {
                     const targetItems = targetOptionsFor(sourceProductId);
                     return (
                       <div key={sourceProductId} className="line-card">
-                        <div className="fm lines">
+                        <FormGrid>
                           <label>
                             <span>发出方商品</span>
                             <p className="fm-readonly">{sourceName}</p>
@@ -2031,19 +2032,18 @@ export function InternalTradeOrdersPage() {
                             </select>
                           </label>
                           {canCreateProduct ? (
-                            <button
-                              type="button"
-                              className="btn btn-ghost"
+                            <Button
+                              variant="ghost"
                               onClick={() => beginCreateTargetProduct(sourceProductId)}
                             >
                               新建接收公司商品
-                            </button>
+                            </Button>
                           ) : (
                             <span className="detail-why">
                               当前身份没有 product.create 权限，不能新建商品，只能选择已有接收公司商品。
                             </span>
                           )}
-                        </div>
+                        </FormGrid>
                         {newProductFor === sourceProductId ? (
                           <div className="alert alert-warn">
                             <h4>确认新建接收公司商品</h4>
@@ -2051,7 +2051,7 @@ export function InternalTradeOrdersPage() {
                               将在接收公司「{receivingOrder.toCompanyName}」新建商品；
                               不会自动合并同名或同编号商品。
                             </p>
-                            <div className="fm lines">
+                            <FormGrid>
                               <label>
                                 <span>商品名称</span>
                                 <input
@@ -2085,24 +2085,22 @@ export function InternalTradeOrdersPage() {
                                   maxLength={50}
                                 />
                               </label>
-                            </div>
+                            </FormGrid>
                             <div className="detail-acts">
-                              <button
-                                type="button"
-                                className="btn btn-primary"
+                              <Button
+                                variant="pri"
                                 disabled={createTargetProduct.isPending}
                                 onClick={() => submitCreateTargetProduct(receivingOrder)}
                               >
                                 {createTargetProduct.isPending ? '新建中…' : '确认新建并映射'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-ghost"
+                              </Button>
+                              <Button
+                                variant="ghost"
                                 disabled={createTargetProduct.isPending}
                                 onClick={cancelNewProduct}
                               >
                                 取消新建
-                              </button>
+                              </Button>
                             </div>
                           </div>
                         ) : null}
@@ -2117,9 +2115,8 @@ export function InternalTradeOrdersPage() {
                 </p>
               ) : null}
               <div className="detail-acts">
-                <button
-                  type="button"
-                  className="btn btn-primary"
+                <Button
+                  variant="pri"
                   disabled={
                     receiveOrder.isPending ||
                     createTargetProduct.isPending ||
@@ -2132,17 +2129,16 @@ export function InternalTradeOrdersPage() {
                   {receiveOrder.isPending && receiveOrder.variables?.order.id === receivingOrder.id
                     ? '到货确认中…'
                     : '确认到货并转入接收公司'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
+                </Button>
+                <Button
+                  variant="ghost"
                   disabled={
                     receiveOrder.isPending && receiveOrder.variables?.order.id === receivingOrder.id
                   }
                   onClick={cancelReceive}
                 >
                   取消到货确认
-                </button>
+                </Button>
               </div>
             </section>
           ) : null}
