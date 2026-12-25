@@ -209,8 +209,23 @@ export const InternalTradeOrderUpdateInputSchema = z
 export type InternalTradeOrderUpdateInput = z.infer<typeof InternalTradeOrderUpdateInputSchema>;
 
 /** 到货确认是危险写操作，要求显式确认，避免误触发批次转司（D22 / D31 / #196）。 */
+/**
+ * 收货时的商品对应关系：发出公司商品 → 接收公司商品。
+ *
+ * N 单只转移批次所有权，不改变商品档案归属（D15：商品属于一个公司）。因此收货前必须
+ * 逐项显式确认接收公司的对应商品；服务端不按同名/同编号猜测，也不会自动改商品归属。
+ * 若接收公司还没有对应商品，由用户在现有商品界面确认创建后，再把新商品 id 传到这里。
+ */
+export const InternalTradeProductMappingSchema = z.object({
+  sourceProductId: z.string().uuid(),
+  targetProductId: z.string().uuid(),
+});
+export type InternalTradeProductMapping = z.infer<typeof InternalTradeProductMappingSchema>;
+
 export const InternalTradeOrderReceiveInputSchema = z.object({
   confirm: z.literal(true),
+  /** 覆盖本单所有明细商品，且一个源商品只能对应一个目标商品。 */
+  productMappings: z.array(InternalTradeProductMappingSchema).min(1, '到货确认必须显式提供商品对应关系'),
 });
 export type InternalTradeOrderReceiveInput = z.infer<typeof InternalTradeOrderReceiveInputSchema>;
 

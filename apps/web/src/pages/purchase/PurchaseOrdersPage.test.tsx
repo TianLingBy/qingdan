@@ -14,6 +14,9 @@ import {
   NewSupplierInlineForm,
   OrderForm,
   PurchaseOrdersPage,
+  feeAmountOf,
+  lineDraftFromDetail,
+  linePayloadFromDraft,
   validateDraft,
 } from './PurchaseOrdersPage';
 import { MASKED_AMOUNT, purchaseQueryKeys } from './purchase-api';
@@ -749,5 +752,115 @@ describe('采购单新建/编辑弹窗（脱离背景并模糊遮罩）', () => 
   it('提交失败时错误提示显示在弹窗内（不是遮罩后的页面层）', () => {
     const html = renderForm({ submitError: '模拟保存失败' });
     expect(html).toContain('模拟保存失败');
+  });
+
+  it('费用金额中间态（1. / 非法字符）不抛错、保留原输入，恢复合法小数后可提交；表头不再写「可负」', () => {
+    const fee = { feeName: '运费', qty: '1', unitPrice: '100', amount: '1.', remark: '' };
+    const validLine = { productId: PRODUCT_ID, qty: '500', unitPrice: '8.6' };
+
+    expect(() => feeAmountOf(fee)).not.toThrow();
+    expect(feeAmountOf(fee)).toBe('0');
+    expect(feeAmountOf({ ...fee, amount: 'abc' })).toBe('0');
+    expect(feeAmountOf({ ...fee, amount: '1.5' })).toBe('1.5');
+    expect(feeAmountOf({ ...fee, amount: '' })).toBe('100');
+    expect(
+      validateDraft(SUPPLIER_ID, [validLine], [fee]),
+    ).toContain('第 1 行费用：金额必须是非负数字（最多 6 位小数）');
+
+    expect(() => renderForm({ fees: [fee] })).not.toThrow();
+    const html = renderForm({ fees: [fee] });
+    expect(html).toContain('value="1."');
+    expect(html).toContain('金额（非负，留空自动算）');
+    expect(html).not.toContain('金额（可负）');
+    expect(() => renderForm({ fees: [{ ...fee, amount: 'abc' }] })).not.toThrow();
+    expect(validateDraft(SUPPLIER_ID, [validLine], [{ ...fee, amount: '1.5' }])).toHaveLength(0);
+  });
+});
+
+describe('采购单编辑保留逐行直发加工厂去向（D94 / 修复 v1.0）', () => {
+  const PROCESSOR_A = '00000000-0000-4000-8000-000000000301';
+  const DETAIL: PurchaseOrderDetail = {
+    ...DETAIL_BASE,
+    lines: [
+      {
+        lineNo: 1,
+        productId: PRODUCT_ID,
+        qty: '500',
+        unitPrice: '8.6',
+        amount: '4300',
+        transitTo: 'warehouse',
+      },
+      {
+        lineNo: 2,
+        productId: '00000000-0000-4000-8000-000000000102',
+        qty: '200',
+        unitPrice: '3.2',
+        amount: '640',
+        transitTo: 'processor',
+        processorId: PROCESSOR_A,
+      },
+    ],
+  };
+
+  it('回填草稿逐行保留 transitTo / processorId，不串到其他行也不给新行带默认去向', () => {
+    const drafts = DETAIL.lines.map(lineDraftFromDetail);
+    expect(drafts[0]).toEqual({
+      productId: PRODUCT_ID,
+      qty: '500',
+      unitPrice: '8.6',
+      transitTo: 'warehouse',
+    });
+    expect(drafts[1]).toEqual({
+      productId: '00000000-0000-4000-8000-000000000102',
+      qty: '200',
+      unitPrice: '3.2',
+      transitTo: 'processor',
+      processorId: PROCESSOR_A,
+    });
+    expect(Object.keys(drafts[1]!)).not.toContain('lineNo');
+    expect(Object.keys(drafts[1]!)).not.toContain('amount');
+
+    // 仅改第 2 行数量：第 2 行仍直发甲厂，第 1 行仍是回仓库，不串行。
+    const edited = drafts.map((line, index) =>
+      index === 1 ? { ...line, qty: '250' } : line,
+    );
+    const payloads = edited.map(linePayloadFromDraft);
+    expect(payloads[0]).toEqual({
+      productId: PRODUCT_ID,
+      qty: '500',
+      unitPrice: '8.6',
+      amount: '4300',
+      transitTo: 'warehouse',
+    });
+    expect(payloads[1]).toEqual({
+      productId: '00000000-0000-4000-8000-000000000102',
+      qty: '250',
+      unitPrice: '3.2',
+      amount: '800',
+      transitTo: 'processor',
+      processorId: PROCESSOR_A,
+    });
+
+    // 删除第 1 行、追加新行：原第 2 行的去向跟着自己的草稿走，新行不带任何去向字段。
+    const withNew = [...edited.slice(1), { productId: PRODUCT_ID, qty: '1', unitPrice: '2' }];
+    const after = withNew.map(linePayloadFromDraft);
+    expect(after[0]).toMatchObject({ transitTo: 'processor', processorId: PROCESSOR_A });
+    expect(after[1]).toEqual({ productId: PRODUCT_ID, qty: '1', unitPrice: '2', amount: '2' });
+    expect(Object.keys(after[1]!)).not.toContain('transitTo');
+    expect(Object.keys(after[1]!)).not.toContain('processorId');
+  });
+
+  it('无去向的普通行回环不凭空增加 transitTo / processorId（只允许字段回环）', () => {
+    const line = { lineNo: 1, productId: PRODUCT_ID, qty: '500', unitPrice: '8.6', amount: '4300' };
+    const draft = lineDraftFromDetail(line);
+    expect(Object.keys(draft)).toEqual(['productId', 'qty', 'unitPrice']);
+    const payload = linePayloadFromDraft(draft);
+    expect(Object.keys(payload)).toEqual(['productId', 'qty', 'unitPrice', 'amount']);
+    expect(payload).toEqual({
+      productId: PRODUCT_ID,
+      qty: '500',
+      unitPrice: '8.6',
+      amount: '4300',
+    });
   });
 });

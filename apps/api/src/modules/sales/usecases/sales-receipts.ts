@@ -226,7 +226,9 @@ export async function createSalesReceipt(
 
   const created = await withAudit(database, audit, async (tx) => {
     const context = repoContext(tx, principal);
-    const order = await repo.loadSalesOrderState(context, salesOrderId);
+    // 与取消共用同一张 E 单行锁：收款/退款与取消并发时串行判定，取消后绝不再入账，
+    // 有余额时也绝不允许取消。锁定后再读状态与追加行。
+    const order = await repo.lockSalesOrderState(context, salesOrderId);
     if (!order) throw new AppError('NOT_FOUND', '销售单不存在');
     if (order.status === '已取消') {
       throw new AppError(

@@ -292,13 +292,83 @@ function parseUpdateInput(body: unknown): InternalTradeOrderUpdateInput {
   return parsed.data;
 }
 
-function parseReceiveInput(body: unknown): void {
+function parseReceiveInput(body: unknown) {
   const parsed = InternalTradeOrderReceiveInputSchema.safeParse(body);
   if (!parsed.success) {
+    const missingMappings = parsed.error.issues.some(
+      (issue) =>
+        issue.path[0] === 'productMappings' &&
+        (issue.code === 'invalid_type' || issue.code === 'too_small'),
+    );
+    if (missingMappings) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        '请刷新客户端后重新进行到货确认，并为每个源商品显式选择接收公司对应商品（系统不会按商品名或编号自动匹配）',
+        {
+          field: 'productMappings',
+          reason: 'MISSING_PRODUCT_MAPPING',
+          issues: issuesOf(parsed.error),
+        },
+      );
+    }
     throw new AppError('VALIDATION_FAILED', '请求体不合法', {
       issues: issuesOf(parsed.error),
     });
   }
+  return parsed.data;
+}
+
+/**
+ * 校验到货商品映射覆盖关系（D15）：
+ * - 本单每个源商品必须且只能映射一次；
+ * - 不允许未知源商品、重复目标商品或空映射；
+ * - 目标商品归属/可用性由库存转司服务在同一事务内再核验。
+ * 未通过前不锁批次、不写库存/结算/单据。
+ */
+function resolveProductMappings(
+  lines: readonly { readonly productId: string }[],
+  mappings: readonly { readonly sourceProductId: string; readonly targetProductId: string }[],
+): Map<string, string> {
+  const sourceProductIds = [...new Set(lines.map((line) => line.productId))];
+  const sourceSet = new Set(sourceProductIds);
+  const bySource = new Map<string, string>();
+  const targetOwner = new Map<string, string>();
+  for (const mapping of mappings) {
+    if (bySource.has(mapping.sourceProductId)) {
+      throw new AppError('VALIDATION_FAILED', '同一源商品只能指定一个接收公司对应商品', {
+        field: 'productMappings',
+        reason: 'DUPLICATE_SOURCE_MAPPING',
+        sourceProductId: mapping.sourceProductId,
+      });
+    }
+    if (!sourceSet.has(mapping.sourceProductId)) {
+      throw new AppError('VALIDATION_FAILED', '商品对应关系包含不属于本单的源商品', {
+        field: 'productMappings',
+        reason: 'UNKNOWN_SOURCE_PRODUCT',
+        sourceProductId: mapping.sourceProductId,
+      });
+    }
+    const existingSource = targetOwner.get(mapping.targetProductId);
+    if (existingSource !== undefined) {
+      throw new AppError('VALIDATION_FAILED', '不同源商品不能同时指向同一个接收公司商品', {
+        field: 'productMappings',
+        reason: 'DUPLICATE_TARGET_MAPPING',
+        targetProductId: mapping.targetProductId,
+        sourceProductIds: [existingSource, mapping.sourceProductId],
+      });
+    }
+    bySource.set(mapping.sourceProductId, mapping.targetProductId);
+    targetOwner.set(mapping.targetProductId, mapping.sourceProductId);
+  }
+  const missingSourceProductIds = sourceProductIds.filter((id) => !bySource.has(id));
+  if (missingSourceProductIds.length > 0) {
+    throw new AppError('VALIDATION_FAILED', '到货确认必须为每个源商品明确指定接收公司的对应商品', {
+      field: 'productMappings',
+      reason: 'MISSING_PRODUCT_MAPPING',
+      missingSourceProductIds,
+    });
+  }
+  return bySource;
 }
 
 function parseDispatchInput(body: unknown): void {
@@ -751,7 +821,7 @@ export async function receiveInternalTradeOrder(
   const database = requireDatabase(ctx, 'internal_trade.order.receive');
   assertHumanCredential(principal, '确认内部交易到货');
   const canViewPrice = allowsScope(principal.scope, 'internal_trade', 'view_price');
-  parseReceiveInput(ctx.request.body);
+  const receiveInput = parseReceiveInput(ctx.request.body);
 
   const id = parseOrderId(ctx.request);
   const expectedVersion = parseIfMatchVersion(ctx.request);
@@ -782,16 +852,62 @@ export async function receiveInternalTradeOrder(
     { beforeStatus: state.status, afterStatus: '已完成' },
   );
   const order = await withAudit(database, audit, async (tx) => {
+    // 先锁单头：并发到货确认 / 取消串行化，后到者在锁释放后按最新状态拒绝，
+    // 不会重复拆批、重复生成结算草稿或重复推进版本。
+    const lockedState = await repo.lockInternalTradeOrderState(repoContext(tx, principal), id);
+    if (!lockedState) throw new AppError('NOT_FOUND', '内部交易单不存在');
+    if (lockedState.version !== expectedVersion) {
+      throw new AppError('VERSION_CONFLICT', '内部交易单版本与 If-Match 不一致，请重新读取后重试', {
+        expected: expectedVersion,
+        current: lockedState.version,
+      });
+    }
+    if (lockedState.status !== '在途') {
+      throw new AppError('VALIDATION_FAILED', '只有在途状态的内部交易单可以确认到货', {
+        currentStatus: lockedState.status,
+      });
+    }
+    if (!principal.companyIds.includes(lockedState.toCompanyId)) {
+      throw new AppError('FORBIDDEN', '调用者对接收公司无权限', {
+        companyId: lockedState.toCompanyId,
+      });
+    }
     const source = await repo.getInternalTradeOrder(repoContext(tx, principal), id);
     if (!source) throw new AppError('NOT_FOUND', '内部交易单不存在');
+    const mappingBySource = resolveProductMappings(source.lines, receiveInput.productMappings);
+    const batchTargetProduct = new Map<string, string>();
+    for (const line of source.lines) {
+      for (const batchId of line.batchIds) {
+        const targetProductId = mappingBySource.get(line.productId)!;
+        const existing = batchTargetProduct.get(batchId);
+        if (existing !== undefined && existing !== targetProductId) {
+          throw new AppError('VALIDATION_FAILED', '同一批次在本单中存在冲突的商品对应关系', {
+            field: 'productMappings',
+            reason: 'CONFLICTING_BATCH_PRODUCT_MAPPING',
+            batchId,
+          });
+        }
+        batchTargetProduct.set(batchId, targetProductId);
+      }
+    }
     const batchIds = await repo.listBatchIdsForOrder(repoContext(tx, principal), id);
     const inspected = await stockBatchInspectionPort().inspectBatches(tx, {
       tenantId: principal.tenantId,
-      companyId: state.fromCompanyId,
+      companyId: lockedState.fromCompanyId,
       batchIds,
     });
     const costByBatch = new Map(inspected.map((batch) => [batch.batchId, batch.lockedUnitCost]));
-    const perBatch = dispatchQuantitiesByBatch(source);
+    const perBatch = dispatchQuantitiesByBatch(source).map((item) => {
+      const productId = batchTargetProduct.get(item.batchId);
+      if (!productId) {
+        throw new AppError('VALIDATION_FAILED', '内部交易明细缺少批次的商品对应关系', {
+          field: 'productMappings',
+          reason: 'MISSING_BATCH_PRODUCT_MAPPING',
+          batchId: item.batchId,
+        });
+      }
+      return { ...item, productId };
+    });
     const totalCostAmount = perBatch.reduce((sum, item) => {
       const unitCost = costByBatch.get(item.batchId);
       if (!unitCost) throw new AppError('NOT_FOUND', '内部交易引用的批次成本不存在');
@@ -799,8 +915,8 @@ export async function receiveInternalTradeOrder(
     }, '0');
     await stockBatchTransferPort().transferBatches(tx, {
       tenantId: principal.tenantId,
-      fromCompanyId: state.fromCompanyId,
-      toCompanyId: state.toCompanyId,
+      fromCompanyId: lockedState.fromCompanyId,
+      toCompanyId: lockedState.toCompanyId,
       transfers: perBatch,
       orderId: id,
     });

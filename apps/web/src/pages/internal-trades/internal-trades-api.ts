@@ -25,6 +25,7 @@ import type {
   InternalTradeOrderDetail,
   InternalTradeOrderStatus,
   InternalTradeOrderUpdateInput,
+  InternalTradeProductMapping,
   InventoryBatch,
   Product,
 } from '@qingdan/contracts';
@@ -74,6 +75,24 @@ function ifMatch(version: number): Record<string, string> {
   return { 'If-Match': `"${version}"` };
 }
 
+export interface ProductCandidateFilters {
+  readonly keyword?: string;
+  readonly cursor?: string | null;
+  readonly limit?: number;
+}
+
+export function productCandidateQuery(
+  companyId?: string,
+  filters: ProductCandidateFilters = {},
+): Record<string, string | number | undefined> {
+  return {
+    ...(companyId ? { companyId } : {}),
+    ...(filters.keyword ? { keyword: filters.keyword } : {}),
+    ...(filters.cursor ? { cursor: filters.cursor } : {}),
+    limit: filters.limit ?? 50,
+  };
+}
+
 export function createInternalTradesApi(client: ApiClient = apiClient) {
   return {
     list: (filters: InternalTradeListFilters = {}) =>
@@ -95,12 +114,19 @@ export function createInternalTradesApi(client: ApiClient = apiClient) {
       }),
     /**
      * 到货确认（D31 / D68③）：确认后批次在同一事务内转入接收公司、N 单置为已完成，不可撤销。
-     * body 按契约是 `{ confirm: true }`（`z.literal(true)`），强 ETag `If-Match`。
+     * body 必须显式带 `productMappings`（每个发出方商品 → 接收公司商品），不按名称/编号自动合并；
+     * 强 ETag `If-Match`。
      */
-    receive: (id: string, version: number) =>
-      client.post<InternalTradeOrder>(`/internal-trade-orders/${id}/receive`, { confirm: true }, {
-        headers: ifMatch(version),
-      }),
+    receive: (
+      id: string,
+      version: number,
+      productMappings: readonly InternalTradeProductMapping[],
+    ) =>
+      client.post<InternalTradeOrder>(
+        `/internal-trade-orders/${id}/receive`,
+        { confirm: true, productMappings: [...productMappings] },
+        { headers: ifMatch(version) },
+      ),
     /**
      * 发货（D22 / D31 / D68③）：把「进行中」推进「在途」，并锁住发出公司批次的可用量。
      * 权限是 `internal_trade.ship`（与 update 拆开：能改单不等于能发货）；body `{ confirm: true }`，强 ETag。
@@ -127,8 +153,12 @@ export function createInternalTradesApi(client: ApiClient = apiClient) {
       client.get<PageResult<{ id: string; name: string; code: string }>>('/companies', {
         query: { limit: 200 },
       }),
-    listProducts: () =>
-      client.get<PageResult<Product>>('/products', { query: { limit: 200 } }),
+    listProducts: (companyId?: string, filters: ProductCandidateFilters = {}) =>
+      client.get<PageResult<Product>>('/products', {
+        query: productCandidateQuery(companyId, filters),
+      }),
+    getProduct: (id: string) =>
+      client.get<Product>(`/products/${id}`),
     listBatches: (companyId?: string) =>
       client.get<PageResult<InventoryBatch>>('/inventory/batches', {
         query: { companyId, limit: 200 },
@@ -143,7 +173,32 @@ export const internalTradeQueryKeys = {
   list: (filters: InternalTradeListFilters) => ['internal-trades', 'list', filters] as const,
   detail: (id: string | null) => ['internal-trades', 'detail', id] as const,
   companies: ['internal-trades', 'refs', 'companies'] as const,
-  products: ['masterdata', 'products', { limit: 200 }] as const,
+  products: (companyId?: string, filters: ProductCandidateFilters = {}) =>
+    [
+      'internal-trades',
+      'refs',
+      'products',
+      companyId ?? '',
+      {
+        keyword: filters.keyword ?? '',
+        cursor: filters.cursor ?? null,
+        limit: filters.limit ?? 50,
+      },
+    ] as const,
+  productDetail: (id: string) => ['internal-trades', 'refs', 'product', id] as const,
+  /** 到货确认映射用：只取接收公司自己的商品，不按名称 / 编号跨公司猜。 */
+  receiveProducts: (companyId: string, filters: ProductCandidateFilters = {}) =>
+    [
+      'internal-trades',
+      'refs',
+      'receive-products',
+      companyId,
+      {
+        keyword: filters.keyword ?? '',
+        cursor: filters.cursor ?? null,
+        limit: filters.limit ?? 50,
+      },
+    ] as const,
   /** 批次按**发出公司**取：明细只能引发出公司批次（D22）。 */
   batches: (companyId: string) => ['internal-trades', 'refs', 'batches', companyId] as const,
 };
@@ -325,14 +380,72 @@ export function batchOptionLabel(batch: InventoryBatch): string {
   return `${batch.batchNo}（可用 ${formatQty(batch.availableQty)}）`;
 }
 
-/** 商品名映射；明细只回 productId，取不到时退回 id 前 8 位。 */
+/** 商品下拉可辨识标签：同名同编号时用规格 / 单位 / 完整 ID 区分，不靠前缀猜。 */
+export function productOptionLabel(product: Product): string {
+  const details: string[] = [];
+  if (product.productNo) details.push(`编号 ${product.productNo}`);
+  if (product.specification) details.push(`规格 ${product.specification}`);
+  if (product.unit) details.push(`单位 ${product.unit}`);
+  details.push(`ID ${product.id}`);
+  return `${product.name}（${details.join('；')}）`;
+}
+
+/** 商品名映射；明细只回 productId，取不到时明确说不可见并保留完整 ID。 */
 export function productNameOf(products: readonly Product[], productId: string): string {
-  return products.find((product) => product.id === productId)?.name ?? productId.slice(0, 8);
+  return (
+    products.find((product) => product.id === productId)?.name ??
+    `商品信息不可见（ID ${productId}）`
+  );
 }
 
 /** 批次号映射：明细只回 batchIds，取不到才退回 id 前缀。 */
 export function batchLabelOf(batches: readonly InventoryBatch[], batchId: string): string {
   return batches.find((batch) => batch.id === batchId)?.batchNo ?? batchId.slice(0, 8);
+}
+
+/** 到货确认需要逐一映射的源商品（按明细出现顺序去重）。 */
+export function receiveSourceProductIds(
+  order: { readonly lines: readonly { readonly productId: string }[] },
+): string[] {
+  return [...new Set(order.lines.map((line) => line.productId))];
+}
+
+/**
+ * 前端预校验到货映射：逐个源商品必须有显式目标商品，且目标商品属于接收公司、不能被两个源商品共用。
+ * 服务端还会再验一次归属 / 状态 / 合并关系；这里只拦住明显没填完的提交。
+ */
+export function receiveMappingError(
+  order: { readonly lines: readonly { readonly productId: string }[] },
+  mappings: Readonly<Record<string, string>>,
+  targetProducts: readonly Product[],
+): string | null {
+  const sources = receiveSourceProductIds(order);
+  const targetById = new Map(targetProducts.map((product) => [product.id, product]));
+  const used = new Map<string, string>();
+  for (const sourceId of sources) {
+    const targetId = mappings[sourceId] ?? '';
+    if (!targetId) return '请为本单每个发出方商品都选择接收公司的对应商品';
+    if (!targetById.has(targetId)) {
+      return '所选接收公司商品不存在、不属于接收公司或已不可用，请重新选择';
+    }
+    const previous = used.get(targetId);
+    if (previous !== undefined) {
+      return '同一个接收公司商品不能同时对应多个发出方商品，请为它们分别选择不同商品';
+    }
+    used.set(targetId, sourceId);
+  }
+  return null;
+}
+
+/** 把界面上的 源商品 → 接收商品 选择结果转成契约要求的显式映射数组。 */
+export function buildReceiveMappings(
+  order: { readonly lines: readonly { readonly productId: string }[] },
+  mappings: Readonly<Record<string, string>>,
+): InternalTradeProductMapping[] {
+  return receiveSourceProductIds(order).map((sourceProductId) => ({
+    sourceProductId,
+    targetProductId: mappings[sourceProductId] ?? '',
+  }));
 }
 
 /** 发出 → 接收（列表里一列讲清方向）。 */

@@ -14,6 +14,7 @@ import {
   type CursorPayload,
   type SalesExportQuery,
   type SalesOrder,
+  type SalesOrderCancelable,
   type SalesOrderCreateInput,
   type SalesOrderDetail,
   type SalesOrderStatus,
@@ -34,6 +35,7 @@ import {
   productDirectoryPort,
   settlementDraftPort,
   sourceOrderStatusPort,
+  stockBatchInspectionPort,
   stockFlowPort,
   type StockReservationLine,
   type StockReservationReceiptLine,
@@ -470,25 +472,48 @@ export async function exportSalesOrders(
   };
 }
 
-/** 详情装配：单头 + 行 + 费用 + 空收款块 + 取消判定（详情与打印共用）。 */
+/** 详情装配：单头 + 行 + 费用 + 收款块 + 取消判定（详情与打印共用）。 */
 async function loadSalesOrderDetail(
   tx: SqlClient,
   principal: Principal,
   id: string,
 ): Promise<SalesOrderDetail | null> {
-  const order = await repo.getSalesOrder(repoContext(tx, principal), id);
+  const context = repoContext(tx, principal);
+  const order = await repo.getSalesOrder(context, id);
   if (!order) return null;
-  const downstream = await repo.hasDirectDownstream(
-    repoContext(tx, principal),
-    { id: order.id, companyId: order.companyId },
-  );
+  const downstream = await repo.hasDirectDownstream(context, {
+    id: order.id,
+    companyId: order.companyId,
+  });
+  // 同一 PG 事务内的查询顺序执行，避免 pg@9 对并发查询的弃用警告。
+  const receipts = await repo.listSalesReceipts(context, id);
+  const receiptBalance = await repo.getSalesReceiptBalance(context, id);
   return {
     ...order,
-    /** 收款记录端点不在本任务范围，详情按契约返回空块与零余额。 */
-    receipts: [],
-    receiptBalance: '0',
-    cancelable: canCancel(order.status, downstream),
+    receipts,
+    receiptBalance,
+    cancelable: salesCancelable(order.status, downstream, receiptBalance),
   };
+}
+
+function hasNonZeroReceiptBalance(balance: string): boolean {
+  return !/^-?0+(\.0+)?$/.test(balance.trim());
+}
+
+/** E 单取消判定：通用 D21 规则之上，还要求收款余额先退到 0。 */
+function salesCancelable(
+  status: SalesOrderStatus,
+  hasDirectDownstream: boolean,
+  receiptBalance: string,
+): SalesOrderCancelable {
+  const decision = canCancel(status, hasDirectDownstream);
+  if (!decision.allowed) {
+    return { allowed: false, reason: decision.reason };
+  }
+  if (hasNonZeroReceiptBalance(receiptBalance)) {
+    return { allowed: false, reason: 'has_receipt_balance' };
+  }
+  return { allowed: true, reason: null };
 }
 
 function requireReadAllOrHandler(
@@ -778,33 +803,37 @@ export async function cancelSalesOrder(
 
   const id = parseOrderId(ctx.request);
   const expectedVersion = parseIfMatchVersion(ctx.request);
-
-  const state = await withTenant(database, principal.tenantId, (tx) =>
-    repo.loadSalesOrderState(repoContext(tx, principal), id),
-  );
-  if (!state) throw new AppError('NOT_FOUND', '销售单不存在');
-  if (!mayCancel && state.handlerId !== principal.actorId) {
-    throw new AppError('FORBIDDEN', '缺少 sales.delete 权限，且这张单不是你的');
-  }
-  if (state.version !== expectedVersion) {
-    throw new AppError(
-      'VERSION_CONFLICT',
-      '销售单版本与 If-Match 不一致，请重新读取后重试',
-      { expected: expectedVersion, current: state.version },
-    );
-  }
-
-  const downstream = await withTenant(database, principal.tenantId, (tx) =>
-    repo.hasDirectDownstream(repoContext(tx, principal), state),
-  );
-  assertCancelable(state.status, downstream);
-
   const audit = auditEventOf(ctx.request, principal, 'sales.order.cancel', id, {
-    beforeStatus: state.status,
+    beforeStatus: null,
     afterStatus: '已取消',
   });
   const order = await withAudit(database, audit, async (tx) => {
     const context = repoContext(tx, principal);
+    // 取消与收款/退款都先锁同一张 E 单行：两边各自事务串行，杜绝「已有余额却取消」或
+    // 「已取消又入账」的交叉窗口。校验与写入全部在同一事务内完成。
+    const state = await repo.lockSalesOrderState(context, id);
+    if (!state) throw new AppError('NOT_FOUND', '销售单不存在');
+    if (!mayCancel && state.handlerId !== principal.actorId) {
+      throw new AppError('FORBIDDEN', '缺少 sales.delete 权限，且这张单不是你的');
+    }
+    if (state.version !== expectedVersion) {
+      throw new AppError(
+        'VERSION_CONFLICT',
+        '销售单版本与 If-Match 不一致，请重新读取后重试',
+        { expected: expectedVersion, current: state.version },
+      );
+    }
+    const downstream = await repo.hasDirectDownstream(context, state);
+    assertCancelable(state.status, downstream);
+    const receiptBalance = await repo.getSalesReceiptBalance(context, id);
+    if (hasNonZeroReceiptBalance(receiptBalance)) {
+      // D79：拒绝文案与 details 都不回传金额；正负余额统一提示核对记录并结清到 0，不诱导继续退款。
+      throw new AppError(
+        'VALIDATION_FAILED',
+        '该销售单仍有未结清收款余额，请核对收退款记录、将余额结清至 0 后再取消（系统不自动调账）',
+        { reason: 'has_receipt_balance' },
+      );
+    }
     const current = await repo.getSalesOrder(context, id);
     if (!current) throw new AppError('NOT_FOUND', '销售单不存在');
     const released = await stockFlowPort().releasePending(tx, {
@@ -892,7 +921,8 @@ interface OutboundEffect {
  * 从「已发货」签收时货已在出库环节扣过，**不再重复调用**。
  *
  * - 库存扣减粒度：按行全量扣减，批次间均分，除不尽的余量由最后一个批次承接（D72）；
- * - C 草稿：总售价 = 单据总金额（含费用行），总成本 = Σ(行数量 × 行加权平均批次成本)；
+ * - C 草稿：总售价 = 单据总金额（含费用行）；总成本 = 每行实际分摊到各批的数量
+ *   （含末批尾差）× 该批锁定单价，按 12 位小数的整数精确求和后，最终落库只舍入一次；
  *   本单相关损失与提成比例本期取 `0`（D35 损失归集、D5④ 提成配置尚未落地，见 D72 ③④）。
  */
 async function applyOutboundStockAndDraft(
@@ -903,8 +933,8 @@ async function applyOutboundStockAndDraft(
   requestId: string | null,
 ): Promise<OutboundEffect> {
   const orderId = source.order.id;
-  let totalCostMicro = 0n;
-  const stockFlows: { batchId: string; delta: string }[] = [];
+  const allBatchIds: string[] = [];
+  const seenBatchIds = new Set<string>();
   for (const line of source.lines) {
     if (line.batchIds.length === 0) {
       throw new AppError(
@@ -913,18 +943,44 @@ async function applyOutboundStockAndDraft(
         { lineNo: line.lineNo },
       );
     }
-    const qtyMicro = toMicro(line.qty);
-    totalCostMicro += (qtyMicro * toMicro(line.costFloor)) / SCALE;
+    for (const batchId of line.batchIds) {
+      if (seenBatchIds.has(batchId)) continue;
+      seenBatchIds.add(batchId);
+      allBatchIds.push(batchId);
+    }
+  }
+  const snapshots = await stockBatchInspectionPort().inspectBatches(tx, {
+    tenantId: principal.tenantId,
+    companyId: source.order.companyId,
+    batchIds: allBatchIds,
+  });
+  const lockedCostByBatch = new Map(
+    snapshots.map((snapshot) => [snapshot.batchId, snapshot.lockedUnitCost]),
+  );
 
+  // 数量微单位 × 锁价微单位 = 12 位小数的整数；全程整数累加，最终只做一次舍入。
+  let totalCostScaled = 0n;
+  const stockFlows: { batchId: string; delta: string }[] = [];
+  for (const line of source.lines) {
+    const qtyMicro = toMicro(line.qty);
     const count = BigInt(line.batchIds.length);
     const base = qtyMicro / count;
     const remainder = qtyMicro - base * count;
     line.batchIds.forEach((batchId, index) => {
       const share = index === line.batchIds.length - 1 ? base + remainder : base;
       if (share === 0n) return;
+      const lockedUnitCost = lockedCostByBatch.get(batchId);
+      if (lockedUnitCost === undefined) {
+        throw new AppError('NOT_FOUND', '库存批次不存在或不属于该公司', {
+          batchId,
+          companyId: source.order.companyId,
+        });
+      }
+      totalCostScaled += share * toMicro(lockedUnitCost);
       stockFlows.push({ batchId, delta: fromMicro(-share) });
     });
   }
+  const totalCostMicro = (totalCostScaled + SCALE / 2n) / SCALE;
 
   // A 案（#286）：完成时先释放本单建单占用，再按原口径扣减入库量。
   // 两步在同一事务内落地，避免 pending 占用与入库扣减对同一批货重复计算。

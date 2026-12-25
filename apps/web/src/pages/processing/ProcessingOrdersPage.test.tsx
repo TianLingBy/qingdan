@@ -16,6 +16,7 @@ import {
   NewProcessorInlineForm,
   ProcessingOrdersPage,
   editBlockedText,
+  feeAmountOf,
   printBlockedText,
   validateCompletionDraft,
   validateDraft,
@@ -329,6 +330,28 @@ describe('加工单开单前校验', () => {
     expect(
       validateDraft(PROCESSOR_ID, PRODUCT_ID, [validMaterial], [validFee], tooLong, ''),
     ).toContain('辅料说明最多 500 字');
+  });
+
+  it('加工费金额中间态（1. / 非法字符）求和不抛错、保留原输入，恢复合法小数后可提交', () => {
+    const incomplete = { ...validFee, amount: '1.' };
+    expect(() => feeAmountOf(incomplete)).not.toThrow();
+    expect(feeAmountOf(incomplete)).toBe('0');
+    expect(feeAmountOf({ ...incomplete, amount: 'abc' })).toBe('0');
+    expect(feeAmountOf({ ...incomplete, amount: '1.5' })).toBe('1.5');
+    expect(feeAmountOf({ ...incomplete, amount: '' })).toBe('1500');
+    expect(
+      validateDraft(PROCESSOR_ID, PRODUCT_ID, [validMaterial], [incomplete], '', ''),
+    ).toContain('第 1 行费用：金额必须是非负数字（D39：B 单加工费 / 运杂费不可为负）');
+    expect(
+      validateDraft(
+        PROCESSOR_ID,
+        PRODUCT_ID,
+        [validMaterial],
+        [{ ...incomplete, amount: '1.5' }],
+        '',
+        '',
+      ),
+    ).toHaveLength(0);
   });
 });
 

@@ -1169,6 +1169,7 @@ async function querySupplierReturnLines(
           AND r.tenant_id = l.tenant_id
         WHERE b.tenant_id = $1
           AND r.id = ANY($2::uuid[])
+        -- 与 computeSupplierReturnAmounts / 占用 / 释放 / 完成扣减同一确定性顺序。
         ORDER BY b.return_line_id, b.batch_id`,
       [ctx.tenantId, [...returnIds]],
     ),
@@ -1394,12 +1395,22 @@ interface SupplierReturnLineAmount {
 }
 
 /**
+ * 批次份额的确定性顺序：批次 id（UUID 规范小写）升序。
+ * 与 `querySupplierReturnLines` 的 `ORDER BY b.return_line_id, b.batch_id`、
+ * 以及用例层 `supplierReservationLines` / 释放 / 完成扣减读取的顺序完全一致；
+ * 同一条明细正序或反序传 `batchIds`，余量末批都会落在同一批上，金额 = 实际扣库成本。
+ */
+function deterministicBatchIds(batchIds: readonly string[]): string[] {
+  return [...new Set(batchIds.map((id) => id.toLowerCase()))].sort();
+}
+
+/**
  * 退款单价一律由服务端从批次锁价得出（D105）：客户端传的 `unitPrice` 只给前端做预估，
  * 不参与金额计算——否则前端传 1 元就能把退款改成 1 元。
  *
  * 一行跨多个批次时，按「行数量均分到所引批次、余量末批承接」（与 D92 待执行占用同一口径）
  * 逐批 `份额 × 锁价` 再求和；**不取平均价**——余量落在末批、各批锁价不同时，平均价会算出
- * 另一个数。
+ * 另一个数。批次顺序必须与占用/释放/完成扣减一致（见 deterministicBatchIds）。
  *
  * 锁价拿不到（批次不存在 / 不属于该公司 / `locked_unit_cost` 为 NULL）直接 422 并指到行：
  * 退款金额此时没有可信来源，兜底成 0 或客户端价等于把错账悄悄写进财务账。
@@ -1411,7 +1422,7 @@ async function computeSupplierReturnAmounts(
 ): Promise<{ refundAmount: string; lineAmounts: SupplierReturnLineAmount[] }> {
   // 同一行里重复引用同一批次时按一次算：金额与 qty 总量都只跟「实际涉及哪几批」有关。
   const payload = JSON.stringify(
-    lines.map((line) => ({ qty: line.qty, batchIds: [...new Set(line.batchIds)] })),
+    lines.map((line) => ({ qty: line.qty, batchIds: deterministicBatchIds(line.batchIds) })),
   );
   const result = await ctx.tx.query<{
     line_no: number;
@@ -1538,7 +1549,7 @@ export async function insertSupplierReturn(
         amount.amount,
       ],
     );
-    for (const batchId of [...new Set(line.batchIds)]) {
+    for (const batchId of deterministicBatchIds(line.batchIds)) {
       await ctx.tx.query(
         `INSERT INTO supplier_return_line_batch
            (tenant_id, company_id, return_line_id, batch_id)

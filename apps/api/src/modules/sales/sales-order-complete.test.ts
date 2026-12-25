@@ -389,4 +389,123 @@ describe('E 单出库（D72：扣库存 + C 草稿同事务；D85：sales.ship�
     expect(response.statusCode).toBe(428);
     expect(response.json()).toMatchObject({ code: 'PRECONDITION_REQUIRED' });
   });
+
+  it('结算成本按各批实际分摊数量×各批锁价精确求和，只最终舍入一次（非四舍五入后的平均成本）', async () => {
+    const batchA = '01900000-0000-7000-8000-000000005141';
+    const batchB = '01900000-0000-7000-8000-000000005142';
+    const batchC = '01900000-0000-7000-8000-000000005143';
+    await test.database.query(
+      `INSERT INTO inventory_batch
+         (id, tenant_id, company_id, product_id, batch_no, locked_unit_cost,
+          inbound_qty, referenced_qty, in_transit_qty, pending_execution_qty, custodian_id)
+       VALUES ($1, $2, $3, $4, 'E-COST-A', '1', '100000', '0', '0', '0', $5),
+              ($6, $2, $3, $4, 'E-COST-B', '2', '100000', '0', '0', '0', $5),
+              ($7, $2, $3, $4, 'E-COST-C', '2', '100000', '0', '0', '0', $5)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        batchA,
+        DEMO_IDS.tenantId,
+        DEMO_IDS.companyId,
+        PRODUCT_ID,
+        DEMO_IDS.ownerEmployeeId,
+        batchB,
+        batchC,
+      ],
+    );
+    const order = await createOrder(nextRequestId('cost-exact'), {
+      lines: [
+        {
+          ...LINE,
+          batchIds: [batchA, batchB, batchC],
+          qty: '30000',
+          unitPrice: '2',
+          amount: '60000',
+        },
+      ],
+    });
+    const response = await complete(order, nextRequestId('cost-exact-ship'));
+    expect(response.statusCode).toBe(200);
+
+    const flows = await test.database.query<{ batch_id: string; delta: string }>(
+      `SELECT batch_id, trim_scale(delta) AS delta
+         FROM inventory_flow
+        WHERE source_doc_id = $1::uuid ORDER BY batch_id`,
+      [order.id],
+    );
+    expect(flows.rows).toEqual([
+      { batch_id: batchA, delta: '-10000' },
+      { batch_id: batchB, delta: '-10000' },
+      { batch_id: batchC, delta: '-10000' },
+    ]);
+    const settlement = await test.database.query<{
+      total_sale_amount: string;
+      total_cost_amount: string;
+      gross_profit: string;
+    }>(
+      `SELECT trim_scale(total_sale_amount) AS total_sale_amount,
+              trim_scale(total_cost_amount) AS total_cost_amount,
+              trim_scale(gross_profit) AS gross_profit
+         FROM settlement_order
+        WHERE source_doc_type = 'E' AND source_doc_id = $1::uuid`,
+      [order.id],
+    );
+    expect(settlement.rows[0]).toEqual({
+      total_sale_amount: '60000',
+      total_cost_amount: '50000',
+      gross_profit: '10000',
+    });
+  });
+
+  it('结算成本覆盖尾差与同批次跨行：逐批分摊（含末批尾差）×锁价，精确求和后只舍入一次', async () => {
+    const batchA = '01900000-0000-7000-8000-000000005151';
+    const batchB = '01900000-0000-7000-8000-000000005152';
+    const batchC = '01900000-0000-7000-8000-000000005153';
+    await test.database.query(
+      `INSERT INTO inventory_batch
+         (id, tenant_id, company_id, product_id, batch_no, locked_unit_cost,
+          inbound_qty, referenced_qty, in_transit_qty, pending_execution_qty, custodian_id)
+       VALUES ($1, $2, $3, $4, 'E-TAIL-A', '10', '1000', '0', '0', '0', $5),
+              ($6, $2, $3, $4, 'E-TAIL-B', '20', '1000', '0', '0', '0', $5),
+              ($7, $2, $3, $4, 'E-TAIL-C', '30', '1000', '0', '0', '0', $5)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        batchA,
+        DEMO_IDS.tenantId,
+        DEMO_IDS.companyId,
+        PRODUCT_ID,
+        DEMO_IDS.ownerEmployeeId,
+        batchB,
+        batchC,
+      ],
+    );
+    const createWithLines = (requestId: string, count: number) =>
+      createOrder(requestId, {
+        lines: Array.from({ length: count }, () => ({
+          ...LINE,
+          batchIds: [batchA, batchB, batchC],
+          qty: '1',
+          unitPrice: '30',
+          amount: '30',
+        })),
+      });
+    const costOf = async (orderId: string): Promise<string> => {
+      const result = await test.database.query<{ total_cost_amount: string }>(
+        `SELECT trim_scale(total_cost_amount) AS total_cost_amount
+           FROM settlement_order
+          WHERE source_doc_type = 'E' AND source_doc_id = $1::uuid`,
+        [orderId],
+      );
+      return result.rows[0]!.total_cost_amount;
+    };
+
+    const single = await createWithLines(nextRequestId('cost-tail-one'), 1);
+    expect((await complete(single, nextRequestId('cost-tail-one-ship'))).statusCode).toBe(200);
+    // 0.333333×10 + 0.333333×20 + 0.333334×30 = 20.00001
+    expect(await costOf(single.id)).toBe('20.00001');
+
+    const shared = await createWithLines(nextRequestId('cost-shared-two'), 2);
+    expect((await complete(shared, nextRequestId('cost-shared-two-ship'))).statusCode).toBe(200);
+    // 两行共用同三批：每行 20.00001，合计精确为 40.00002
+    expect(await costOf(shared.id)).toBe('40.00002');
+  });
 });

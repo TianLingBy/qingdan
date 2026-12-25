@@ -773,4 +773,129 @@ describe('purchase S 供应商退货用例（PGlite + seed 演示租户）', () 
     await expectAppError(createSupplierReturn(ctx), 'VALIDATION_FAILED');
   });
 
+  it('尾差份额在正/反序批次入参下都按同一确定性顺序：退款金额 = 实际扣库成本（含撤销重试）', async () => {
+    const LOW_UUID = '01900000-0000-7000-8000-0000000005a1';
+    const HIGH_UUID = '01900000-0000-7000-8000-0000000005f1';
+    await test.database.query(
+      `INSERT INTO inventory_batch
+         (id, tenant_id, company_id, product_id, batch_no, locked_unit_cost,
+          inbound_qty, referenced_qty, in_transit_qty, pending_execution_qty, custodian_id)
+       VALUES ($1, $2, $3, $4, 'SR-LOW-UUID', '10001', '10000', '0', '0', '0', $5),
+              ($6, $2, $3, $4, 'SR-HIGH-UUID', '1', '10000', '0', '0', '0', $5)
+       ON CONFLICT (id) DO UPDATE
+         SET inbound_qty = 10000, pending_execution_qty = 0, referenced_qty = 0,
+             in_transit_qty = 0, locked_unit_cost = EXCLUDED.locked_unit_cost`,
+      [
+        LOW_UUID,
+        DEMO_IDS.tenantId,
+        DEMO_IDS.companyId,
+        PRODUCT_ID,
+        DEMO_IDS.ownerEmployeeId,
+        HIGH_UUID,
+      ],
+    );
+
+    const lineWith = (batchIds: string[]) => ({
+      productId: PRODUCT_ID,
+      batchIds,
+      qty: '1.000001',
+      unitPrice: '0',
+      amount: '0',
+    });
+
+    for (const inputBatchIds of [
+      [LOW_UUID, HIGH_UUID],
+      [HIGH_UUID, LOW_UUID],
+    ]) {
+      const created = await createOne({
+        lines: [lineWith(inputBatchIds)],
+        refundAmount: '999',
+      });
+      // 确定性顺序按批次 id 升序：LOW 承 0.500000、HIGH 承 0.500001 尾差。
+      // 0.5 × 10001 + 0.500001 × 1 = 5001.000001。
+      expect(created.refundAmount).toBe('5001.000001');
+      expect(created.lines[0]).toMatchObject({
+        batchIds: [LOW_UUID, HIGH_UUID],
+        amount: '5001.000001',
+      });
+
+      const pending = await test.database.query<{ id: string; pending: string }>(
+        `SELECT id::text AS id,
+                trim_scale(pending_execution_qty) AS pending
+           FROM inventory_batch
+          WHERE id = ANY($1::uuid[])
+          ORDER BY id`,
+        [[LOW_UUID, HIGH_UUID]],
+      );
+      expect(pending.rows).toEqual([
+        { id: LOW_UUID, pending: '0.5' },
+        { id: HIGH_UUID, pending: '0.500001' },
+      ]);
+
+      const completed = await finish(created.id);
+      expect(completed).toMatchObject({ status: '已完成', version: 2 });
+
+      const flows = await test.database.query<{
+        id: string;
+        delta: string;
+        cost: string;
+      }>(
+        `SELECT b.id::text AS id,
+                trim_scale(f.delta) AS delta,
+                trim_scale((-f.delta) * b.locked_unit_cost) AS cost
+           FROM inventory_flow f
+           JOIN inventory_batch b
+             ON b.id = f.batch_id
+            AND b.tenant_id = f.tenant_id
+          WHERE f.source_doc_id = $1::uuid
+            AND f.source_doc_type = 'S'
+          ORDER BY b.id`,
+        [created.id],
+      );
+      expect(flows.rows).toEqual([
+        { id: LOW_UUID, delta: '-0.5', cost: '5000.5' },
+        { id: HIGH_UUID, delta: '-0.500001', cost: '0.500001' },
+      ]);
+      const actualCost = await test.database.query<{ total: string }>(
+        `SELECT trim_scale(SUM((-f.delta) * b.locked_unit_cost)) AS total
+           FROM inventory_flow f
+           JOIN inventory_batch b
+             ON b.id = f.batch_id
+            AND b.tenant_id = f.tenant_id
+          WHERE f.source_doc_id = $1::uuid
+            AND f.source_doc_type = 'S'`,
+        [created.id],
+      );
+      expect(actualCost.rows[0]?.total).toBe(created.refundAmount);
+    }
+
+    // 撤销（取消）释放占用后，用相反批次顺序重新登记并完成，金额/扣减仍与第一次同口径。
+    const revoked = await createOne({
+      lines: [lineWith([HIGH_UUID, LOW_UUID])],
+      refundAmount: '999',
+    });
+    const cancelled = await cancel(revoked.id);
+    expect(cancelled).toMatchObject({ status: '已取消', version: 2 });
+    const afterCancel = await test.database.query<{ id: string; pending: string }>(
+      `SELECT id::text AS id,
+              trim_scale(pending_execution_qty) AS pending
+         FROM inventory_batch
+        WHERE id = ANY($1::uuid[])
+        ORDER BY id`,
+      [[LOW_UUID, HIGH_UUID]],
+    );
+    expect(afterCancel.rows).toEqual([
+      { id: LOW_UUID, pending: '0' },
+      { id: HIGH_UUID, pending: '0' },
+    ]);
+
+    const retried = await createOne({
+      lines: [lineWith([LOW_UUID, HIGH_UUID])],
+      refundAmount: '999',
+    });
+    expect(retried.refundAmount).toBe(revoked.refundAmount);
+    expect(retried.lines[0]?.batchIds).toEqual([LOW_UUID, HIGH_UUID]);
+    expect(await finish(retried.id)).toMatchObject({ status: '已完成', version: 2 });
+  });
+
 });
