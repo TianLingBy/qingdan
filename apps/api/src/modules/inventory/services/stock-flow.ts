@@ -19,6 +19,8 @@ export type { StockBatchConsumptionSnapshot };
 export interface StockBatchTransfer {
   readonly batchId: string;
   readonly qty?: string;
+  /** 接收公司中对应的目标商品 id；只写接收公司自己的商品，避免批次在库存读路径消失。 */
+  readonly productId: string;
 }
 
 export interface StockBatchTransferInput {
@@ -68,6 +70,12 @@ export async function transferBatches(
     throw new AppError('VALIDATION_FAILED', '至少需要一条批次转司明细');
   }
   if (input.orderId !== undefined) assertUuid(input.orderId, 'orderId');
+  const transferBatchIds = new Set(input.transfers.map((transfer) => transfer.batchId));
+  if (transferBatchIds.size !== input.transfers.length) {
+    throw new AppError('VALIDATION_FAILED', '同一库存批次不能在本次转司中重复出现', {
+      reason: 'DUPLICATE_BATCH_TRANSFER',
+    });
+  }
   for (const transfer of input.transfers) {
     if (transfer.qty !== undefined && (!NON_NEGATIVE_TRANSFER_QTY_RE.test(transfer.qty) || transfer.qty === '0')) {
       throw new AppError('VALIDATION_FAILED', '转司数量必须是正 decimal 字符串', {
@@ -75,10 +83,11 @@ export async function transferBatches(
         qty: transfer.qty,
       });
     }
+    assertUuid(transfer.productId, 'productId');
   }
 
-  const company = await tx.query(
-    `SELECT 1
+  const company = await tx.query<{ status: string }>(
+    `SELECT status
        FROM company
       WHERE tenant_id = $1
         AND id = $2::uuid`,
@@ -86,6 +95,46 @@ export async function transferBatches(
   );
   if (company.rows.length === 0) {
     throw new AppError('NOT_FOUND', '接收公司不存在', { companyId: input.toCompanyId });
+  }
+  if (company.rows[0]?.status !== '启用') {
+    throw new AppError('VALIDATION_FAILED', '接收公司已停用，不能接收内部交易批次', {
+      companyId: input.toCompanyId,
+      reason: 'INACTIVE_RECEIVING_COMPANY',
+    });
+  }
+
+  // 先校验所有目标商品：必须属于接收公司、租户一致且未被合并。
+  // 未通过时在锁批次/写任何行之前整单拒绝；商品归属不会按名称/编号猜测。
+  const targetProductIds = [...new Set(input.transfers.map((transfer) => transfer.productId))];
+  const targetProducts = await tx.query<{ id: string; merged_into_id: string | null }>(
+    `SELECT id::text AS id, merged_into_id::text AS merged_into_id
+       FROM product
+      WHERE tenant_id = $1
+        AND company_id = $2::uuid
+        AND id = ANY($3::uuid[])`,
+    [input.tenantId, input.toCompanyId, targetProductIds],
+  );
+  const targetProductById = new Map(targetProducts.rows.map((row) => [row.id, row]));
+  for (const transfer of input.transfers) {
+    const target = targetProductById.get(transfer.productId);
+    if (!target) {
+      throw new AppError('VALIDATION_FAILED', '目标商品不存在或不属于接收公司，请重新选择对应商品', {
+        field: 'productMappings',
+        reason: 'INVALID_TARGET_PRODUCT',
+        productId: transfer.productId,
+        companyId: input.toCompanyId,
+        batchId: transfer.batchId,
+      });
+    }
+    if (target.merged_into_id !== null) {
+      throw new AppError('VALIDATION_FAILED', '目标商品已被合并，不能作为收货对应商品', {
+        field: 'productMappings',
+        reason: 'MERGED_TARGET_PRODUCT',
+        productId: transfer.productId,
+        mergedIntoId: target.merged_into_id,
+        batchId: transfer.batchId,
+      });
+    }
   }
 
   const locked = await tx.query<TransferSourceBatchRow>(
@@ -102,8 +151,9 @@ export async function transferBatches(
       WHERE tenant_id = $1
         AND company_id = $2::uuid
         AND id = ANY($3::uuid[])
+      ORDER BY id
       FOR UPDATE`,
-    [input.tenantId, input.fromCompanyId, input.transfers.map((transfer) => transfer.batchId)],
+    [input.tenantId, input.fromCompanyId, [...transferBatchIds]],
   );
   if (locked.rows.length !== input.transfers.length) {
     throw new AppError('NOT_FOUND', '存在不存在或不属于发出公司的库存批次', {
@@ -116,6 +166,7 @@ export async function transferBatches(
     const current = lockedById.get(transfer.batchId)!;
     return {
       batchId: transfer.batchId,
+      productId: transfer.productId,
       qty: transfer.qty ?? String(current.in_transit_qty),
     };
   });
@@ -187,7 +238,7 @@ export async function transferBatches(
         newBatchId,
         input.tenantId,
         input.toCompanyId,
-        current.product_id,
+        transfer.productId,
         newBatchNo,
         current.locked_unit_cost,
         transfer.qty,

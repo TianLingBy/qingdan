@@ -391,6 +391,7 @@ describe('销售单编辑表单费用金额（数量 × 单价，D54 / D39）', 
 
 function renderDetailPanel(
   overrides: Partial<typeof FULL_PERMS> & { status?: SalesOrder['status']; isOwnOrder?: boolean } = {},
+  orderOverrides: Partial<SalesOrderDetail> = {},
 ): string {
   const { status, isOwnOrder = false, ...perms } = overrides;
   // 详情面板要读员工姓名簿（`useEmployeeLabel`），必须给 Provider；
@@ -399,7 +400,7 @@ function renderDetailPanel(
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <DetailPanel
-        order={{ ...DETAIL, status: status ?? DETAIL.status }}
+        order={{ ...DETAIL, status: status ?? DETAIL.status, ...orderOverrides }}
         products={[PRODUCT]}
         batches={[]}
         canViewPrice={perms.canViewPrice ?? FULL_PERMS.canViewPrice}
@@ -448,6 +449,20 @@ describe('销售单详情「编辑」入口的三态（#261 同型缺陷）', ()
     const html = renderDetailPanel({ canViewPrice: false });
     expect(buttonTag(html, '编辑')).toContain('disabled=""');
     expect(html).toContain('sales.view_price');
+  });
+
+  it('收款余额未结清：详情取消按钮禁用，并提示核对收退款记录、结清到 0（正负余额都不诱导继续退款）', () => {
+    const html = renderDetailPanel(
+      {},
+      { cancelable: { allowed: false, reason: 'has_receipt_balance' } },
+    );
+    expect(buttonTag(html, '取消销售单')).toContain('disabled=""');
+    expect(html).toContain('仍有未结清收款余额');
+    expect(html).toContain('核对收退款记录');
+    expect(html).toContain('结清至 0');
+    expect(html).toContain('不自动调账');
+    expect(html).not.toContain('登记退款');
+    expect(html).not.toContain('继续退款');
   });
 
   it('D106 经手人本人：无任何权限点，进行中仍可编辑 / 发货 / 取消，但追加收款仍要求 explicit sales.update', () => {

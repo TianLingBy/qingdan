@@ -1039,4 +1039,48 @@ describe('sales R 客户退货用例（PGlite + seed 演示租户）', () => {
     )).rows).toEqual([]);
   });
 
+  it('仅退款不占实物退货数量：带或不带明细后仍可真实退货 1 件，第二次真实退货仍拒绝', async () => {
+    for (const lines of [
+      [],
+      [{ productId: PRODUCT_ID, batchIds: [BATCH_ID], qty: '1', unitPrice: '15', amount: '15' }],
+    ]) {
+      const order = await createOrderWithLines([{ batchIds: [BATCH_ID], qty: '1' }]);
+      const refundOnly = await createReturn(order.id, {
+        returnType: '仅退款',
+        onlyRefundKind: '纠收款',
+        lines,
+        refundAmount: '1',
+      });
+      expect(refundOnly.statusCode).toBe(201);
+      await expect(finish(refundOnly.customerReturn.id)).resolves.toMatchObject({
+        status: '已完成',
+      });
+
+      const actual = await createReturn(order.id, {
+        returnType: '退货退款',
+        refundMode: '原路退款',
+        lines: [
+          { productId: PRODUCT_ID, batchIds: [BATCH_ID], qty: '1', unitPrice: '15', amount: '15' },
+        ],
+        refundAmount: '15',
+      });
+      expect(actual.statusCode).toBe(201);
+      await expect(finish(actual.customerReturn.id)).resolves.toMatchObject({
+        status: '已完成',
+      });
+
+      await expectAppError(
+        createReturn(order.id, {
+          returnType: '退货退款',
+          refundMode: '原路退款',
+          lines: [
+            { productId: PRODUCT_ID, batchIds: [BATCH_ID], qty: '1', unitPrice: '15', amount: '15' },
+          ],
+          refundAmount: '15',
+        }),
+        'VALIDATION_FAILED',
+      );
+    }
+  });
+
 });

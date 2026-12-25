@@ -354,6 +354,36 @@ export async function loadInternalTradeOrderState(
   };
 }
 
+/**
+ * 到货确认事务内锁定单头（FOR UPDATE）：与并发到货确认 / 取消串行化，
+ * 避免同一张 N 单被重复拆批或重复生成结算草稿。
+ */
+export async function lockInternalTradeOrderState(
+  ctx: InternalTradeOrderRepoContext,
+  id: string,
+): Promise<InternalTradeOrderState | null> {
+  const result = await ctx.tx.query<StateRow>(
+    `SELECT id, company_id, from_company_id, to_company_id, handler_id, status, version
+       FROM internal_trade_order
+      WHERE id = $1::uuid
+        AND tenant_id = $2
+        AND (from_company_id = ANY($3::uuid[]) OR to_company_id = ANY($3::uuid[]))
+      FOR UPDATE`,
+    [id, ctx.tenantId, [...ctx.companyIds]],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    id: row.id,
+    companyId: row.company_id,
+    fromCompanyId: row.from_company_id,
+    toCompanyId: row.to_company_id,
+    handlerId: row.handler_id,
+    status: row.status as InternalTradeOrderStatus,
+    version: row.version,
+  };
+}
+
 export async function listBatchIdsForOrder(
   ctx: InternalTradeOrderRepoContext,
   orderId: string,

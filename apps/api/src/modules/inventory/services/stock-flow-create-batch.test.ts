@@ -311,7 +311,7 @@ describe('inventory createBatch（#136 / #137）', () => {
         tenantId: DEMO_IDS.tenantId,
         fromCompanyId: DEMO_IDS.companyId,
         toCompanyId: OTHER_COMPANY_ID,
-        transfers: [{ batchId: created.batchId, qty: '5' }],
+        transfers: [{ batchId: created.batchId, qty: '5', productId: OTHER_PRODUCT_ID }],
         orderId: TRADE_ORDER_ID,
       }),
     );
@@ -371,7 +371,7 @@ describe('inventory createBatch（#136 / #137）', () => {
     const newBatch = to.rows[0]!;
     expect(newBatch).toMatchObject({
       company_id: OTHER_COMPANY_ID,
-      product_id: PRODUCT_ID,
+      product_id: OTHER_PRODUCT_ID,
       locked_unit_cost: '8.25',
       inbound_qty: '5',
       available_qty: '5',
@@ -419,7 +419,7 @@ describe('inventory createBatch（#136 / #137）', () => {
           tenantId: DEMO_IDS.tenantId,
           fromCompanyId: DEMO_IDS.companyId,
           toCompanyId: OTHER_COMPANY_ID,
-          transfers: [{ batchId: created.batchId, qty }],
+          transfers: [{ batchId: created.batchId, qty, productId: OTHER_PRODUCT_ID }],
           orderId,
         }),
       );
@@ -480,6 +480,73 @@ describe('inventory createBatch（#136 / #137）', () => {
     }
   });
 
+  it('P1-02 拆批目标商品必须属于接收公司且未合并；错误映射在写批次前整笔拒绝', async () => {
+    const created = await withTenant(test.database, DEMO_IDS.tenantId, (tx) =>
+      createBatch(tx, { ...BASE_COMMAND, qty: '10' }),
+    );
+    await test.database.query(
+      `UPDATE inventory_batch SET in_transit_qty = 4
+        WHERE id = $1::uuid AND company_id = $2::uuid`,
+      [created.batchId, DEMO_IDS.companyId],
+    );
+
+    // 直接复用源公司商品 id（旧缺陷）必须被拒，不能生成接收公司看不到的批次。
+    await expect(
+      withTenant(test.database, DEMO_IDS.tenantId, (tx) =>
+        transferBatches(tx, {
+          tenantId: DEMO_IDS.tenantId,
+          fromCompanyId: DEMO_IDS.companyId,
+          toCompanyId: OTHER_COMPANY_ID,
+          transfers: [{ batchId: created.batchId, qty: '4', productId: PRODUCT_ID }],
+          orderId: TRADE_ORDER_ID,
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+      details: { reason: 'INVALID_TARGET_PRODUCT', field: 'productMappings' },
+    });
+
+    const mergedId = '01900000-0000-7000-8000-000000000103';
+    await insertProduct(test, mergedId, OTHER_COMPANY_ID, 'P-009', '已合并商品');
+    await test.database.query(
+      `UPDATE product SET merged_into_id = $1::uuid WHERE id = $2::uuid`,
+      [OTHER_PRODUCT_ID, mergedId],
+    );
+    // 目标 mergedId 已合并到 OTHER_PRODUCT_ID，不能再被选作收货商品。
+    try {
+      await expect(
+        withTenant(test.database, DEMO_IDS.tenantId, (tx) =>
+          transferBatches(tx, {
+            tenantId: DEMO_IDS.tenantId,
+            fromCompanyId: DEMO_IDS.companyId,
+            toCompanyId: OTHER_COMPANY_ID,
+            transfers: [{ batchId: created.batchId, qty: '4', productId: mergedId }],
+            orderId: TRADE_ORDER_ID,
+          }),
+        ),
+      ).rejects.toMatchObject({
+        code: 'VALIDATION_FAILED',
+        details: { reason: 'MERGED_TARGET_PRODUCT', field: 'productMappings' },
+      });
+    } finally {
+      await test.database.query(`DELETE FROM product WHERE id = $1::uuid`, [mergedId]);
+    }
+
+    const from = await test.database.query<{ in_transit_qty: string; inbound_qty: string }>(
+      `SELECT trim_scale(in_transit_qty) AS in_transit_qty,
+              trim_scale(inbound_qty) AS inbound_qty
+         FROM inventory_batch WHERE id = $1::uuid`,
+      [created.batchId],
+    );
+    expect(from.rows[0]).toEqual({ in_transit_qty: '4', inbound_qty: '10' });
+    const splitCount = await test.database.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM inventory_batch
+        WHERE tenant_id = $1 AND split_from_batch_id = $2::uuid`,
+      [DEMO_IDS.tenantId, created.batchId],
+    );
+    expect(splitCount.rows[0]?.count).toBe(0);
+  });
+
   it('P1-02 在途不足时整笔拒绝，原批不变且不产生拆批', async () => {
     const created = await withTenant(test.database, DEMO_IDS.tenantId, (tx) =>
       createBatch(tx, BASE_COMMAND),
@@ -496,7 +563,7 @@ describe('inventory createBatch（#136 / #137）', () => {
           tenantId: DEMO_IDS.tenantId,
           fromCompanyId: DEMO_IDS.companyId,
           toCompanyId: OTHER_COMPANY_ID,
-          transfers: [{ batchId: created.batchId, qty: '3' }],
+          transfers: [{ batchId: created.batchId, qty: '3', productId: OTHER_PRODUCT_ID }],
           orderId: TRADE_ORDER_ID,
         }),
       ),
@@ -545,7 +612,7 @@ describe('inventory createBatch（#136 / #137）', () => {
           tenantId: DEMO_IDS.tenantId,
           fromCompanyId: DEMO_IDS.companyId,
           toCompanyId: OTHER_COMPANY_ID,
-          transfers: [{ batchId: created.batchId, qty: '3' }],
+          transfers: [{ batchId: created.batchId, qty: '3', productId: OTHER_PRODUCT_ID }],
           orderId: TRADE_ORDER_ID,
         }),
       ),
@@ -601,7 +668,7 @@ describe('inventory createBatch（#136 / #137）', () => {
           tenantId: DEMO_IDS.tenantId,
           fromCompanyId: DEMO_IDS.companyId,
           toCompanyId: OTHER_COMPANY_ID,
-          transfers: [{ batchId: created.batchId, qty: '4' }],
+          transfers: [{ batchId: created.batchId, qty: '4', productId: OTHER_PRODUCT_ID }],
           orderId: '01900000-0000-7000-8000-000000000199',
         }),
       ),

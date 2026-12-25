@@ -180,14 +180,22 @@ function batchLabel(batches: readonly InventoryBatch[], batchId: string): string
   return hit ? hit.batchNo : `批次 ${shortId(batchId)}`;
 }
 
-function feeAmountOf(fee: FeeDraft): string {
-  const manual = fee.amount.trim();
-  if (manual.length > 0) return manual;
+function autoFeeAmountOf(fee: FeeDraft): string {
   if (isPositiveDecimal(fee.qty) && isPositiveDecimal(fee.unitPrice)) {
     // 定点乘法：0.1 × 3 用浮点会得 0.30000000000000004（D54）。
     return multiplyDecimal(fee.qty, fee.unitPrice);
   }
   return '0';
+}
+
+/**
+ * 费用金额预览值：手填原输入留在 `fee.amount`，中间态（`1.` / 非法字符 / 负数）先按 0 参与合计，
+ * 由 validateDraft 拦截提交，避免 sumDecimal 抛错导致整页崩溃。
+ */
+export function feeAmountOf(fee: FeeDraft): string {
+  const manual = fee.amount.trim();
+  if (manual.length > 0) return isPositiveDecimal(manual) ? manual : '0';
+  return autoFeeAmountOf(fee);
 }
 
 /**
@@ -711,7 +719,7 @@ function OrderForm({
                       <input
                         value={fee.amount}
                         onChange={(event) => onFeeChange(index, { amount: event.target.value })}
-                        placeholder={feeAmountOf(fee)}
+                        placeholder={autoFeeAmountOf(fee)}
                         className="ipt"
                       />
                     </td>

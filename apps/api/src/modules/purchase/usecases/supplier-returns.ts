@@ -379,30 +379,23 @@ export async function completeSupplierReturn(ctx: SupplierReturnWriteContext): P
     if (!order) throw new AppError('NOT_FOUND', '供应商退货单不存在');
     if (order.version !== expectedVersion) throw new AppError('VERSION_CONFLICT', '供应商退货单版本与 If-Match 不一致');
     if (order.status !== '进行中') throw new AppError('VALIDATION_FAILED', '只有进行中的供应商退货单可以完成');
+    // 占用、释放、完成扣减共用同一份确定性份额（batchIds 由 repo 按批次 id 升序返回，
+    // 与建单定价时的 deterministicBatchIds 顺序一致）。
+    const shares = supplierReservationLines(order.lines);
     const released = await stockFlowPort().releasePending(tx, {
       tenantId: principal.tenantId,
       companyId: order.companyId,
       sourceDocType: 'S',
       sourceDocId: id,
       handledBy: principal.employeeId,
-      lines: supplierReservationLines(order.lines),
+      lines: shares,
     });
-    for (const line of order.lines) {
-      const count = BigInt(line.batchIds.length);
-      const [whole, fraction = ''] = line.qty.split('.');
-      const rawQty = BigInt(whole ?? '0') * 1_000_000n + BigInt(fraction.padEnd(6, '0'));
-      const base = rawQty / count;
-      const remainder = rawQty - base * count;
-      for (const [index, batchId] of line.batchIds.entries()) {
-        const share = index === line.batchIds.length - 1 ? base + remainder : base;
-        if (share === 0n) continue;
-        const text = share.toString().padStart(7, '0');
-        const qty = `${text.slice(0, -6)}.${text.slice(-6)}`.replace(/0+$/, '').replace(/\.$/, '');
-        await stockFlowPort().applyAdjustment(tx, {
-          tenantId: principal.tenantId, companyId: order.companyId, batchId,
-          delta: `-${qty}`, sourceDocType: 'S', sourceDocId: id, handledBy: principal.employeeId,
-        });
-      }
+    for (const share of shares) {
+      if (/^0+(\.0+)?$/.test(share.qty)) continue;
+      await stockFlowPort().applyAdjustment(tx, {
+        tenantId: principal.tenantId, companyId: order.companyId, batchId: share.batchId,
+        delta: `-${share.qty}`, sourceDocType: 'S', sourceDocId: id, handledBy: principal.employeeId,
+      });
     }
     const completed = await repo.completeSupplierReturn(context, id, expectedVersion);
     if (!completed) throw new AppError('NOT_FOUND', '供应商退货单不存在');

@@ -34,6 +34,10 @@ const TO_COMPANY_ID = '01900000-0000-7000-8000-000000005101';
 const OUTSIDE_COMPANY_ID = '01900000-0000-7000-8000-000000005102';
 const PRODUCT_ID = '01900000-0000-7000-8000-000000005111';
 const OTHER_PRODUCT_ID = '01900000-0000-7000-8000-000000005112';
+const TO_PRODUCT_ID = '01900000-0000-7000-8000-000000005113';
+const DEFAULT_RECEIVE_MAPPINGS = [
+  { sourceProductId: PRODUCT_ID, targetProductId: TO_PRODUCT_ID },
+] as const;
 const BATCH_A_ID = '01900000-0000-7000-8000-000000005121';
 const BATCH_B_ID = '01900000-0000-7000-8000-000000005122';
 const OTHER_COMPANY_BATCH_ID = '01900000-0000-7000-8000-000000005123';
@@ -156,10 +160,22 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
     parts: Partial<FakeRequestInput> = {},
   ) {
     const { reply, state } = makeReply();
+    const rawBody = parts.body;
+    // 既有用例的收货请求只写了 `{ confirm: true }`；这里补上测试夹具的默认映射，
+    // 显式传入 productMappings 的回归用例保持原样。发货/撤销请求有多余字段也会被契约剥掉。
+    const body =
+      rawBody !== null &&
+      typeof rawBody === 'object' &&
+      !Array.isArray(rawBody) &&
+      (rawBody as Record<string, unknown>).confirm === true &&
+      !('reason' in rawBody) &&
+      !('productMappings' in rawBody)
+        ? { ...(rawBody as Record<string, unknown>), productMappings: DEFAULT_RECEIVE_MAPPINGS }
+        : rawBody;
     return {
       ctx: {
         database: test.database,
-        request: makeRequest({ principal: principal(overrides), ...parts }),
+        request: makeRequest({ principal: principal(overrides), ...parts, body }),
         reply,
       },
       state,
@@ -204,13 +220,16 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
       `INSERT INTO product
          (id, tenant_id, company_id, product_no, name, aliases, unit)
        VALUES ($1, $2, $3, NULL, '内部交易商品', '{}', '件'),
-              ($4, $2, $3, NULL, '内部交易其他商品', '{}', '件')
+              ($4, $2, $3, NULL, '内部交易其他商品', '{}', '件'),
+              ($5, $2, $6, NULL, '内部交易商品', '{}', '件')
        ON CONFLICT (id) DO NOTHING`,
       [
         PRODUCT_ID,
         DEMO_IDS.tenantId,
         DEMO_IDS.companyId,
         OTHER_PRODUCT_ID,
+        TO_PRODUCT_ID,
+        TO_COMPANY_ID,
       ],
     );
     await test.database.query(
@@ -1548,7 +1567,7 @@ describe('internal-trade N 单用例（PGlite + seed 演示租户）', () => {
       const newBatch = to.rows[0]!;
       expect(newBatch).toMatchObject({
         company_id: TO_COMPANY_ID,
-        product_id: PRODUCT_ID,
+        product_id: TO_PRODUCT_ID,
         inbound_qty: '10',
         available_qty: '10',
         split_from_batch_id: BATCH_A_ID,

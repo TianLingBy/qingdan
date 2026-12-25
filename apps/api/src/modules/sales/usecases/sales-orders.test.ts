@@ -632,7 +632,12 @@ describe('sales 销售单用例（PGlite + seed 演示租户）', () => {
     await expectAppError(
       shipSalesOrder(
         writeCtx(
-          { scope: UPDATE_ONLY_SCOPE },
+          // D106 允许经手人推进自己的单；本用例验证「非经手人 + 仅 update」不能出库。
+          {
+            scope: UPDATE_ONLY_SCOPE,
+            actorId: DEMO_IDS.managerEmployeeId,
+            employeeId: DEMO_IDS.managerEmployeeId,
+          },
           {
             params: { id: order.id },
             headers: { 'if-match': '"1"' },
