@@ -55,7 +55,10 @@ const ME = {
   displayName: '张明',
   companyIds: [COMPANY_ID],
   isOwner: false,
-  scope: [{ domain: 'purchase', actions: ['read', 'create', 'update', 'delete', 'view_price'] }],
+  scope: [
+    { domain: 'purchase', actions: ['read', 'create', 'update', 'delete', 'view_price'] },
+    { domain: 'product', actions: ['read'] },
+  ],
   entries: [],
 };
 const maskedOrder = {

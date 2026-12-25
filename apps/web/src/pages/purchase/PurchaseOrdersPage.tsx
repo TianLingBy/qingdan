@@ -60,6 +60,14 @@ import {
 import { authApi, authKeys } from '../auth/auth-api';
 import { extractIssues, masterdataApi, optionalText } from '../masterdata/masterdata-api';
 import {
+  CANDIDATE_PAGE_SIZE,
+  cursorAt,
+  initialCursorStack,
+  prevCursorStack,
+  pushNextCursor,
+  type CursorStackState,
+} from '../reversals/candidate-state';
+import {
   EMPTY_LINES_HINT,
   EMPTY_NEW_SUPPLIER,
   MASKED_AMOUNT,
@@ -77,6 +85,17 @@ import {
   type PurchaseOrderSort,
 } from './purchase-api';
 import { ShipDialog } from './ShipDialog';
+import {
+  NewProductInlineArea,
+  ProductCatalogControls,
+  buildNewProductInput,
+  productListState,
+  productOptionLabel,
+  productSelectionError,
+  selectableProductOptions,
+  type NewProductFields,
+  type ProductListState,
+} from './purchase-products';
 import {
   buildShipInput,
   defaultDirections,
@@ -313,6 +332,8 @@ export function validateDraft(
    * 与 E 销售单同一口径 —— 这两条是互斥的同一件事，分成两个函数必然被同时调用。
    */
   newSupplier?: { readonly name: string } | null,
+  /** 当前公司真实候选 + 编辑原行的历史商品；传入后越界/伪造的 productId 一律拦截。 */
+  allowedProductIds?: ReadonlySet<string>,
 ): string[] {
   const errors: string[] = [];
   if (newSupplier) {
@@ -326,7 +347,8 @@ export function validateDraft(
 
   lines.forEach((line, index) => {
     const row = `第 ${index + 1} 行商品`;
-    if (!line.productId) errors.push(`${row}：请选择商品`);
+    const productError = productSelectionError(line.productId, allowedProductIds);
+    if (productError !== null) errors.push(`${row}：${productError}`);
     if (!isPositiveDecimal(line.qty)) errors.push(`${row}：数量必须是非负数字（最多 6 位小数）`);
     else if (Number(line.qty) === 0) errors.push(`${row}：数量必须大于 0`);
     if (!isPositiveDecimal(line.unitPrice)) errors.push(`${row}：单价必须是非负数字`);
@@ -371,7 +393,16 @@ export function NewSupplierInlineForm({
   readonly onPickExisting: (candidate: SuggestCandidate) => void;
 }) {
   return (
-    <div className="form-sec">
+    <div
+      className="form-sec"
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+          // 新建供应商输入回车（含中文输入法组合确认）只留在草档内，不隐式提交外层采购单。
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >
       <div className="form-sec-b fm c3">
         <label>
           <span>供应商名称（必填）</span>
@@ -426,11 +457,32 @@ export function NewSupplierInlineForm({
   );
 }
 
+export interface ProductCatalogView {
+  readonly companyId: string;
+  readonly keyword: string;
+  readonly onKeywordChange: (value: string) => void;
+  readonly optionsFor: (selectedId: string | null) => readonly Product[];
+  readonly state: ProductListState;
+  readonly itemCount: number;
+  readonly onRetry: () => void;
+  readonly pageIndex: number;
+  readonly hasPrev: boolean;
+  readonly hasNext: boolean;
+  readonly onPrev: () => void;
+  readonly onNext: () => void;
+  readonly canRead: boolean;
+  readonly canCreate: boolean;
+}
+
 interface OrderFormProps {
   readonly editing: PurchaseOrderDetail | null;
   readonly companyIds: readonly string[];
   readonly suppliers: readonly Supplier[];
-  readonly products: readonly Product[];
+  readonly productCatalog: ProductCatalogView;
+  /** 稳定行 key：新建商品异步返回时按它回填发起行，避免删行/并发时错行。 */
+  readonly lineKeys?: readonly string[];
+  readonly onCreateProduct: (rowKey: string, fields: NewProductFields) => Promise<Product>;
+  readonly productBusy?: boolean;
   readonly handlerName: string;
   readonly lines: readonly LineDraft[];
   readonly fees: readonly FeeDraft[];
@@ -469,7 +521,10 @@ export function OrderForm({
   editing,
   companyIds,
   suppliers,
-  products,
+  productCatalog,
+  lineKeys,
+  onCreateProduct,
+  productBusy = false,
   handlerName,
   lines,
   fees,
@@ -507,6 +562,49 @@ export function OrderForm({
   const feePreview = sumDecimal(fees.map((fee) => feeAmountOf(fee)));
   const totalPreview = sumDecimal([goodsPreview, feePreview]);
   const title = editing ? `编辑采购单 ${editing.orderNo}` : '新建采购单';
+  /** 行内新增面板按打开顺序记栈：Esc/遮罩只关最近一层，不误关其它行。 */
+  const [openInlineProductRows, setOpenInlineProductRows] = useState<string[]>(() => []);
+  const [inlineBlockError, setInlineBlockError] = useState<string | null>(null);
+  const rowKeyAt = (index: number) => lineKeys?.[index] ?? `row-${index}`;
+  const liveOpenInlineRowKeys = openInlineProductRows.filter((key) =>
+    lines.some((_, index) => rowKeyAt(index) === key),
+  );
+  const hasOpenInlineProduct = liveOpenInlineRowKeys.length > 0;
+  const setInlineRowOpen = (rowKey: string, open: boolean) => {
+    setOpenInlineProductRows((current) => {
+      const live = current.filter((key) =>
+        lines.some((_, index) => rowKeyAt(index) === key),
+      );
+      if (open) return live.includes(rowKey) ? live : [...live, rowKey];
+      return live.filter((key) => key !== rowKey);
+    });
+  };
+  const closeLatestInlineRow = () => {
+    if (busy || productBusy) return;
+    setOpenInlineProductRows((current) => {
+      const live = current.filter((key) =>
+        lines.some((_, index) => rowKeyAt(index) === key),
+      );
+      return live.slice(0, -1);
+    });
+  };
+  useEffect(() => {
+    // 行被删除/换键后清理失效面板记录，但保留其它行已打开的面板。
+    setOpenInlineProductRows((current) => {
+      const live = current.filter((key) =>
+        lines.some((_, index) => rowKeyAt(index) === key),
+      );
+      return live.length === current.length ? current : live;
+    });
+  }, [lines, lineKeys]);
+  useEffect(() => {
+    // 换公司时收起行内新增面板（组件也会按公司重挂载清掉旧草稿），避免跨公司混填。
+    setOpenInlineProductRows([]);
+    setInlineBlockError(null);
+  }, [productCatalog.companyId]);
+  useEffect(() => {
+    if (!hasOpenInlineProduct) setInlineBlockError(null);
+  }, [hasOpenInlineProduct]);
 
   useEffect(() => {
     const previous = document.activeElement;
@@ -559,21 +657,30 @@ export function OrderForm({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy && !event.defaultPrevented) {
-        onCancel();
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // 新增商品建档进行中（含防误关）：弹窗不能关，避免请求回来没有发起行可回填。
+      if (busy || productBusy) return;
+      if (hasOpenInlineProduct) {
+        event.preventDefault();
+        closeLatestInlineRow();
+        return;
       }
+      onCancel();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, onCancel]);
+  }, [busy, productBusy, hasOpenInlineProduct, onCancel, lines, lineKeys]);
 
   const modal = (
     <div
       className="mask-scroll mask-blur"
       onClick={(event) => {
-        if (event.target === event.currentTarget && !busy) {
-          onCancel();
+        if (event.target !== event.currentTarget || busy || productBusy) return;
+        if (hasOpenInlineProduct) {
+          closeLatestInlineRow();
+          return;
         }
+        onCancel();
       }}
     >
       <section
@@ -584,13 +691,32 @@ export function OrderForm({
         className="sheet sheet-wide"
         tabIndex={-1}
       >
-        <form onSubmit={onSubmit}>
+        <form
+          onSubmit={(event) => {
+            if (hasOpenInlineProduct) {
+              event.preventDefault();
+              event.stopPropagation();
+              setInlineBlockError(
+                '有尚未完成的新增商品：请先保存并选用或取消新增，再提交采购单。',
+              );
+              return;
+            }
+            setInlineBlockError(null);
+            onSubmit(event);
+          }}
+          noValidate
+        >
           <div className="sheet-h">
             <div>
               <h2>{title}</h2>
               <span className="detail-why">单号由服务端生成（D16）· 金额按 6 位小数定点（D54）</span>
             </div>
-            <button type="button" onClick={onCancel} disabled={busy} className="sheet-close">
+            <button
+              type="button"
+              onClick={onCancel}
+              disabled={busy || productBusy}
+              className="sheet-close"
+            >
               关闭
             </button>
           </div>
@@ -603,7 +729,7 @@ export function OrderForm({
           <select
             value={companyId}
             onChange={(event) => onCompanyChange(event.target.value)}
-            disabled={editing !== null}
+            disabled={editing !== null || productBusy}
           >
             {companyIds.length === 0 && <option value="">当前账号没有可用公司</option>}
             {companyIds.map((id) => (
@@ -669,14 +795,24 @@ export function OrderForm({
         </div>
       )}
 
-      {(suppliers.length === 0 || products.length === 0) && (
+      <ProductCatalogControls
+        companyId={productCatalog.companyId}
+        keyword={productCatalog.keyword}
+        onKeywordChange={productCatalog.onKeywordChange}
+        pageIndex={productCatalog.pageIndex}
+        hasPrev={productCatalog.hasPrev}
+        hasNext={productCatalog.hasNext}
+        onPrev={productCatalog.onPrev}
+        onNext={productCatalog.onNext}
+        state={productCatalog.state}
+        onRetry={productCatalog.onRetry}
+        canCreateProduct={productCatalog.canCreate}
+        itemCount={productCatalog.itemCount}
+      />
+
+      {suppliers.length === 0 && (
         <div className="alert alert-warn alert-sm">
-          {suppliers.length === 0 && (
-            <p>还没有可选供应商：先去「主数据 → 供应商」新增，或当前身份没有 supplier.read。</p>
-          )}
-          {products.length === 0 && (
-            <p>还没有可选商品：先去「主数据 → 商品资料」新增，或当前身份没有 product.read。</p>
-          )}
+          <p>还没有可选供应商：先去「主数据 → 供应商」新增，或当前身份没有 supplier.read。</p>
         </div>
       )}
 
@@ -694,34 +830,43 @@ export function OrderForm({
 
         {lines.map((line, index) => {
           const amount = lineAmountOf(line);
+          const rowNumber = index + 1;
+          const rowKey = rowKeyAt(index);
+          const options = productCatalog.optionsFor(line.productId);
+          const selectedMissing =
+            line.productId !== '' && !options.some((product) => product.id === line.productId);
+          const invalidProduct = errors.some(
+            (message) =>
+              message.startsWith(`第 ${rowNumber} 行商品：`) &&
+              (message.includes('请选择商品') || message.includes('商品选择无效')),
+          );
           return (
-            <div key={index} className="line-card">
+            <div
+              key={rowKey}
+              className={invalidProduct ? 'line-card line-card-error' : 'line-card'}
+              data-product-invalid={invalidProduct ? 'true' : undefined}
+            >
               <div className="fm lines">
                 <label>
-                  <span>第 {index + 1} 行商品</span>
-                  {products.length > 0 ? (
-                    <select
-                      required
-                      value={line.productId}
-                      onChange={(event) => onLineChange(index, { productId: event.target.value })}
-                    >
-                      <option value="">请选择商品</option>
-                      {products.map((product) => (
-                        <option key={product.id} value={product.id}>
-                          {product.name}
-                          {product.specification ? `（${product.specification}）` : ''}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      required
-                      value={line.productId}
-                      onChange={(event) => onLineChange(index, { productId: event.target.value })}
-                      placeholder="商品 id（无 product.read 时手填）"
-                      className="mono"
-                    />
-                  )}
+                  <span>第 {rowNumber} 行商品</span>
+                  <select
+                    required
+                    aria-label={`第 ${rowNumber} 行商品`}
+                    aria-invalid={invalidProduct || undefined}
+                    value={line.productId}
+                    onChange={(event) => onLineChange(index, { productId: event.target.value })}
+                    disabled={busy || productBusy}
+                  >
+                    <option value="">请选择商品</option>
+                    {selectedMissing && (
+                      <option value={line.productId}>{`当前商品 ${shortId(line.productId)}`}</option>
+                    )}
+                    {options.map((product) => (
+                      <option key={product.id} value={product.id}>
+                        {productOptionLabel(product)}
+                      </option>
+                    ))}
+                  </select>
                 </label>
                 <label>
                   <span>数量</span>
@@ -747,17 +892,31 @@ export function OrderForm({
                 <button
                   type="button"
                   onClick={() => onRemoveLine(index)}
-                  disabled={lines.length === 1}
+                  disabled={lines.length === 1 || busy || productBusy}
                   className="btn btn-row"
                 >
                   删除
                 </button>
               </div>
+              <NewProductInlineArea
+                key={`${rowKey}:${productCatalog.companyId}`}
+                rowNumber={rowNumber}
+                canCreateProduct={productCatalog.canCreate}
+                open={liveOpenInlineRowKeys.includes(rowKey)}
+                disabled={busy || productBusy}
+                onOpenChange={(open) => setInlineRowOpen(rowKey, open)}
+                onCreateProduct={(fields) => onCreateProduct(rowKey, fields)}
+              />
             </div>
           );
         })}
 
-        <button type="button" onClick={onAddLine} className="btn form-add">
+        <button
+          type="button"
+          onClick={onAddLine}
+          disabled={busy || productBusy}
+          className="btn form-add"
+        >
           + 加一行商品
         </button>
       </div>
@@ -858,6 +1017,11 @@ export function OrderForm({
         </span>
       </div>
 
+      {inlineBlockError && (
+        <p className="alert alert-bad alert-sm" role="alert">
+          {inlineBlockError}
+        </p>
+      )}
       {errors.length > 0 && (
         <ul className="alert alert-bad alert-sm">
           {errors.map((message) => (
@@ -890,10 +1054,19 @@ export function OrderForm({
           </div>
 
           <div className="sheet-f">
-            <button type="button" onClick={onCancel} disabled={busy} className="btn">
+            <button
+              type="button"
+              onClick={onCancel}
+              disabled={busy || productBusy}
+              className="btn"
+            >
               取消
             </button>
-            <button type="submit" disabled={busy || !companyId || submitDisabled} className="btn pri">
+            <button
+              type="submit"
+              disabled={busy || productBusy || !companyId || submitDisabled}
+              className="btn pri"
+            >
               {busy ? '提交中…' : editing ? '保存修改' : '开单'}
             </button>
           </div>
@@ -1230,6 +1403,8 @@ export function PurchaseOrdersPage() {
   const meData = me.data;
   const can = (action: ScopeAction) => allows(meData?.scope, 'purchase', action);
   const canViewPrice = can('view_price');
+  const canReadProducts = allows(meData?.scope, 'product', 'read');
+  const canCreateProduct = allows(meData?.scope, 'product', 'create');
   const companyIds = meData?.companyIds ?? [];
 
   /*
@@ -1282,6 +1457,27 @@ export function PurchaseOrdersPage() {
   const [newSupplierOpen, setNewSupplierOpen] = useState(false);
   const [newSupplier, setNewSupplier] = useState<NewSupplierFields>({ ...EMPTY_NEW_SUPPLIER });
   const [lines, setLines] = useState<LineDraft[]>([{ ...EMPTY_LINE }]);
+  /** 行 key 与 lines 同步；商品异步建档成功后按 key 回填，避免错行或串行。 */
+  const [lineKeys, setLineKeys] = useState<string[]>(['purchase-line-1']);
+  const lineKeysRef = useRef<string[]>(['purchase-line-1']);
+  const lineKeySeqRef = useRef(1);
+  const nextLineKey = () => {
+    lineKeySeqRef.current += 1;
+    return `purchase-line-${lineKeySeqRef.current}`;
+  };
+  const syncLineKeys = (next: string[]) => {
+    lineKeysRef.current = next;
+    setLineKeys(next);
+  };
+  /** 商品候选：单据当前公司 + 关键词 + 游标分页；无 product.read 时不查询。 */
+  const [productKeyword, setProductKeyword] = useState('');
+  const [productPaging, setProductPaging] = useState<{
+    scopeId: string;
+    state: CursorStackState;
+  }>({ scopeId: '', state: initialCursorStack() });
+  const [loadedProducts, setLoadedProducts] = useState<Map<string, Product>>(() => new Map());
+  /** 本页会话内已建商品按公司隔离保留（取消采购单不丢、翻页/换关键词不丢）。 */
+  const [createdProducts, setCreatedProducts] = useState<Map<string, Product>>(() => new Map());
   const [fees, setFees] = useState<FeeDraft[]>([]);
   const [clientErrors, setClientErrors] = useState<string[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -1303,11 +1499,80 @@ export function PurchaseOrdersPage() {
   const [revokeReason, setRevokeReason] = useState('');
   const [revokeError, setRevokeError] = useState<string | null>(null);
 
-  const productsQuery = useQuery({
-    queryKey: purchaseQueryKeys.products,
-    queryFn: () => masterdataApi.listProducts({ limit: 200 }),
-    staleTime: 5 * 60_000,
+  const productFormCompanyId = editing ? editing.companyId : formCompanyId;
+  const productFormCompanyIdRef = useRef(productFormCompanyId);
+  productFormCompanyIdRef.current = productFormCompanyId;
+  const lookupCompanyId = activeCompanyId || companyIds[0] || '';
+  const productCatalogCompanyId = formOpen ? productFormCompanyId : lookupCompanyId;
+  const trimmedProductKeyword = productKeyword.trim();
+  const productScopeId = `${productCatalogCompanyId}::${trimmedProductKeyword}`;
+  const activeProductPaging =
+    productPaging.scopeId === productScopeId ? productPaging.state : initialCursorStack();
+  const productCursor = cursorAt(activeProductPaging);
+  const productCatalogQuery = useQuery({
+    queryKey: purchaseQueryKeys.productCandidates(productCatalogCompanyId, {
+      keyword: trimmedProductKeyword,
+      cursor: productCursor,
+      limit: CANDIDATE_PAGE_SIZE,
+    }),
+    queryFn: () =>
+      masterdataApi.listProducts({
+        companyId: productCatalogCompanyId,
+        keyword: trimmedProductKeyword || undefined,
+        cursor: productCursor ?? undefined,
+        limit: CANDIDATE_PAGE_SIZE,
+      }),
+    enabled: canReadProducts && productCatalogCompanyId !== '',
+    staleTime: 30_000,
   });
+  useEffect(() => {
+    const items = productCatalogQuery.data?.items;
+    if (!items || items.length === 0) return;
+    setLoadedProducts((current) => {
+      let changed = false;
+      const next = new Map(current);
+      for (const item of items) {
+        if (next.get(item.id) !== item) {
+          next.set(item.id, item);
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [productCatalogQuery.data]);
+  /** 当前查询页数据只有在「有读权限 + 查询成功 + 不在刷新中」时才是可选候选；失败/撤权/刷新中不保留旧目录。 */
+  const productCatalogQueryReady =
+    canReadProducts &&
+    productCatalogCompanyId !== '' &&
+    productCatalogQuery.isSuccess &&
+    !productCatalogQuery.isFetching;
+  const productCatalogItems = productCatalogQueryReady
+    ? (productCatalogQuery.data?.items ?? [])
+    : [];
+  const knownProducts = useMemo(() => {
+    // 独立查名缓存：用于历史/已选商品的名字与校验，不会整包倒进下拉选项。
+    const map = new Map<string, Product>();
+    for (const item of loadedProducts.values()) map.set(item.id, item);
+    for (const item of createdProducts.values()) map.set(item.id, item);
+    for (const item of productCatalogQuery.data?.items ?? []) map.set(item.id, item);
+    return map;
+  }, [loadedProducts, createdProducts, productCatalogQuery.data]);
+  const products = useMemo(() => [...knownProducts.values()], [knownProducts]);
+  const productCatalogIsLoading =
+    canReadProducts &&
+    productCatalogCompanyId !== '' &&
+    (productCatalogQuery.isPending || productCatalogQuery.isFetching);
+  const productCatalogState = productListState({
+    canRead: canReadProducts,
+    isLoading: productCatalogIsLoading,
+    isError: productCatalogQuery.isError && !productCatalogQuery.isFetching,
+    itemCount: productCatalogItems.length,
+    hasKeyword: trimmedProductKeyword.length > 0,
+  });
+  const productNextCursor = productCatalogQueryReady
+    ? (productCatalogQuery.data?.nextCursor ?? null)
+    : null;
+
   const suppliersQuery = useQuery({
     queryKey: purchaseQueryKeys.suppliers,
     queryFn: () => masterdataApi.listSuppliers({ limit: 200 }),
@@ -1323,7 +1588,6 @@ export function PurchaseOrdersPage() {
     queryFn: () => masterdataApi.listProcessors({ limit: 200 }),
     staleTime: 5 * 60_000,
   });
-  const products = productsQuery.data?.items ?? [];
   const suppliers = suppliersQuery.data?.items ?? [];
   const processors = processorsQuery.data?.items ?? [];
   const processorsError = processorsQuery.isError
@@ -1406,9 +1670,12 @@ export function PurchaseOrdersPage() {
       setFormSupplierId('');
       setNewSupplierOpen(false);
       setNewSupplier({ ...EMPTY_NEW_SUPPLIER });
+      syncLineKeys([nextLineKey()]);
       setLines([{ ...EMPTY_LINE }]);
       setFees([]);
       setClientErrors([]);
+      setProductKeyword('');
+      setProductPaging({ scopeId: '', state: initialCursorStack() });
       setDetailId(order.id);
     },
     /**
@@ -1433,8 +1700,42 @@ export function PurchaseOrdersPage() {
     },
   });
 
+  const createProduct = useMutation({
+    mutationFn: (input: {
+      rowKey: string;
+      companyId: string;
+      fields: NewProductFields;
+      expectedProductId: string;
+    }) =>
+      masterdataApi.createProduct(buildNewProductInput(input.companyId, input.fields)),
+    onSuccess: async (saved, input) => {
+      setCreatedProducts((current) => {
+        const next = new Map(current);
+        next.set(saved.id, saved);
+        return next;
+      });
+      // 未换公司、发起行还在且该行仍是发起时的选择时，只回填发起行；绝不覆盖用户后来改选或其它行。
+      if (productFormCompanyIdRef.current === input.companyId) {
+        const rowIndex = lineKeysRef.current.indexOf(input.rowKey);
+        if (rowIndex >= 0) {
+          setLines((current) => {
+            const row = current[rowIndex];
+            if (!row || row.productId !== input.expectedProductId) return current;
+            return current.map((line, index) =>
+              index === rowIndex ? { ...line, productId: saved.id } : line,
+            );
+          });
+        }
+      }
+      // 只刷新采购页自己的候选缓存，不污染主数据页共享缓存。
+      await queryClient.invalidateQueries({
+        queryKey: purchaseQueryKeys.productCandidatesPrefix(input.companyId),
+      });
+    },
+  });
+
   const resetForm = () => {
-    if (save.isPending || savingRef.current) return;
+    if (save.isPending || savingRef.current || createProduct.isPending) return;
     setFormOpen(false);
     setEditing(null);
     setStaleNotice(null);
@@ -1442,9 +1743,12 @@ export function PurchaseOrdersPage() {
     setFormSupplierId('');
     setNewSupplierOpen(false);
     setNewSupplier({ ...EMPTY_NEW_SUPPLIER });
+    syncLineKeys([nextLineKey()]);
     setLines([{ ...EMPTY_LINE }]);
     setFees([]);
     setClientErrors([]);
+    setProductKeyword('');
+    setProductPaging({ scopeId: '', state: initialCursorStack() });
     save.reset();
   };
 
@@ -1636,9 +1940,13 @@ export function PurchaseOrdersPage() {
     setFormSupplierId('');
     setNewSupplierOpen(false);
     setNewSupplier({ ...EMPTY_NEW_SUPPLIER });
+    syncLineKeys([nextLineKey()]);
     setLines([{ ...EMPTY_LINE }]);
     setFees([]);
     setClientErrors([]);
+    setProductKeyword('');
+    setProductPaging({ scopeId: '', state: initialCursorStack() });
+    setFormCompanyId((current) => current || companyIds[0] || '');
     savingRef.current = false;
     save.reset();
     setFormOpen(true);
@@ -1648,10 +1956,14 @@ export function PurchaseOrdersPage() {
   const beginEdit = (order: PurchaseOrderDetail) => {
     savingRef.current = false;
     setEditing(order);
+    setFormCompanyId(order.companyId);
     setFormSupplierId(order.supplierId);
     // 无看价权限时单价是 null，改单会把这些行改成 0：干脆不让改（按钮已禁用，这里再兜一层）。
     // 逐行带回 transitTo / processorId：只改数量不能把直发加工厂去向洗掉。
+    syncLineKeys(order.lines.map(() => nextLineKey()));
     setLines(order.lines.map(lineDraftFromDetail));
+    setProductKeyword('');
+    setProductPaging({ scopeId: '', state: initialCursorStack() });
     setFees(
       order.fees.map((fee) => ({
         feeName: fee.feeName,
@@ -1689,6 +2001,44 @@ export function PurchaseOrdersPage() {
     setStaleNotice(staleVersionMergedText(fresh.version));
     save.reset();
   };
+
+  const handleFormCompanyChange = (value: string) => {
+    if (editing) return;
+    setFormCompanyId(value);
+    // 换公司不能把旧公司的商品继续挂在行上提交/混选。
+    setLines((current) =>
+      current.map((line) => (line.productId === '' ? line : { ...line, productId: '' })),
+    );
+    setProductKeyword('');
+    setProductPaging({ scopeId: '', state: initialCursorStack() });
+    setClientErrors((current) => current.filter((message) => !message.includes('商品')));
+  };
+
+  const handleProductKeywordChange = (value: string) => {
+    setProductKeyword(value);
+    setProductPaging({ scopeId: '', state: initialCursorStack() });
+  };
+
+  const updateProductPaging = (next: CursorStackState) => {
+    setProductPaging({ scopeId: productScopeId, state: next });
+  };
+
+  /**
+   * 当前公司候选 = 当前查询页（查询成功且可读）+ 该行已选 + 本次会话新建且匹配关键词的商品；
+   * 按公司隔离，绝不把跨页/旧缓存目录整包塞进下拉。
+   */
+  const productOptionsFor = (selectedId: string | null): Product[] =>
+    selectableProductOptions({
+      companyId: productFormCompanyId,
+      // 无读权限时搜索框已隐藏；此时只展示本次新建项，不受残留关键词过滤影响。
+      keyword: canReadProducts ? trimmedProductKeyword : '',
+      canRead: canReadProducts,
+      queryReady: productCatalogQueryReady,
+      pageProducts: productCatalogItems,
+      createdProducts: [...createdProducts.values()],
+      selectedId,
+      selectedProduct: selectedId ? (knownProducts.get(selectedId) ?? null) : null,
+    });
 
   const askCancel = (order: PurchaseOrderDetail) => {
     /**
@@ -2050,11 +2400,40 @@ export function PurchaseOrdersPage() {
           editing={editing}
           companyIds={companyIds}
           suppliers={suppliers}
-          products={products}
+          productCatalog={{
+            companyId: productFormCompanyId,
+            keyword: productKeyword,
+            onKeywordChange: handleProductKeywordChange,
+            optionsFor: productOptionsFor,
+            state: productCatalogState,
+            itemCount: productCatalogItems.length,
+            onRetry: () => void productCatalogQuery.refetch(),
+            pageIndex: activeProductPaging.pageIndex,
+            hasPrev: activeProductPaging.pageIndex > 0,
+            hasNext: productNextCursor !== null && productNextCursor !== '',
+            onPrev: () =>
+              updateProductPaging(prevCursorStack(activeProductPaging)),
+            onNext: () =>
+              updateProductPaging(pushNextCursor(activeProductPaging, productNextCursor)),
+            canRead: canReadProducts,
+            canCreate: canCreateProduct,
+          }}
+          lineKeys={lineKeys}
+          onCreateProduct={(rowKey, fields) => {
+            const rowIndex = lineKeys.indexOf(rowKey);
+            const expectedProductId = rowIndex >= 0 ? (lines[rowIndex]?.productId ?? '') : '';
+            return createProduct.mutateAsync({
+              rowKey,
+              companyId: productFormCompanyId,
+              fields,
+              expectedProductId,
+            });
+          }}
+          productBusy={createProduct.isPending}
           handlerName={meData?.displayName ?? '当前登录人'}
           lines={lines}
           fees={fees}
-          companyId={formCompanyId}
+          companyId={productFormCompanyId}
           supplierId={formSupplierId}
           newSupplierOpen={newSupplierOpen}
           newSupplier={newSupplier}
@@ -2075,15 +2454,36 @@ export function PurchaseOrdersPage() {
           busy={save.isPending}
           errors={clientErrors}
           serverIssues={serverIssues}
-          onCompanyChange={setFormCompanyId}
+          onCompanyChange={handleFormCompanyChange}
           onSupplierChange={setFormSupplierId}
-          onLineChange={(index, patch) =>
-            setLines((current) => current.map((line, i) => (i === index ? { ...line, ...patch } : line)))
-          }
-          onAddLine={() => setLines((current) => [...current, { ...EMPTY_LINE }])}
-          onRemoveLine={(index) =>
-            setLines((current) => (current.length > 1 ? current.filter((_, i) => i !== index) : current))
-          }
+          onLineChange={(index, patch) => {
+            if (patch.productId) {
+              const picked = knownProducts.get(patch.productId);
+              if (picked) {
+                // 已选/曾选的合法商品留在独立查名缓存，翻页或刷新失败后当前行仍能显示名称。
+                setLoadedProducts((current) =>
+                  current.get(picked.id) === picked ? current : new Map(current).set(picked.id, picked),
+                );
+              }
+            }
+            setLines((current) =>
+              current.map((line, i) => (i === index ? { ...line, ...patch } : line)),
+            );
+          }}
+          onAddLine={() => {
+            if (save.isPending || savingRef.current || createProduct.isPending) return;
+            const key = nextLineKey();
+            syncLineKeys([...lineKeysRef.current, key]);
+            setLines((current) => [...current, { ...EMPTY_LINE }]);
+          }}
+          onRemoveLine={(index) => {
+            if (save.isPending || savingRef.current || createProduct.isPending) return;
+            if (lineKeysRef.current.length <= 1) return;
+            syncLineKeys(lineKeysRef.current.filter((_, i) => i !== index));
+            setLines((current) =>
+              current.length > 1 ? current.filter((_, i) => i !== index) : current,
+            );
+          }}
           onFeeChange={(index, patch) =>
             setFees((current) => current.map((fee, i) => (i === index ? { ...fee, ...patch } : fee)))
           }
@@ -2092,12 +2492,21 @@ export function PurchaseOrdersPage() {
           onSubmit={(event) => {
             event.preventDefault();
             if (staleConflict !== null) return;
-            if (save.isPending || savingRef.current) return;
+            if (save.isPending || savingRef.current || createProduct.isPending) return;
+            const allowedProductIds = new Set<string>();
+            // 每行自己的已选商品（独立查名缓存）与当前页/新建项都算合法，避免翻页/刷新后误拦截已有选择。
+            for (const line of lines) {
+              for (const product of productOptionsFor(line.productId)) allowedProductIds.add(product.id);
+            }
+            if (editing) {
+              for (const line of editing.lines) allowedProductIds.add(line.productId);
+            }
             const errors = validateDraft(
               formSupplierId,
               lines,
               fees,
               newSupplierOpen ? newSupplier : null,
+              allowedProductIds,
             );
             setClientErrors(errors);
             if (errors.length > 0) return;
@@ -2107,7 +2516,7 @@ export function PurchaseOrdersPage() {
           onCancel={resetForm}
           submitError={submitError}
           formNotice={staleNotice}
-          submitDisabled={staleConflict !== null}
+          submitDisabled={staleConflict !== null || createProduct.isPending}
           conflictNotice={
             staleConflict ? (
               <StaleConflictNotice

@@ -177,8 +177,16 @@ export const purchaseApi = createPurchaseApi();
 export const purchaseQueryKeys = {
   list: (filters: PurchaseOrderListFilters) => ['purchase-orders', 'list', filters] as const,
   detail: (id: string | null) => ['purchase-orders', 'detail', id] as const,
-  /** 明细里只有 productId，商品名要另查主数据映射；主数据页用同一个键，可共享缓存。 */
-  products: ['masterdata', 'products', { limit: 200 }] as const,
+  /**
+   * 采购页自己的商品候选缓存（#653）：按公司 + keyword + cursor + limit 隔离，
+   * 不复用/污染主数据页的共享列表缓存；新建商品也不会被静默塞进别的页面缓存。
+   */
+  productCandidates: (
+    companyId: string,
+    params: { readonly keyword: string; readonly cursor: string | null; readonly limit: number },
+  ) => ['purchase-orders', 'product-candidates', companyId, params] as const,
+  productCandidatesPrefix: (companyId: string) =>
+    ['purchase-orders', 'product-candidates', companyId] as const,
   suppliers: ['masterdata', 'suppliers', { limit: 200 }] as const,
   /** 发货弹层的「直发加工厂」下拉（D94 ①）。 */
   processors: ['masterdata', 'processors', { limit: 200 }] as const,
