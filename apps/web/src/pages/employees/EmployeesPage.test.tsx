@@ -5,7 +5,12 @@ import { createQueryClient } from '../../api/query';
 import { authKeys } from '../auth/auth-api';
 import type { EmployeeSummary, MeResult } from '../../api/platform';
 import { companyDirectoryQueryKey } from '../../lib/company-directory';
-import { EmployeesPage, visibleEmployees } from './EmployeesPage';
+import {
+  EmployeesPage,
+  employeeCreateIdentityKey,
+  shouldShowEmployeeCreateModal,
+  visibleEmployees,
+} from './EmployeesPage';
 
 /**
  * 员工页（#6；2026-12-03 改 `ui/ListPage` 骨架）。
@@ -55,6 +60,11 @@ const STOPPED: EmployeeSummary = {
 
 const READ: MeResult['scope'] = [
   { domain: 'employee', actions: ['read'] },
+  { domain: 'permission', actions: ['update'] },
+];
+
+const READ_CREATE: MeResult['scope'] = [
+  { domain: 'employee', actions: ['read', 'create'] },
   { domain: 'permission', actions: ['update'] },
 ];
 
@@ -123,6 +133,12 @@ function renderWithClient(client: QueryClient): string {
 function permissionButtonTag(html: string): string {
   return (html.match(/<button[^>]*>[\s\S]*?<\/button>/g) ?? []).find((tag) =>
     tag.trimEnd().endsWith('权限</button>'),
+  ) ?? '';
+}
+
+function createEmployeeButtonTag(html: string): string {
+  return (html.match(/<button[^>]*>[\s\S]*?<\/button>/g) ?? []).find((tag) =>
+    tag.trimEnd().endsWith('新增员工</button>'),
   ) ?? '';
 }
 
@@ -241,6 +257,60 @@ describe('员工页：权限三态（F3 / F4）', () => {
     expect(html).not.toContain('data-state="empty"');
     expect(html).not.toContain('李四');
     expect(html).not.toContain('共 3 人');
+  });
+
+  it('有 employee.create：显示「新增员工」入口', () => {
+    const html = render({ scope: READ_CREATE });
+
+    const match = createEmployeeButtonTag(html);
+    expect(match).not.toBe('');
+    expect(match).not.toContain('disabled');
+  });
+
+  it('无 employee.create：不提供新增员工操作（隐藏而不是置灰）', () => {
+    const html = render({ scope: READ });
+
+    expect(createEmployeeButtonTag(html)).toBe('');
+    expect(html).not.toContain('新增员工</button>');
+  });
+
+  it('me 未就绪或失败：不凭旧状态提前显示新增员工', () => {
+    for (const meState of ['loading', 'error'] as const) {
+      const html = render({ scope: READ_CREATE, meState });
+      expect(createEmployeeButtonTag(html)).toBe('');
+    }
+  });
+
+  it('新增员工弹窗受实时 canCreate 与身份一致约束：撤权/换身份/未就绪都不残留表单', () => {
+    const base = {
+      meReady: true,
+      canCreate: true,
+      creating: true,
+      openedIdentity: 't1:e1',
+      currentIdentity: 't1:e1',
+    };
+    expect(shouldShowEmployeeCreateModal(base)).toBe(true);
+    expect(shouldShowEmployeeCreateModal({ ...base, canCreate: false })).toBe(false);
+    expect(shouldShowEmployeeCreateModal({ ...base, meReady: false })).toBe(false);
+    expect(shouldShowEmployeeCreateModal({ ...base, creating: false })).toBe(false);
+    expect(shouldShowEmployeeCreateModal({ ...base, currentIdentity: 't1:e2' })).toBe(false);
+    expect(shouldShowEmployeeCreateModal({ ...base, currentIdentity: 't2:e1' })).toBe(false);
+    expect(shouldShowEmployeeCreateModal({ ...base, openedIdentity: null })).toBe(false);
+  });
+
+  it('身份 key 同时区分租户与员工：任一变化都不复用同一份弹窗草稿', () => {
+    expect(employeeCreateIdentityKey({ tenantId: 't1', employeeId: 'e1' })).not.toBe(
+      employeeCreateIdentityKey({ tenantId: 't1', employeeId: 'e2' }),
+    );
+    expect(employeeCreateIdentityKey({ tenantId: 't1', employeeId: 'e1' })).not.toBe(
+      employeeCreateIdentityKey({ tenantId: 't2', employeeId: 'e1' }),
+    );
+  });
+
+  it('页面说明不再引用不存在的 employee.disable 契约', () => {
+    const html = render({ scope: READ_CREATE });
+    expect(html).not.toContain('employee.disable');
+    expect(html).not.toContain('停用需 employee');
   });
 
   it('F4：公司筛选下拉来自 me.companyIds + 公司目录，员工列表为空时也不卸载下拉', () => {

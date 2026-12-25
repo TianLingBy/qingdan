@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { normalizeStrongEtag, readPermissionOverrides, updatePermissionOverrides } from './platform';
+import {
+  createEmployee,
+  fetchCompanyCandidates,
+  fetchPositionCandidates,
+  normalizeStrongEtag,
+  readPermissionOverrides,
+  updatePermissionOverrides,
+} from './platform';
 
 function jsonResponse(
   body: unknown,
@@ -83,6 +90,124 @@ describe('platform API · 强 ETag 统一判定', () => {
     ['inner-space', '" 3 "', null],
   ])('normalizeStrongEtag(%s)', (_label, input, expected) => {
     expect(normalizeStrongEtag(input)).toBe(expected);
+  });
+});
+
+describe('platform API · 新增员工（POST /employees）', () => {
+  const C1 = '00000000-0000-4000-8000-000000000101';
+  const P1 = '00000000-0000-4000-8000-000000000201';
+
+  it('只发送 name / phone / companyIds / positionIds，且不带 If-Match', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          id: '00000000-0000-4000-8000-000000000301',
+          employeeNo: '100009',
+          name: '合成新人',
+          status: '在职',
+          isOwner: false,
+          phoneMasked: '100****0001',
+          companies: [],
+          version: 1,
+        },
+        201,
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const payload = {
+      name: ' 合成新人 ',
+      phone: ' 10000000001 ',
+      companyIds: [C1],
+      positionIds: [P1],
+      // 即使调用方误塞了契约外字段，API 层也必须只发四字段。
+      isOwner: true,
+      employeeNo: '999999',
+    };
+    const created = await createEmployee(
+      payload as unknown as Parameters<typeof createEmployee>[0],
+    );
+
+    expect(created.employeeNo).toBe('100009');
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[0]).toBe('/api/v1/employees');
+    expect(calls[0]?.[1]?.method).toBe('POST');
+    const headers = new Headers(calls[0]?.[1]?.headers);
+    expect(headers.get('If-Match')).toBeNull();
+    const body = JSON.parse(String(calls[0]?.[1]?.body)) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(['companyIds', 'name', 'phone', 'positionIds']);
+    expect(body).toEqual({
+      name: '合成新人',
+      phone: '10000000001',
+      companyIds: [C1],
+      positionIds: [P1],
+    });
+  });
+});
+
+describe('platform API · 员工创建候选分页读取', () => {
+  const C1 = '00000000-0000-4000-8000-000000000101';
+  const C2 = '00000000-0000-4000-8000-000000000102';
+  const P1 = '00000000-0000-4000-8000-000000000201';
+  const P2 = '00000000-0000-4000-8000-000000000202';
+
+  it('公司候选遍历全部 nextCursor 页并合并', async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url.includes('cursor=co-2')
+        ? jsonResponse({ items: [{ id: C2, name: '华东分公司', code: '0002' }], nextCursor: null })
+        : jsonResponse({ items: [{ id: C1, name: '华南分公司', code: '0001' }], nextCursor: 'co-2' }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const items = await fetchCompanyCandidates();
+
+    expect(items.map((item) => item.id)).toEqual([C1, C2]);
+    const urls = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(urls).toEqual([
+      '/api/v1/companies?limit=100',
+      '/api/v1/companies?limit=100&cursor=co-2',
+    ]);
+  });
+
+  it('岗位候选遍历全部 nextCursor 页并合并', async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url.includes('cursor=pos-2')
+        ? jsonResponse({ items: [{ id: P2, name: '仓管', status: '启用' }], nextCursor: null })
+        : jsonResponse({ items: [{ id: P1, name: '销售', status: '启用' }], nextCursor: 'pos-2' }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const items = await fetchPositionCandidates();
+
+    expect(items.map((item) => item.id)).toEqual([P1, P2]);
+    const urls = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(urls).toEqual([
+      '/api/v1/positions?limit=100',
+      '/api/v1/positions?limit=100&cursor=pos-2',
+    ]);
+  });
+
+  it('候选读取失败时向上抛错，不伪装成空列表', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ code: 'FORBIDDEN', message: '缺少 company.read 权限' }, 403),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchCompanyCandidates()).rejects.toMatchObject({
+      status: 403,
+      code: 'FORBIDDEN',
+    });
+  });
+
+  it('分页游标重复时报错，避免无限循环或静默截断', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ items: [{ id: C1, name: '华南分公司', code: '0001' }], nextCursor: 'loop' }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchCompanyCandidates()).rejects.toThrow(/游标/);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -1,13 +1,21 @@
 import type { ScopeMatrix } from '@qingdan/contracts';
-import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
-import { fetchEmployees, fetchMe, fetchPositions, type EmployeeSummary } from '../../api/platform';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  fetchEmployees,
+  fetchMe,
+  fetchPositions,
+  type EmployeeSummary,
+  type MeResult,
+} from '../../api/platform';
 import { describeListError, ListEmpty, ListError } from '../../components/ListStates';
 import { authKeys } from '../auth/auth-api';
 import { useCompanyDirectory } from '../../layouts/company-switcher';
 import { allows } from '../../lib/access';
 import { resolveListState } from '../../lib/list-state';
-import { Button, ListPage, Select, Status, Tag, type Column } from '../../ui';
+import { Alert, Button, ListPage, Select, Status, Tag, type Column } from '../../ui';
+import { employeeCreateSuccessNotice } from './employee-create';
+import { EmployeeCreateModal } from './EmployeeCreateModal';
 import { PermissionOverridePanel } from './PermissionOverridePanel';
 
 /**
@@ -15,7 +23,7 @@ import { PermissionOverridePanel } from './PermissionOverridePanel';
  *
  * 稿子 `PG.employees`（`design/v3.0/index.html` L1772）只有两行：`head()` + `tableCard()` ——
  * 六列（工号 / 姓名 / 手机号 / 公司 · 岗位 / 状态 / 操作），页脚「共 N 条」，
- * **没有 `tools()`**（无搜索框、无状态片），也没有右上按钮。
+ * **没有 `tools()`**（无搜索框、无状态片）；右上「新增员工」仅在具备 employee.create 时出现。
  *
  * 与稿子的四处差异（逐条登记在 `docs/ui/v3.0-redo/employees.md`）：
  * 1. **保留工具条**：稿子没有 `tools()`，但搜索 / 状态 / 公司 / 岗位是这页既有的真功能
@@ -62,6 +70,33 @@ export function visibleEmployees(
   );
 }
 
+/** 弹窗草稿的身份隔离键：租户或登录员工任一变化，都不沿用旧草稿。 */
+export function employeeCreateIdentityKey(
+  identity: Pick<MeResult, 'tenantId' | 'employeeId'>,
+): string {
+  return `${identity.tenantId}:${identity.employeeId}`;
+}
+
+export interface EmployeeCreateModalVisibility {
+  readonly meReady: boolean;
+  readonly canCreate: boolean;
+  readonly creating: boolean;
+  readonly openedIdentity: string | null;
+  readonly currentIdentity: string | null;
+}
+
+/** 弹窗必须同时满足：身份就绪、实时 canCreate、用户已打开、且打开后身份未变化。 */
+export function shouldShowEmployeeCreateModal(input: EmployeeCreateModalVisibility): boolean {
+  return (
+    input.meReady &&
+    input.canCreate &&
+    input.creating &&
+    input.openedIdentity !== null &&
+    input.currentIdentity !== null &&
+    input.openedIdentity === input.currentIdentity
+  );
+}
+
 /** 员工绑定的「公司 · 岗位」串（多段用、分隔；没绑定就是 —）。 */
 function describeBindings(employee: EmployeeSummary): string {
   return (
@@ -71,10 +106,14 @@ function describeBindings(employee: EmployeeSummary): string {
 }
 
 export function EmployeesPage() {
+  const queryClient = useQueryClient();
   const [keyword, setKeyword] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [companyFilter, setCompanyFilter] = useState('');
   const [positionFilter, setPositionFilter] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [openedCreateIdentity, setOpenedCreateIdentity] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [panel, setPanel] = useState<{ open: boolean; employeeId: string | null }>({
     open: false,
     employeeId: null,
@@ -92,9 +131,27 @@ export function EmployeesPage() {
   const scope = meQuery.data?.scope as ScopeMatrix | undefined;
   const meReady = meQuery.isSuccess;
   const canRead = meReady && allows(scope, 'employee', 'read');
+  const canCreate = meReady && allows(scope, 'employee', 'create');
   const canReadPermission = meReady && allows(scope, 'permission', 'read');
   const canUpdatePermission = meReady && allows(scope, 'permission', 'update');
   const canOpenOverrides = canRead && (canReadPermission || canUpdatePermission);
+  const currentIdentity =
+    meReady && meQuery.data ? employeeCreateIdentityKey(meQuery.data) : null;
+  const showCreateModal = shouldShowEmployeeCreateModal({
+    meReady,
+    canCreate,
+    creating,
+    openedIdentity: openedCreateIdentity,
+    currentIdentity,
+  });
+
+  // 撤权或身份变化：立刻收起弹窗并清空打开状态，下次打开重新挂载新草稿。
+  useEffect(() => {
+    if (creating && !showCreateModal) {
+      setCreating(false);
+      setOpenedCreateIdentity(null);
+    }
+  }, [creating, showCreateModal]);
 
   /**
    * 筛选参数进 queryKey：换一次筛选就换一次请求。
@@ -255,6 +312,23 @@ export function EmployeesPage() {
       <ListPage<EmployeeSummary>
         title="员工"
         subtitle="工号 / 手机号（脱敏）/ 公司 · 岗位。停用即断权。"
+        actions={
+          canCreate
+            ? [
+                {
+                  label: '新增员工',
+                  variant: 'pri',
+                  onClick: () => {
+                    if (!canCreate || currentIdentity === null) return;
+                    setNotice(null);
+                    setOpenedCreateIdentity(currentIdentity);
+                    setCreating(true);
+                  },
+                },
+              ]
+            : undefined
+        }
+        beforeCard={notice ? <Alert kind="ok">{notice}</Alert> : undefined}
         search={{
           placeholder: '搜索姓名 / 工号…',
           value: keyword,
@@ -342,12 +416,31 @@ export function EmployeesPage() {
           canRead ? (
             <p className="detail-why">
               手机号为服务端脱敏值（前 3 + **** + 后 4）；数据可见范围由服务端判定（D15），前端隐藏不算数。
-              新建与停用需 employee.create / employee.disable，属危险动作（D52.1 / D54⑥，
-              停用还要填原因 + If-Match），前端 API 层未接线前不画按钮。
+              新建员工需 employee.create（无权限时不显示入口）。
             </p>
           ) : undefined
         }
       />
+
+      {showCreateModal && meQuery.isSuccess && openedCreateIdentity !== null && (
+        <EmployeeCreateModal
+          key={openedCreateIdentity}
+          tenantId={meQuery.data.tenantId}
+          employeeId={meQuery.data.employeeId}
+          authorizedCompanyIds={meQuery.data.companyIds}
+          onClose={() => {
+            setCreating(false);
+            setOpenedCreateIdentity(null);
+          }}
+          onCreated={(employee) => {
+            setCreating(false);
+            setOpenedCreateIdentity(null);
+            setNotice(employeeCreateSuccessNotice(employee));
+            // 保留当前关键词 / 状态 / 公司 / 岗位筛选，只让当前员工列表按同一 queryKey 重新取数。
+            void queryClient.invalidateQueries({ queryKey: ['employees'] });
+          }}
+        />
+      )}
 
       {panel.open &&
         meQuery.isSuccess &&
