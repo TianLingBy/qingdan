@@ -19,7 +19,9 @@ import {
   linePayloadFromDraft,
   validateDraft,
 } from './PurchaseOrdersPage';
+import { CANDIDATE_PAGE_SIZE } from '../reversals/candidate-state';
 import { MASKED_AMOUNT, purchaseQueryKeys } from './purchase-api';
+import type { ProductCatalogView } from './PurchaseOrdersPage';
 
 const COMPANY_ID = '00000000-0000-4000-8000-000000000001';
 const PRODUCT_ID = '00000000-0000-4000-8000-000000000101';
@@ -64,7 +66,10 @@ const ME_WITH_PRICE = {
   tenantId: 't1',
   displayName: '张明',
   companyIds: [COMPANY_ID],
-  scope: [{ domain: 'purchase', actions: ['read', 'create', 'update', 'delete', 'view_price'] }],
+  scope: [
+    { domain: 'purchase', actions: ['read', 'create', 'update', 'delete', 'view_price'] },
+    { domain: 'product', actions: ['read', 'create'] },
+  ],
 };
 
 function seedClient(input: {
@@ -75,7 +80,14 @@ function seedClient(input: {
 }): ReturnType<typeof createQueryClient> {
   const client = createQueryClient();
   client.setQueryData(authKeys.me, input.me);
-  client.setQueryData(purchaseQueryKeys.products, { items: [PRODUCT], nextCursor: null });
+  client.setQueryData(
+    purchaseQueryKeys.productCandidates(COMPANY_ID, {
+      keyword: '',
+      cursor: null,
+      limit: CANDIDATE_PAGE_SIZE,
+    }),
+    { items: [PRODUCT], nextCursor: null },
+  );
   client.setQueryData(purchaseQueryKeys.suppliers, { items: [], nextCursor: null });
   client.setQueryData(
     purchaseQueryKeys.list({
@@ -486,6 +498,28 @@ describe('采购单开单前校验', () => {
   it('合法单据零报错', () => {
     expect(validateDraft(SUPPLIER_ID, [validLine], [])).toHaveLength(0);
   });
+
+  it('未选择/无效商品（含手填“1”）前置拦截并标出行，且不提交非法 productId', () => {
+    for (const bad of ['1', 'p1', '   ']) {
+      const errors = validateDraft(SUPPLIER_ID, [{ ...validLine, productId: bad }], []);
+      expect(errors.some((message) => message.startsWith('第 1 行商品：'))).toBe(true);
+    }
+    expect(validateDraft(SUPPLIER_ID, [{ ...validLine, productId: '1' }], [])).toContain(
+      '第 1 行商品：商品选择无效，请重新选择',
+    );
+    // 只允许当前公司的真实候选 / 编辑原行商品
+    const allowed = new Set([PRODUCT_ID]);
+    expect(validateDraft(SUPPLIER_ID, [validLine], [], null, allowed)).toHaveLength(0);
+    expect(
+      validateDraft(
+        SUPPLIER_ID,
+        [{ ...validLine, productId: '00000000-0000-4000-8000-000000000102' }],
+        [],
+        null,
+        allowed,
+      ),
+    ).toContain('第 1 行商品：商品选择无效，请重新选择');
+  });
 });
 
 describe('v3.0 版式（#431）', () => {
@@ -594,7 +628,7 @@ describe('v3.0 版式（#431）', () => {
 /* ---------------------- 开单现场建档（D100 静默建档） ---------------------- */
 
 describe('开单现场建档（D100）', () => {
-  const LINE = { productId: 'p1', qty: '2', unitPrice: '10' };
+  const LINE = { productId: PRODUCT_ID, qty: '2', unitPrice: '10' };
 
   it('给了草档就不再要求 supplierId，改要求名称', () => {
     expect(validateDraft('', [LINE], [], { name: '宏发五金' })).not.toContain('请选择供应商');
@@ -686,6 +720,24 @@ describe('采购单详情：状态轨道', () => {
 });
 
 describe('采购单新建/编辑弹窗（脱离背景并模糊遮罩）', () => {
+  const defaultProductCatalog = (overrides: Partial<ProductCatalogView> = {}): ProductCatalogView => ({
+    companyId: COMPANY_ID,
+    keyword: '',
+    onKeywordChange: () => undefined,
+    optionsFor: () => [PRODUCT],
+    state: 'ready',
+    itemCount: 1,
+    onRetry: () => undefined,
+    pageIndex: 0,
+    hasPrev: false,
+    hasNext: false,
+    onPrev: () => undefined,
+    onNext: () => undefined,
+    canRead: true,
+    canCreate: true,
+    ...overrides,
+  });
+
   const renderForm = (overrides: Partial<Parameters<typeof OrderForm>[0]> = {}) => {
     const client = seedClient({ me: ME_WITH_PRICE, orders: [] });
     return renderToStaticMarkup(
@@ -694,7 +746,8 @@ describe('采购单新建/编辑弹窗（脱离背景并模糊遮罩）', () => 
           editing={null}
           companyIds={[COMPANY_ID]}
           suppliers={[]}
-          products={[PRODUCT]}
+          productCatalog={defaultProductCatalog()}
+          lineKeys={['row-1']}
           handlerName="张明"
           lines={[{ productId: '', qty: '', unitPrice: '' }]}
           fees={[]}
@@ -705,6 +758,7 @@ describe('采购单新建/编辑弹窗（脱离背景并模糊遮罩）', () => 
           onNewSupplierToggle={() => {}}
           onNewSupplierChange={() => {}}
           onNewSupplierPick={() => {}}
+          onCreateProduct={async () => PRODUCT}
           busy={false}
           errors={[]}
           serverIssues={[]}
@@ -752,6 +806,61 @@ describe('采购单新建/编辑弹窗（脱离背景并模糊遮罩）', () => 
   it('提交失败时错误提示显示在弹窗内（不是遮罩后的页面层）', () => {
     const html = renderForm({ submitError: '模拟保存失败' });
     expect(html).toContain('模拟保存失败');
+  });
+
+  it('#653 商品行只画下拉，彻底移除 UUID 手填口；选择无效时行会被标出', () => {
+    const html = renderForm({
+      productCatalog: defaultProductCatalog({
+        state: 'no-read',
+        canRead: false,
+        canCreate: false,
+        optionsFor: () => [],
+        itemCount: 0,
+      }),
+      errors: ['第 1 行商品：请选择商品'],
+    });
+    expect(html).toContain('aria-label="第 1 行商品"');
+    expect(html).toContain('data-product-invalid="true"');
+    expect(html).toContain('aria-invalid="true"');
+    expect(html).not.toContain('商品 id');
+    expect(html).not.toContain('无 product.read 时手填');
+    expect(html).not.toContain('>新增商品</button>');
+    expect(html).toContain('第 1 行商品：请选择商品');
+  });
+
+  it('#653 无读权限但有 create：仍显示新增商品按钮，不显示商品搜索', () => {
+    const html = renderForm({
+      productCatalog: defaultProductCatalog({
+        state: 'no-read',
+        canRead: false,
+        canCreate: true,
+        optionsFor: () => [],
+        itemCount: 0,
+      }),
+    });
+    expect(html).toContain('新增商品');
+    expect(html).toContain('没有 product.read');
+    expect(html).not.toContain('aria-label="搜索商品"');
+    expect(html).not.toContain('商品 id');
+  });
+
+  it('#653 有读权限但无 create：可选已有商品，但不给新增商品入口', () => {
+    const html = renderForm({
+      productCatalog: defaultProductCatalog({ canCreate: false }),
+    });
+    expect(html).toContain('aria-label="第 1 行商品"');
+    expect(html).toContain('aria-label="搜索商品"');
+    expect(html).not.toContain('>新增商品</button>');
+  });
+
+  it('#653 新增商品进行中（productBusy）同样防误关：关闭/取消/提交及公司选择均禁用', () => {
+    const html = renderForm({ productBusy: true });
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*class="sheet-close"/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>取消<\/button>/);
+    const submit = /<button[^>]*type="submit"[^>]*>[\s\S]*?<\/button>/.exec(html)?.[0] ?? '';
+    expect(submit).toContain('disabled=""');
+    const companyField = /<label><span>所属公司<\/span><select[^>]*>/.exec(html)?.[0] ?? '';
+    expect(companyField).toContain('disabled=""');
   });
 
   it('费用金额中间态（1. / 非法字符）不抛错、保留原输入，恢复合法小数后可提交；表头不再写「可负」', () => {
