@@ -844,12 +844,16 @@ describe('采购单新建/编辑弹窗（脱离背景并模糊遮罩）', () => 
     expect(html).not.toContain('商品 id');
   });
 
-  it('#653 有读权限但无 create：可选已有商品，但不给新增商品入口', () => {
+  it('#653 有读权限但无 create：可选已有商品，但不给新增商品入口，也不显示商品搜索/翻页', () => {
     const html = renderForm({
       productCatalog: defaultProductCatalog({ canCreate: false }),
     });
     expect(html).toContain('aria-label="第 1 行商品"');
-    expect(html).toContain('aria-label="搜索商品"');
+    expect(html).not.toContain('aria-label="搜索商品"');
+    expect(html).not.toContain('上一页商品');
+    expect(html).not.toContain('下一页商品');
+    expect(html).not.toContain('单号由服务端生成');
+    expect(html).not.toContain('当前页显示');
     expect(html).not.toContain('>新增商品</button>');
   });
 
