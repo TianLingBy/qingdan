@@ -1846,3 +1846,393 @@ a.node,
   border-top:1px solid var(--line);
   margin-top:16px;
 }
+
+/* ------------------------------------------------------------------ *
+ * 登录页全屏交互背景舞台（员工 /login 与开发者 /developer/login 共用）
+ *
+ * 原则：不改 app-v30.css（逐字副本），不写死任何色值，全部复用 var(--*)。
+ * - `.lg-interactive-stage` 铺满视口并强制显示其直属 `.meteor-bg`（不影响设置页星空开关）；
+ * - 开放式品牌区直接衬在流星雨之上，避免硬拼「黑块 + 白块」；
+ * - 右侧为单一悬浮磨砂表单卡，员工/入企空态/开发者三态视觉完全统一；
+ * - 点击空白背景可触发涟漪与流星反馈（由 LoginInteractiveStage 过滤卡片内点击）。
+ * ------------------------------------------------------------------ */
+.lg-interactive-stage {
+  position: relative;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(28px, 4vw, 56px) clamp(20px, 4vw, 48px);
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 80% 60% at 18% 20%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 62%),
+    radial-gradient(ellipse 70% 55% at 85% 82%, color-mix(in srgb, var(--ink) 7%, transparent), transparent 60%),
+    var(--bg);
+}
+
+/* 登录页交互舞台默认开启流星雨画布，且作用域严格限定在舞台内，不动全局 .meteor-bg 开关。 */
+.lg-interactive-stage > .meteor-bg {
+  display: block;
+  z-index: 0;
+}
+
+.lg-interactive-stage > .lg-wrap,
+.lg-interactive-stage > .ent-wrap {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 1080px;
+  min-height: 0;
+  height: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(380px, 436px);
+  gap: clamp(32px, 5vw, 84px);
+  align-items: center;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-brand,
+.lg-interactive-stage > .ent-wrap > .ent-brand {
+  position: static;
+  min-height: 0;
+  padding: 12px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-brand::before,
+.lg-interactive-stage > .ent-wrap > .ent-brand::before {
+  display: none;
+}
+
+.lg-brand-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.lg-interactive-stage .lg-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  font-size: 19px;
+  font-weight: 800;
+  box-shadow: 0 10px 26px -10px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.lg-brand-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lg-brand-name {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.lg-brand-tag {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-3);
+  line-height: 1.2;
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-brand .lg-slogan,
+.lg-interactive-stage > .ent-wrap > .ent-brand .lg-slogan {
+  margin: 34px 0 16px;
+  font-size: clamp(34px, 3.8vw, 48px);
+  font-weight: 700;
+  line-height: 1.22;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+  max-width: 15ch;
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-brand .lg-slogan em,
+.lg-interactive-stage > .ent-wrap > .ent-brand .lg-slogan em {
+  font-style: normal;
+  color: var(--accent);
+}
+
+.lg-brand-desc {
+  margin: 0;
+  max-width: none;
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-brand .lg-foot,
+.lg-interactive-stage > .ent-wrap > .ent-brand .lg-foot {
+  position: static;
+  left: auto;
+  bottom: auto;
+  margin-top: 32px;
+  font: 500 11.5px var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-formpane,
+.lg-interactive-stage > .ent-wrap > .ent-pane {
+  position: relative;
+  min-height: 0;
+  padding: 40px 36px;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--line-2) 88%, transparent);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow:
+    0 24px 60px -22px color-mix(in srgb, var(--ink) 18%, transparent),
+    0 4px 18px -6px color-mix(in srgb, var(--ink) 7%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--surface) 90%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lg-interactive-stage .lg-form,
+.lg-interactive-stage .ent-card,
+.lg-dev-form {
+  width: 100%;
+  max-width: none;
+}
+
+.lg-interactive-stage .lg-form h2,
+.lg-dev-form h2 {
+  margin: 0 0 6px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.lg-interactive-stage .lg-lead {
+  margin: 0 0 26px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+.lg-interactive-stage .lg-field {
+  margin-bottom: 18px;
+}
+
+.lg-interactive-stage .lg-field label,
+.lg-dev-field > label > span {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.lg-dev-field > label > span b {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.lg-interactive-stage .lg-field input,
+.lg-dev-field > label > input {
+  width: 100%;
+  height: 46px;
+  padding: 0 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg) 82%, var(--surface));
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  outline: 0;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
+.lg-interactive-stage .lg-field input:focus,
+.lg-dev-field > label > input:focus {
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.lg-interactive-stage .lg-field input.err,
+.lg-dev-field > label > input.err {
+  border-color: var(--bad);
+}
+
+.lg-interactive-stage .lg-code {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.lg-interactive-stage .lg-code button,
+.lg-dev-code-row > .btn {
+  height: 46px;
+  padding: 0 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px !important;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.18s ease, color 0.18s ease, background 0.18s ease;
+}
+
+.lg-interactive-stage .lg-code button:hover:not(:disabled),
+.lg-dev-code-row > .btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+
+.lg-interactive-stage .lg-code button:disabled,
+.lg-dev-code-row > .btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.lg-interactive-stage .lg-submit,
+.lg-dev-submit > .btn {
+  width: 100%;
+  height: 46px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 12px !important;
+  background: var(--accent);
+  color: var(--on-accent, var(--bg));
+  font-size: 14.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 12px 26px -14px color-mix(in srgb, var(--accent) 70%, transparent);
+  transition: opacity 0.18s ease, transform 0.12s ease, box-shadow 0.18s ease;
+}
+
+.lg-interactive-stage .lg-submit:hover:not(:disabled),
+.lg-dev-submit > .btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--on-accent, var(--bg));
+  opacity: 0.92;
+  box-shadow: 0 14px 30px -12px color-mix(in srgb, var(--accent) 80%, transparent);
+}
+
+.lg-interactive-stage .lg-submit:disabled,
+.lg-dev-submit > .btn:disabled {
+  opacity: 0.6;
+  box-shadow: none;
+}
+
+.lg-interactive-stage .lg-status {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ok);
+}
+
+.lg-interactive-stage .lg-hint--foot,
+.lg-interactive-stage .lg-form .lg-hint--foot {
+  margin: 22px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink-3);
+}
+
+/* 开发者登录复用同一套字段、间距与按钮层级 */
+.lg-dev-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.lg-dev-field {
+  margin-bottom: 18px;
+  min-width: 0;
+}
+
+.lg-dev-field > label {
+  display: block;
+}
+
+.lg-dev-code-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 18px;
+}
+
+.lg-dev-code-row > .lg-dev-field {
+  margin-bottom: 0;
+}
+
+.lg-dev-form .alert {
+  margin-bottom: 12px;
+}
+
+.lg-dev-submit {
+  display: block;
+}
+
+@media (max-width: 900px) {
+  .lg-interactive-stage {
+    align-items: center;
+    padding: 28px 18px 36px;
+  }
+  .lg-interactive-stage > .lg-wrap,
+  .lg-interactive-stage > .ent-wrap {
+    max-width: 440px;
+    grid-template-columns: 1fr;
+    gap: 22px;
+  }
+  .lg-interactive-stage > .lg-wrap > .lg-brand,
+  .lg-interactive-stage > .ent-wrap > .ent-brand {
+    display: flex;
+    padding: 0 4px;
+    align-items: flex-start;
+  }
+  .lg-interactive-stage > .lg-wrap > .lg-brand .lg-slogan,
+  .lg-interactive-stage > .ent-wrap > .ent-brand .lg-slogan {
+    display: none;
+  }
+  .lg-brand-desc,
+  .lg-interactive-stage > .lg-wrap > .lg-brand .lg-foot,
+  .lg-interactive-stage > .ent-wrap > .ent-brand .lg-foot {
+    display: none;
+  }
+  .lg-interactive-stage > .lg-wrap > .lg-formpane,
+  .lg-interactive-stage > .ent-wrap > .ent-pane {
+    min-height: 0;
+    padding: 30px 24px 28px;
+    border-radius: 20px;
+  }
+  .lg-interactive-stage .lg-form h2,
+  .lg-dev-form h2 {
+    font-size: 24px;
+  }
+  .lg-interactive-stage .lg-lead {
+    margin-bottom: 22px;
+  }
+}
