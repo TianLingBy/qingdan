@@ -56,10 +56,6 @@ const STATE_LABEL: Record<DedupeState, string> = {
   merged: '已合并',
 };
 
-const PAGE_DESCRIPTION =
-  '开单即建档（D100）会静默建客户 / 供应商 / 加工厂 / 商品档案，疑似同一家的对子进这条队列。' +
-  '判为不同之后这对不再提示；合并会改写全库引用且不可撤销（D103③）。';
-
 const COLUMN_COUNT = 8;
 
 /** 相似度 0–1 → 百分比两位小数。给「越高越像同一家」这句解释留位置，别让人把 0.62 当成评分。 */
@@ -273,9 +269,7 @@ export function DedupeConsolePage() {
     <section className="mx-auto max-w-7xl space-y-5">
       <div className="p-head">
         <div>
-          <div className="eyebrow">主数据 · 去重审核台</div>
           <h1>主数据去重审核台</h1>
-          <p className="sub">{PAGE_DESCRIPTION}</p>
         </div>
       </div>
 
@@ -321,9 +315,6 @@ export function DedupeConsolePage() {
           ))}
         </select>
 
-        <span className="ml-auto text-sm" style={{ color: 'var(--text-3)' }}>
-          一次最多 {DEDUPE_CONSOLE_LIMIT} 条，按相似度倒序（不翻页：队列是「今天要处理掉」的活）
-        </span>
       </div>
 
       {notice ? (
@@ -346,8 +337,8 @@ export function DedupeConsolePage() {
                 <th>类型</th>
                 <th>档案 A</th>
                 <th>档案 B</th>
-                <th className="num" title="相似度 0–100%，越高越像同一家">
-                  相似度（越高越像）
+                <th className="num" title="相似度 0–100%">
+                  相似度
                 </th>
                 <th>命中依据</th>
                 <th>备注</th>
@@ -372,10 +363,7 @@ export function DedupeConsolePage() {
               </tr>
               <tr className="st-tr st-empty">
                 <td colSpan={COLUMN_COUNT}>
-                  <ListEmpty
-                    title="这条队列里没有要处理的疑似重复档案。"
-                    hint="开单时静默建档（D100）才会产生候选；已判为不同的对子可以在上面把状态切到「已判为不同」查看并撤销。"
-                  />
+                  <ListEmpty title="这条队列里没有要处理的疑似重复档案。" />
                 </td>
               </tr>
               {rows.map((pair) => {
@@ -494,10 +482,6 @@ export function DedupeConsolePage() {
         </div>
       </div>
 
-      <p className="note">
-        只有持有某类档案 `read` 权限的人，才会在这条队列里看到那一类对子（服务端按 kind 鉴权）；
-        合并 / 判定 / 撤销判定需要该类档案的 `merge` 权限。前端置灰只是提前提示，判定一律以服务端为准。
-      </p>
     </section>
   );
 }

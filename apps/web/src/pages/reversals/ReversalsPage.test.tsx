@@ -67,21 +67,22 @@ describe('分栏按权限收窄', () => {
     expect(html).toContain('R 客户退货');
     expect(html).toContain('S 供应商退货');
     expect(html).toContain('I 盘点盈亏');
-    // 默认分栏是 R：出现 R 的口径说明
-    expect(html).toContain('R 单挂原销售单');
+    // 默认分栏是 R：出现 R 的登记入口，但不再挂口径说明小字
+    expect(html).toContain('登记客户退货');
+    expect(html).not.toContain('R 单挂原销售单');
   });
 
   it('只有供应商退货权限时，回退到 S 分栏，不渲染 R 的列表与表单', () => {
     const html = view(SUPPLIER_ONLY);
-    expect(html).toContain('只做');
-    expect(html).toContain('退钱');
+    expect(html).toContain('登记供应商退货');
     expect(html).not.toContain('R 单挂原销售单');
+    expect(html).not.toContain('登记客户退货');
     expect(html).not.toContain('退回商品（至少 1 行）');
   });
 
   it('只有盘点权限时，落在 I 分栏', () => {
     const html = view(STOCKTAKE_READ_ONLY);
-    expect(html).toContain('唯一能直接改批次数量');
+    expect(html).toContain('发起盘点单');
     expect(html).not.toContain('R 单挂原销售单');
   });
 
@@ -98,7 +99,9 @@ describe('分栏按权限收窄', () => {
 describe('看价权限（D79）', () => {
   it('没有 customer_return.view_price 时，列表明说金额显示破折号', () => {
     const html = view(CUSTOMER_NO_PRICE);
-    expect(html).toContain('当前身份无看价权限，金额显示 —');
+    expect(html).toContain('应退金额');
+    expect(html).not.toContain('¥');
+    expect(html).not.toContain('当前身份无看价权限，金额显示 —');
   });
 
   it('有看价权限时不出现这条提示', () => {

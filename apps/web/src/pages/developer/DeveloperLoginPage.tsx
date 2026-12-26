@@ -531,7 +531,6 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
         <main className="page">
           <PageHeader
             title="开发者登录"
-            subtitle="仅限平台开发者后台账号；使用独立后台会话，不会读取或使用其他登录态。"
           />
           {mode === 'password' ? (
             <DeveloperPasswordLoginForm

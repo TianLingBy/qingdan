@@ -98,10 +98,7 @@ export function SettingsPage() {
 
   return (
     <section className="page-body">
-      <PageHeader
-        title="设置中心"
-        subtitle="管理「这份界面本身」。改动即时生效并保存在本机浏览器。"
-      />
+      <PageHeader title="设置中心" />
 
       <StateBlock
         state={state}
@@ -129,7 +126,7 @@ export function SettingsPage() {
           </div>
         }
         loading={<LoadingState />}
-        empty={<StateCenter title="没有可展示的设置" desc="当前身份没有可读取的设置项。" />}
+        empty={<StateCenter title="没有可展示的设置" desc="当前账号没有可读取的设置项。" />}
         error={
           <SettingsErrorBlock
             error={query.error}
@@ -167,7 +164,6 @@ function AppearanceCard({
       <div className="set">
         <div>
           <b>主题</b>
-          <small>跟随系统，或固定亮 / 暗</small>
         </div>
         <Seg options={THEME_OPTIONS} value={themeMode} onChange={onTheme} />
       </div>
@@ -175,7 +171,6 @@ function AppearanceCard({
       <div className="set">
         <div>
           <b>强调色</b>
-          <small>用于选中态、徽标与焦点</small>
         </div>
         <div className="sw">
           {ACCENT_OPTIONS.map((option) => (
@@ -212,7 +207,6 @@ function DataCard({ onReset }: { readonly onReset: () => void }) {
       <div className="set">
         <div>
           <b>恢复默认设置</b>
-          <small>清除本机保存的外观偏好</small>
         </div>
         <Button variant="danger" onClick={onReset}>
           恢复默认
@@ -248,12 +242,7 @@ export function SettingsErrorBlock({
         tone="error"
         icon="warn"
         title="你没有查看公司资料的权限"
-        desc={
-          <>
-            设置中心要 <code>company.read</code> 才能打开。联系管理员给你授予这个权限 ——
-            这是「你不被允许看这份资料」，不是「公司数据丢了」。
-          </>
-        }
+        desc="需要 company.read 权限，请联系管理员开通。"
       />
     );
   }
@@ -384,7 +373,6 @@ function MyProfileBlock({ overview }: { readonly overview: SettingsOverview }) {
       <div className="set">
         <div>
           <b>手机号</b>
-          <small>登录用手机号，只显示脱敏形式</small>
         </div>
         <SubActions>
           <span className="muted"><Mono>{me.phoneMasked}</Mono></span>
@@ -406,7 +394,7 @@ function MyProfileBlock({ overview }: { readonly overview: SettingsOverview }) {
         </div>
         {me.positions.length === 0 ? (
           // 岗位可以是空的（老员工没挂岗位），这里说清「不是没加载出来」。
-          <span className="muted">未分配岗位，权限按个人覆盖计算</span>
+          <span className="muted">未分配岗位</span>
         ) : (
           <ChipGroup>
             {me.positions.map((position) => (
@@ -440,8 +428,8 @@ function MyProfileBlock({ overview }: { readonly overview: SettingsOverview }) {
           title={step === 'phone' ? '更换手机号' : '确认更换手机号'}
           subtitle={
             step === 'phone'
-              ? '向新手机号发送 6 位验证码；同号 60 秒一条、24 小时最多 10 条。'
-              : '输入新手机号收到的 6 位验证码；确认后本人全部登录会话会被吊销。'
+              ? '验证码将发送到新手机号。'
+              : '确认后全部登录会话将被吊销。'
           }
           fields={
             step === 'phone'
@@ -499,7 +487,7 @@ function MyCompaniesBlock({ overview }: { readonly overview: SettingsOverview })
   const { companies } = overview;
   return (
     <Card>
-      <CardHeader title="我的公司" hint="当前公司来自登录时选择的那家" />
+      <CardHeader title="我的公司" />
       {companies.map((company, index) => (
         // 当前公司取第一个：后端按「登录时选的那家」排在首位。这里只做展示，
         // 切换器在顶栏（#300 已做）—— 两处都能切会让人以为有两个开关。
@@ -601,12 +589,6 @@ function PermissionsBlock({ overview }: { readonly overview: SettingsOverview })
     <Card>
       <CardHeader title="我的权限" />
       <Table columns={PERMISSION_COLUMNS} rows={rows} rowKey={(row) => row.domain} />
-      <div className="card-b">
-        <p className="muted">
-          这里只显示你当前生效的权限，含岗位并集、个人覆盖与令牌收窄的结果。
-          改权限在「权限设置」页。
-        </p>
-      </div>
     </Card>
   );
 }

@@ -131,7 +131,7 @@ describe('设置中心（#343）', () => {
     expect(html).toContain('库存数量');
     // 「查 / 建 / 出」来自 ACTIONS，不许在页面里自己写死一份中文
     expect(html).toContain('出');
-    expect(html).toContain('这里只显示你当前生效的权限');
+    expect(html).not.toContain('这里只显示你当前生效的权限');
   });
 
   it('手机号只以脱敏形态出现', () => {

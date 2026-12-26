@@ -100,11 +100,6 @@ export function ContactDrawer({
                 ? `${entityName} · 对接人`
                 : `${selectedGroup.contactName ?? '未指定对接人'} · 最近订单`}
             </h2>
-            <p className="mt-1 text-xs text-slate-500">
-              {selectedGroup === null
-                ? `${entityLabel}对接人、单数与累计金额（金额需看价权限）`
-                : '仅显示后端返回的最近 10 张单，不是全量订单'}
-            </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {selectedGroup !== null && (
@@ -154,7 +149,7 @@ export function ContactDrawer({
 
               {ordered.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-500">
-                  还没有对接人。可在表单里填主联系人，或等开单时自动带出。
+                  还没有对接人
                 </p>
               ) : (
                 <div className="overflow-x-auto rounded-lg border border-slate-200">
@@ -227,7 +222,7 @@ export function ContactDrawer({
             </>
           ) : selectedOrders.length === 0 ? (
             <p className="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-500">
-              最近 10 张单里没有这一位的单。
+              暂无订单
             </p>
           ) : (
             <div className="overflow-x-auto rounded-lg border border-slate-200">

@@ -311,7 +311,6 @@ export function EmployeesPage() {
     <>
       <ListPage<EmployeeSummary>
         title="员工"
-        subtitle="工号 / 手机号（脱敏）/ 公司 · 岗位。停用即断权。"
         actions={
           canCreate
             ? [
@@ -370,17 +369,12 @@ export function EmployeesPage() {
             <ListEmpty
               icon="employees"
               title={hasFilter ? '没有匹配的员工' : '还没有员工'}
-              hint={
-                hasFilter
-                  ? '换个关键词，或把状态 / 公司 / 岗位筛选清回「全部」。'
-                  : '员工建档后按岗位分配权限，停用即断权。'
-              }
             />
           ) : (
             <ListEmpty
               icon="shield"
               title="没有员工管理权限"
-              hint="缺 employee.read 权限点，列表不会返回数据；请联系老板开通。"
+              hint="需要 employee.read 权限，请联系老板开通。"
             />
           )
         }
@@ -411,14 +405,6 @@ export function EmployeesPage() {
               ? `已加载 ${filtered.length} 人，还有更早的未加载`
               : `共 ${filtered.length} 人`
             : undefined
-        }
-        children={
-          canRead ? (
-            <p className="detail-why">
-              手机号为服务端脱敏值（前 3 + **** + 后 4）；数据可见范围由服务端判定（D15），前端隐藏不算数。
-              新建员工需 employee.create（无权限时不显示入口）。
-            </p>
-          ) : undefined
         }
       />
 

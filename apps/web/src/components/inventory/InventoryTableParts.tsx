@@ -183,7 +183,6 @@ export function InventoryStateRows({
               <Icon name="filter" className="ic" />
             </div>
             <div className="st-title">没有符合条件的记录</div>
-            <p className="st-desc">换个关键词试试，或清除筛选条件。</p>
             <div className="st-actions">
               <button type="button" className="btn" onClick={onClearFilters}>
                 清除筛选

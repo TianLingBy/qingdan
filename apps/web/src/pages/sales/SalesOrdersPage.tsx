@@ -121,8 +121,6 @@ const SALES_STATUS_ORDER: readonly SalesOrderStatus[] = [
   '已取消',
 ];
 
-const PAGE_DESCRIPTION = '按批次出库。发货与签收拆成两个动作（D94），签收后才认收入。';
-
 /** 状态轨道（稿子 `.track`）：发货与签收两个动作对应「已发货」一站（D94）；已取消在支路。 */
 const SALES_STEPS = ['进行中', '已发货', '已完成'] as const;
 
@@ -331,11 +329,6 @@ export function NewCustomerInlineForm({
             onPick={onPickExisting}
           />
         </div>
-        {/* `.fm > .w` 横跨整行 */}
-        <p className="detail-why w">
-          保存单据时一起建档，不必先去主数据页。建档对你是透明的 —— 保存成功后只提示单据保存，
-          不额外提示建档结果，也不需要建客户权限（有开单权即可）。
-        </p>
       </div>
     </div>
   );
@@ -429,9 +422,6 @@ export function OrderForm({
     <form onSubmit={onSubmit} className="form-card">
       <div className="form-head">
         <h2>{editing ? `编辑销售单 ${editing.orderNo}` : '新建销售单'}</h2>
-        <span className="detail-why">
-          单号由服务端生成（D16）；开单是业务动作，AI 默认禁止（D52）。
-        </span>
       </div>
 
       <div className="fm c4">
@@ -526,7 +516,7 @@ export function OrderForm({
           {batches.length === 0 && (
             <p>
               {batchesError ??
-                '本公司还没有可用批次：批次由 A 采购单入库 / B 加工单产出生成（D5 / D67），先有批次才能出售。'}
+                '本公司还没有可用批次，请先完成采购入库或加工入库。'}
             </p>
           )}
         </div>
@@ -536,7 +526,7 @@ export function OrderForm({
         <div className="form-head">
           <h3 className="form-title">商品明细</h3>
           <span className="detail-why">
-            行合计 <b className="mono">{formatMoney(lineTotal)}</b>（数量 × 单价，定点计算，D54）
+            行合计 <b className="mono">{formatMoney(lineTotal)}</b>
           </span>
         </div>
 
@@ -548,7 +538,7 @@ export function OrderForm({
                 <th className="num">数量</th>
                 <th className="num">单价（售价）</th>
                 <th className="num">金额</th>
-                <th>引用批次（D22，至少 1 个）</th>
+                <th>引用批次</th>
                 <th />
               </tr>
             </thead>
@@ -672,21 +662,17 @@ export function OrderForm({
         </button>
       </div>
 
-      <p className="detail-why">
-        一行引用多个批次时，完成按行内批次<b>均分扣减</b>，除不尽的余量由最后一个批次承接（D72）。
-        售价低于该行加权平均批次成本会被服务端拒绝（D20）——本批没有审批端点，只能先走 platform 审批。
-      </p>
 
       <div className="form-stack">
         <div className="form-head">
           <h3 className="form-title">费用明细（选填）</h3>
           <span className="detail-why">
-            运费 / 杂费，金额必须 ≥ 0（D39）；合计 <b className="mono">{formatMoney(feeTotal)}</b>
+            合计 <b className="mono">{formatMoney(feeTotal)}</b>
           </span>
         </div>
 
         {fees.length === 0 ? (
-          <p className="form-empty">没有费用行；需要时点「+ 加一行」。</p>
+          <p className="form-empty">暂无费用行。</p>
         ) : (
           <div className="ln">
             <table>
@@ -904,7 +890,6 @@ function ReceiptBlock({
           <span className="detail-why">
             块内余额{' '}
             <b className="mono">{balance === null ? MASKED_AMOUNT : formatMoney(balance)}</b>
-            （收款合计 − 退款合计，服务端计算，D34）
           </span>
         </div>
         {(canAdd || canCreatePayment) && status !== '已取消' && (
@@ -950,13 +935,10 @@ function ReceiptBlock({
         )}
 
         {!canViewPrice && (
-          <p className="detail-why text-warn">
-            无「看价」权限：收款金额显示为 {MASKED_AMOUNT}，也不能追加收款——
-            看不到金额就录钱账，会把余额改错（D27 / D79）。
-          </p>
+          <p className="detail-why text-warn">无看价权限，不能追加收款。</p>
         )}
         {canViewPrice && !canAdd && (
-          <p className="detail-why">追加收款需要 sales.update；当前身份只能查看收款台账。</p>
+          <p className="detail-why">当前身份只能查看收款台账。</p>
         )}
         {canViewPrice && canAdd && status === '已取消' && (
           <p className="detail-why">已取消的销售单不可追加收款或退款。</p>
@@ -1063,9 +1045,6 @@ function ReceiptBlock({
                 <button type="submit" disabled={create.isPending} className="btn btn-primary">
                   {create.isPending ? '提交中…' : direction === '退款' ? '追加退款行' : '追加收款行'}
                 </button>
-                <span className="detail-why">
-                  退款只追加负数行，不改历史行（D34 / D40）；涉及钱账，AI 默认禁止（D52①）。
-                </span>
                 {localError && <span className="detail-why text-warn">{localError}</span>}
               </div>
             </form>
@@ -1209,7 +1188,7 @@ export function DetailPanel({
           </tbody>
           <LinesFooter
             colSpan={4}
-            note={`共 ${order.lines.length} 行 · 数量合计 ${formatQty(totalLineQty(order.lines))}（不同商品单位可能不同）`}
+            note={`共 ${order.lines.length} 行 · 数量合计 ${formatQty(totalLineQty(order.lines))}`}
             sum={canViewPrice ? formatMoney(lineTotal) : MASKED_AMOUNT}
           />
         </table>
@@ -1244,7 +1223,7 @@ export function DetailPanel({
             </tbody>
             <LinesFooter
               colSpan={4}
-              note={`共 ${order.fees.length} 行费用 · 费用行金额必须 ≥ 0（D39）`}
+              note={`共 ${order.fees.length} 行费用`}
               sum={canViewPrice ? formatMoney(feeTotal) : MASKED_AMOUNT}
             />
           </table>
@@ -1367,20 +1346,15 @@ export function DetailPanel({
         {cancelReason && <span className="detail-why">{cancelReason}</span>}
         {editBlocked && <span className="detail-why">{editBlocked}</span>}
         {!mayCancel && order.cancelable.allowed && (
-          <span className="detail-why">当前身份无取消权限（sales.delete）</span>
+          <span className="detail-why">当前身份无取消权限</span>
         )}
         {!mayShip && order.status === '进行中' && (
           <span className="detail-why">当前身份没有 sales.ship 权限</span>
         )}
         {!mayComplete && order.status === '已发货' && (
-          <span className="detail-why">
-            签收需要 sales.approve（签收才认收入、才生成结算草稿）
-          </span>
+          <span className="detail-why">签收需要 sales.approve 权限</span>
         )}
       </div>
-      <p className="detail-why">
-        完成会按 D72 扣减批次可用量并生成结算单 C 草稿（同事务）；已完成不可取消，错账走冲正（D21）。
-      </p>
     </section>
   );
 }
@@ -1968,7 +1942,6 @@ export function SalesOrdersPage() {
       */}
       <PageHeader
         title="销售单 E"
-        subtitle={PAGE_DESCRIPTION}
         actions={
           <>
             {/*
@@ -2117,11 +2090,11 @@ export function SalesOrdersPage() {
             </select>
           </>
         ) : (
-          <span className="note">仅显示本人单据（无 read_all 权限）</span>
+          <span className="note">仅显示本人单据</span>
         )}
         {meData && !canViewPrice && (
           <span className="note">
-            当前身份无「看价」权限，金额显示为 {MASKED_AMOUNT}（D79）
+            当前账号无看价权限，金额已隐藏
           </span>
         )}
       </div>
@@ -2221,8 +2194,7 @@ export function SalesOrdersPage() {
           {priceFloorIssue && (
             <p className="detail-why">
               第 {priceFloorIssue.lineNo ?? '?'} 行售价低于加权平均批次成本（下限{' '}
-              {priceFloorIssue.costFloor ?? '—'}）。本批没有审批端点（D20），
-              需先完成 platform 审批再重试——这里不代做审批。
+              {priceFloorIssue.costFloor ?? '—'}）。请先完成审批再重试。
             </p>
           )}
         </div>
@@ -2327,7 +2299,6 @@ export function SalesOrdersPage() {
                     <ListEmpty
                       icon="filter"
                       title="没有符合条件的单据"
-                      hint="换个关键词，或清除筛选条件。"
                       actionLabel="清除筛选"
                       actionIcon={null}
                       actionPrimary={false}
@@ -2336,7 +2307,6 @@ export function SalesOrdersPage() {
                   ) : (
                     <ListEmpty
                       title="还没有销售单"
-                      hint="新建第一张销售单后，发货与签收两个动作都会记在这里。"
                       actionLabel={can('create') && companyIds.length > 0 ? '新建销售单' : undefined}
                       onAction={beginCreate}
                     />

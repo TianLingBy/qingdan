@@ -29,7 +29,6 @@ export function UiKitPage() {
     <div className="wrap">
       <PageHeader
         title="UI Kit · v3.0"
-        subtitle="组件验收现场：标题右侧 code 是稿子类名，下方是实现。本页隐藏，不进侧栏与 entries。"
       />
 
       {show('Button · 按钮变体', (

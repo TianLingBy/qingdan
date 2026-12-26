@@ -215,15 +215,15 @@ export interface KpiCard {
   readonly badge: string;
   readonly value: string;
   readonly unit?: string;
-  readonly hint: string;
+  readonly hint?: string;
 }
 
 /** 主业务链路节点（稿子顺序 A/B/E/C，右侧带笔数）。 */
 const CHAIN = [
-  { id: 'purchase', path: '/purchase-orders', letter: 'A', label: '采购单', note: '原料入库 · 锁批次价' },
-  { id: 'processing', path: '/processing-orders', letter: 'B', label: '加工单', note: '委外加工 · 记损耗' },
-  { id: 'sales', path: '/sales-orders', letter: 'E', label: '销售单', note: '批次出库 · 两步签收' },
-  { id: 'settlement', path: '/settlements', letter: 'C', label: '结算单', note: '一单一成本 · 自动生成' },
+  { id: 'purchase', path: '/purchase-orders', letter: 'A', label: '采购单' },
+  { id: 'processing', path: '/processing-orders', letter: 'B', label: '加工单' },
+  { id: 'sales', path: '/sales-orders', letter: 'E', label: '销售单' },
+  { id: 'settlement', path: '/settlements', letter: 'C', label: '结算单' },
 ] as const;
 
 export interface WorkbenchCounts {
@@ -317,7 +317,6 @@ export function WorkbenchView({
       label: '本月毛利',
       badge: 'C 单',
       value: moneyText(profit.grossProfit),
-      hint: '已结算 C 单毛利合计',
     });
   }
   if (canSales && transitCount !== null) {
@@ -327,7 +326,6 @@ export function WorkbenchView({
       badge: 'D94',
       value: String(transitCount),
       unit: '笔',
-      hint: '销售单 status = 已发货，待客户签收',
     });
   }
   if (canInventory && availableQty !== null) {
@@ -338,9 +336,6 @@ export function WorkbenchView({
       // 超过一页上限时，合计只是「前 200 批」的下界——必须显式写 ≥，不能让人当成全量。
       value: availableQtyTruncated ? `≥ ${availableQty}` : availableQty,
       unit: '件',
-      hint: availableQtyTruncated
-        ? '仅统计前 200 个批次（还有更多批次未计入），故为下界'
-        : '按批次 availableQty 合计（前 200 个批次）',
     });
   }
   if (canProfit && profit) {
@@ -350,7 +345,6 @@ export function WorkbenchView({
       badge: 'C 单',
       value: String(profit.settledOrderCount),
       unit: '单',
-      hint: '参与毛利汇总的已结算 C 单',
     });
   }
 
@@ -379,7 +373,7 @@ export function WorkbenchView({
             {greetingFor(now)}，{displayName}
           </h1>
           <p>
-            {formatToday(now)} · 每一笔内部交易，都算得清成本 · 可访问 {companyCount} 家公司
+            {formatToday(now)} · 可访问 {companyCount} 家公司
           </p>
         </div>
         <div className="acts">
@@ -424,7 +418,7 @@ export function WorkbenchView({
                   {kpi.value}
                   {kpi.unit && <small>{kpi.unit}</small>}
                 </div>
-                <div className="kpi-m">{kpi.hint}</div>
+                {kpi.hint ? <div className="kpi-m">{kpi.hint}</div> : null}
               </button>
             ))}
           </div>
@@ -438,7 +432,6 @@ export function WorkbenchView({
                 <h3>
                   待办事项 <span className="muted num">{todosLoading ? '—' : todoTotal}</span>
                 </h3>
-                <small>按权限逐条过滤 · 看不到不等于没有</small>
               </div>
               {todosLoading ? (
                 <div className="state">
@@ -480,7 +473,6 @@ export function WorkbenchView({
             <div className="card">
               <div className="card-h">
                 <h3>主业务链路</h3>
-                <small>点击直达</small>
               </div>
               <div className="chain">
                 {chain.map((node) => (
@@ -488,7 +480,6 @@ export function WorkbenchView({
                     <span className="lt">{node.letter}</span>
                     <div>
                       <b>{node.label}</b>
-                      <small>{node.note}</small>
                     </div>
                     {node.count !== null && node.count !== undefined && (
                       <span className="cnt">{node.count} 笔</span>
@@ -580,7 +571,7 @@ export function WorkbenchView({
               <Icon name="filter" size={96} />
             </div>
             <div className="st-title">还没有可展示的内容</div>
-            <p className="st-desc">当前权限范围内没有待办、单据或动态；换个账号或让管理员分配权限后再看。</p>
+            <p className="st-desc">当前权限范围内没有可展示的内容。</p>
             <div className="st-actions">
               <button type="button" className="btn" onClick={() => onOpen('/workbench')}>
                 刷新

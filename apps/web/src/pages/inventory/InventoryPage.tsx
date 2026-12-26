@@ -168,7 +168,6 @@ function InventoryPageView({
     <section className="page-body">
       <PageHeader
         title="库存数量"
-        subtitle="按批次看可用量、库龄与低库存预警。可用量 = 入库 − 已引用 − 在途 − 占用，是唯一可引用数字（D38）；预警口径见 `/inventory/alerts`（D104）。"
         aside={
           <>
             <Button
@@ -433,7 +432,7 @@ function InventoryPageView({
             </div>
             <div className="tf">
               <span>
-                {`共 ${total} 条 · 预警阈值按 /inventory/alerts 口径（D104，服务端实时判定）${alertFooterSuffix} · 点击行查看该批次流水`}
+                {`共 ${total} 条${alertFooterSuffix}`}
               </span>
               <InventoryPager
                 page={page}
@@ -725,7 +724,6 @@ function CostAdjustmentDrawer({
       >
         <div className="dw-h">
           <div>
-            <small>库存 · 按批次更正锁定成本</small>
             <h2>{selected ? displayBatchNo(selected.batchNo) : '成本更正'}</h2>
           </div>
           <button type="button" className="btn" onClick={onClose}>
@@ -767,9 +765,6 @@ function CostAdjustmentDrawer({
           <div className="st-block st-empty">
             <div className="st-center st-wrap">
               <div className="st-title">先选择要更正的批次</div>
-              <p className="st-desc">
-                成本更正只改批次锁价、不改数量；档位和审批要求由服务端判定。
-              </p>
             </div>
           </div>
         </div>
