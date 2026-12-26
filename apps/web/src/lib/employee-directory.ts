@@ -56,15 +56,16 @@ async function loadEmployeeDirectory(): Promise<readonly EmployeeSummary[]> {
  *
  * 用法：`const employeeLabel = useEmployeeLabel();` 然后 `employeeLabel(order.handlerId)`。
  */
-export function useEmployeeLabel(): (id: string | null | undefined) => string {
+export function useEmployeeLabel(enabled = true): (id: string | null | undefined) => string {
   const { data } = useQuery({
+    enabled,
     queryKey: employeeDirectoryKey,
     queryFn: loadEmployeeDirectory,
     staleTime: 5 * 60_000,
     retry: false,
   });
 
-  const names = useMemo(() => buildEmployeeNameMap(data ?? []), [data]);
+  const names = useMemo(() => buildEmployeeNameMap(enabled ? data ?? [] : []), [enabled, data]);
 
   return useCallback(
     (id: string | null | undefined) => {
