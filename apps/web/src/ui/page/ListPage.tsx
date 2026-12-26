@@ -98,13 +98,16 @@ export interface ListPageProps<T> {
    * 骨架如果把内容挡在外面，页面就只能再包一层 `.wrap`，那就是第二份页头容器。
    */
   readonly children?: ReactNode;
-  /**
-   * 表格卡片**之前**的附加块（内联新建 / 编辑表单）。
+  /** 表格卡片**之前**的附加块（内联新建 / 编辑表单）。
    *
    * 为什么位置不能将就：主数据四页的新建表单是内联卡片（不是弹窗），且必须在列表**上方** ——
    * 点了「新建」表单却出现在列表下面，等于让人往下翻着找。放在 `children` 里做不到。
    */
   readonly beforeCard?: ReactNode;
+  /** 可选附加根容器类名（如主数据页 `md-page` / `has-detail`）。 */
+  readonly className?: string;
+  /** 为 true 时将表格与 `children`（详情面板）并排排成主从分栏（`.md-split`）。 */
+  readonly splitDetail?: boolean;
 }
 
 export function ListPage<T>({
@@ -133,9 +136,67 @@ export function ListPage<T>({
   cardHint,
   children,
   beforeCard,
+  className,
+  splitDetail = false,
 }: ListPageProps<T>) {
+  const tableAndDetail = (
+    <>
+      <div id="tbl">
+      <Card className="list-card" dataState={state}>
+        {(cardTitle || cardHint) && <CardHeader title={cardTitle} hint={cardHint} />}
+        {/*
+          稿子 `tableCard()`（`design/v3.0/index.html:1541`）的层级是
+          `div.card.list-card > div.tw > table > thead + tbody(状态行)`，`.tf` 是卡片里 `.tw` 的兄弟。
+          四态不是四块 `.st-block`，而是 **tbody 里常驻的三行 `tr.st-tr.st-*`** ——
+          换成 `.st-block` 会多一层宿主，卡片层级整棵错位（第 7 关 `/1/1/0` 起全对不上）。
+        */}
+        <Table
+          columns={columns}
+          rows={rows}
+          rowKey={rowKey}
+          onRowClick={onRowClick}
+          state={state}
+          stateRows={
+            <>
+              <tr className="st-tr st-empty">
+                <td colSpan={columns.length}>
+                  {empty ?? <ListEmpty title="这里还没有数据" />}
+                </td>
+              </tr>
+              <tr className="st-tr st-loading">
+                <td colSpan={columns.length}>
+                  <ListLoading />
+                </td>
+              </tr>
+              <tr className="st-tr st-error">
+                <td colSpan={columns.length}>
+                  {error ?? <ListError title="列表加载失败" onRetry={onRetry} />}
+                </td>
+              </tr>
+            </>
+          }
+        />
+        {(footerLeft || pager || footerRight) && (
+          <TableFooter
+            left={footerLeft}
+            right={
+              pager ? (
+                <Pager page={pager.page} pageCount={pager.pageCount} onChange={pager.onChange} />
+              ) : (
+                footerRight
+              )
+            }
+          />
+        )}
+      </Card>
+      </div>{/* div#tbl */}
+
+      {children}
+    </>
+  );
+
   return (
-    <section className="page-body">
+    <section className={className ? `page-body ${className}` : 'page-body'}>
       <PageHeader title={title} subtitle={subtitle} actions={actions} allows={allows} />
 
       {/*
@@ -186,62 +247,7 @@ export function ListPage<T>({
 
       {beforeCard}
 
-      {/*
-        稿子列表页的 `#dyn` 里是两个孩子：`.tools` 和 `div#tbl`，卡片本身在 `#tbl` 里面
-        （`design/v3.0/index.html:1492`：`tools() + '<div id="tbl">' + table() + '</div>'`）。
-        少了 `#tbl` 这层，卡片会顶到 `/1/1`，`ui:dom` 从 `/1/1` 起整棵子树对不上。
-      */}
-      <div id="tbl">
-      <Card className="list-card" dataState={state}>
-        {(cardTitle || cardHint) && <CardHeader title={cardTitle} hint={cardHint} />}
-        {/*
-          稿子 `tableCard()`（`design/v3.0/index.html:1541`）的层级是
-          `div.card.list-card > div.tw > table > thead + tbody(状态行)`，`.tf` 是卡片里 `.tw` 的兄弟。
-          四态不是四块 `.st-block`，而是 **tbody 里常驻的三行 `tr.st-tr.st-*`** ——
-          换成 `.st-block` 会多一层宿主，卡片层级整棵错位（第 7 关 `/1/1/0` 起全对不上）。
-        */}
-        <Table
-          columns={columns}
-          rows={rows}
-          rowKey={rowKey}
-          onRowClick={onRowClick}
-          state={state}
-          stateRows={
-            <>
-              <tr className="st-tr st-empty">
-                <td colSpan={columns.length}>
-                  {empty ?? <ListEmpty title="这里还没有数据" hint="换个关键词试试，或先新建一条。" />}
-                </td>
-              </tr>
-              <tr className="st-tr st-loading">
-                <td colSpan={columns.length}>
-                  <ListLoading />
-                </td>
-              </tr>
-              <tr className="st-tr st-error">
-                <td colSpan={columns.length}>
-                  {error ?? <ListError title="列表加载失败" onRetry={onRetry} />}
-                </td>
-              </tr>
-            </>
-          }
-        />
-        {(footerLeft || pager || footerRight) && (
-          <TableFooter
-            left={footerLeft}
-            right={
-              pager ? (
-                <Pager page={pager.page} pageCount={pager.pageCount} onChange={pager.onChange} />
-              ) : (
-                footerRight
-              )
-            }
-          />
-        )}
-      </Card>
-      </div>{/* div#tbl */}
-
-      {children}
+      {splitDetail ? <div className="md-split">{tableAndDetail}</div> : tableAndDetail}
       </div>{/* div[data-state]（#dyn） */}
     </section>
   );

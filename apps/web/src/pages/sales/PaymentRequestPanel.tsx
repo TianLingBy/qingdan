@@ -126,9 +126,7 @@ export function PaymentRequestPanel({
     // 看不到金额就不该发起收款：屏幕上会是一个「¥ —」的二维码，客户付多少都对不上账。
     return (
       <section className="alert alert-warn">
-        <p>
-          无「看价」权限，不能发起收款 —— 看不到金额就无法确认客户付的是不是这一单（D27 / D79）。
-        </p>
+        <p>无看价权限，不能发起收款。</p>
         <div className="detail-acts">
           <button type="button" onClick={onClose} className="btn btn-row">
             收起
@@ -141,7 +139,7 @@ export function PaymentRequestPanel({
   if (!canCreate) {
     return (
       <section className="alert alert-info">
-        <p>发起收款需要 payment.create 权限；当前身份只能查看收款台账。</p>
+        <p>发起收款需要 payment.create 权限。</p>
         <div className="detail-acts">
           <button type="button" onClick={onClose} className="btn btn-row">
             收起
@@ -188,9 +186,6 @@ export function PaymentRequestPanel({
               {create.isPending ? '生成中…' : '生成收款二维码'}
             </button>
           </div>
-          <p className="detail-why">
-            金额由服务端按「应收余额」算 —— 本单还差多少就收多少，不用手填。
-          </p>
         </div>
       )}
 

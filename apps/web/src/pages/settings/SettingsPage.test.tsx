@@ -131,7 +131,7 @@ describe('设置中心（#343）', () => {
     expect(html).toContain('库存数量');
     // 「查 / 建 / 出」来自 ACTIONS，不许在页面里自己写死一份中文
     expect(html).toContain('出');
-    expect(html).toContain('这里只显示你当前生效的权限');
+    expect(html).not.toContain('这里只显示你当前生效的权限');
   });
 
   it('手机号只以脱敏形态出现', () => {
@@ -164,5 +164,18 @@ describe('设置中心（#343）', () => {
     expect(html).toContain('换号');
     expect(html).toContain('title="更换登录手机号"');
     expect(html).not.toContain('后端还没有换号端点');
+  });
+
+  it('渲染外观实时预览条与五项界面排版设置', () => {
+    const html = render((client) =>
+      client.setQueryData(['settings', 'overview'], OVERVIEW),
+    );
+    expect(html).toContain('aria-label="外观实时预览"');
+    expect(html).toContain('界面与排版');
+    expect(html).toContain('列表与表格密度');
+    expect(html).toContain('字体大小');
+    expect(html).toContain('边角风格');
+    expect(html).toContain('界面动效');
+    expect(html).toContain('弹窗背景模糊');
   });
 });

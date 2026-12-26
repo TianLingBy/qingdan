@@ -2,7 +2,30 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { ACTIONS, DOCUMENT_TYPES, DOMAINS, type SettingsOverview, type SettingsPhoneChangeResult } from '@qingdan/contracts';
 import { ApiError } from '../../api/client';
-import { applyAccent, applyTheme, readStoredAccent, readStoredMode, subscribeTheme, DEFAULT_ACCENT, type AccentKey, type ThemeMode } from '../../lib/theme';
+import {
+  applyAccent,
+  applyDensity,
+  applyFontSize,
+  applyModalBlur,
+  applyMotion,
+  applyRadius,
+  applyTheme,
+  DEFAULT_ACCENT,
+  DEFAULT_THEME_MODE,
+  readStoredAccent,
+  readStoredMode,
+  readStoredUiPrefs,
+  resetAllUiPreferences,
+  subscribeTheme,
+  type AccentKey,
+  type DensityKey,
+  type FontSizeKey,
+  type ModalBlurKey,
+  type MotionKey,
+  type RadiusKey,
+  type ThemeMode,
+  type UiPrefs,
+} from '../../lib/theme';
 import {
   Alert,
   Button,
@@ -74,6 +97,46 @@ const THEME_OPTIONS: readonly { readonly value: string; readonly label: string }
   { value: 'dark', label: '暗色' },
 ];
 
+type SettingsSectionKey = 'all' | 'appearance' | 'profile' | 'rules' | 'permissions' | 'sessions';
+
+const SETTINGS_NAV_ITEMS: readonly { readonly key: SettingsSectionKey; readonly label: string }[] = [
+  { key: 'all', label: '全部设置' },
+  { key: 'appearance', label: '外观与数据' },
+  { key: 'profile', label: '个人与公司' },
+  { key: 'rules', label: '单号规则' },
+  { key: 'permissions', label: '我的权限' },
+  { key: 'sessions', label: '登录设备' },
+];
+
+const DENSITY_OPTIONS: readonly { readonly value: DensityKey; readonly label: string }[] = [
+  { value: 'compact', label: '紧凑' },
+  { value: 'standard', label: '标准' },
+  { value: 'comfortable', label: '宽松' },
+];
+
+const FONT_SIZE_OPTIONS: readonly { readonly value: FontSizeKey; readonly label: string }[] = [
+  { value: 'sm', label: '小' },
+  { value: 'md', label: '标准' },
+  { value: 'lg', label: '大' },
+];
+
+const RADIUS_OPTIONS: readonly { readonly value: RadiusKey; readonly label: string }[] = [
+  { value: 'sharp', label: '利落' },
+  { value: 'default', label: '默认' },
+  { value: 'round', label: '圆润' },
+];
+
+const MOTION_OPTIONS: readonly { readonly value: MotionKey; readonly label: string }[] = [
+  { value: 'standard', label: '标准' },
+  { value: 'reduced', label: '减弱' },
+];
+
+const MODAL_BLUR_OPTIONS: readonly { readonly value: ModalBlurKey; readonly label: string }[] = [
+  { value: 'off', label: '关闭' },
+  { value: 'standard', label: '标准' },
+  { value: 'strong', label: '强化' },
+];
+
 export function SettingsPage() {
   const query = useQuery({
     queryKey: ['settings', 'overview'],
@@ -85,51 +148,100 @@ export function SettingsPage() {
   const state = query.isPending ? 'loading' : query.isError ? 'error' : 'filled';
   const [themeMode, setThemeMode] = useState<ThemeMode>(readStoredMode);
   const [accent, setAccent] = useState<AccentKey>(readStoredAccent);
+  const [section, setSection] = useState<SettingsSectionKey>('all');
+  const [uiPrefs, setUiPrefs] = useState<UiPrefs>(readStoredUiPrefs);
 
   useEffect(() => subscribeTheme(() => setThemeMode(readStoredMode())), []);
 
-  /** 外观偏好回默认：主题 + 强调色一起（副标题承诺的是「清除本机保存的外观偏好」）。 */
+  /** 外观与排版偏好一键回默认。 */
   const resetAppearance = () => {
-    setThemeMode('system');
-    applyTheme('system');
-    applyAccent(DEFAULT_ACCENT);
+    const defaults = resetAllUiPreferences();
+    setThemeMode(DEFAULT_THEME_MODE);
     setAccent(DEFAULT_ACCENT);
+    setUiPrefs(defaults);
   };
+
+  const visible = (key: Exclude<SettingsSectionKey, 'all'>) => section === 'all' || section === key;
 
   return (
     <section className="page-body">
-      <PageHeader
-        title="设置中心"
-        subtitle="管理「这份界面本身」。改动即时生效并保存在本机浏览器。"
-      />
+      <div className="sets-page-head">
+        <PageHeader title="设置中心" />
+      </div>
 
       <StateBlock
         state={state}
         filled={
-          <div className="sets-wrap">
+          <div className="sets-split">
+            <nav className="sets-nav" aria-label="设置目录">
+              {SETTINGS_NAV_ITEMS.map((item) => {
+                const count =
+                  item.key === 'rules' && query.data
+                    ? query.data.numbering.length
+                    : item.key === 'permissions' && query.data
+                      ? new Set(query.data.permissions.map((p) => p.domain)).size
+                      : null;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className={section === item.key ? 'sets-nav-item on' : 'sets-nav-item'}
+                    aria-current={section === item.key ? 'true' : undefined}
+                    onClick={() => setSection(item.key)}
+                  >
+                    <span>{item.label}</span>
+                    {count !== null ? <span className="sets-nav-count">{count}</span> : null}
+                  </button>
+                );
+              })}
+            </nav>
             <div className="sets">
-              <AppearanceCard
-                themeMode={themeMode}
-                accent={accent}
-                onTheme={(value) => {
-                  const mode = value as ThemeMode;
-                  setThemeMode(mode);
-                  applyTheme(mode);
-                }}
-                onAccent={(key) => {
-                  applyAccent(key);
-                  setAccent(key);
-                }}
-              />
-              {/* 「数据」跟外观一样是本机偏好，接在「外观」后面，不跟业务块混在一起
-                  （稿子的三张卡就是外观 / 列表与导航 / 数据 一组，`index.html:1844-1855`）。 */}
-              <DataCard onReset={resetAppearance} />
-              {query.data && <OverviewBlocks overview={query.data} />}
+              <div className="sets-slot" data-hidden={!visible('appearance')}>
+                <AppearanceCard
+                  themeMode={themeMode}
+                  accent={accent}
+                  onTheme={(value) => {
+                    const mode = value as ThemeMode;
+                    setThemeMode(mode);
+                    applyTheme(mode);
+                  }}
+                  onAccent={(key) => {
+                    applyAccent(key);
+                    setAccent(key);
+                  }}
+                />
+                <LayoutPrefsCard
+                  prefs={uiPrefs}
+                  onDensity={(value) => {
+                    const density = applyDensity(value as DensityKey);
+                    setUiPrefs((prev) => ({ ...prev, density }));
+                  }}
+                  onFontSize={(value) => {
+                    const fontSize = applyFontSize(value as FontSizeKey);
+                    setUiPrefs((prev) => ({ ...prev, fontSize }));
+                  }}
+                  onRadius={(value) => {
+                    const radius = applyRadius(value as RadiusKey);
+                    setUiPrefs((prev) => ({ ...prev, radius }));
+                  }}
+                  onMotion={(value) => {
+                    const motion = applyMotion(value as MotionKey);
+                    setUiPrefs((prev) => ({ ...prev, motion }));
+                  }}
+                  onModalBlur={(value) => {
+                    const modalBlur = applyModalBlur(value as ModalBlurKey);
+                    setUiPrefs((prev) => ({ ...prev, modalBlur }));
+                  }}
+                />
+                {/* 「数据」跟外观一样是本机偏好，接在「界面与排版」后面，不跟业务块混在一起。 */}
+                <DataCard onReset={resetAppearance} />
+              </div>
+              {query.data && <OverviewBlocks overview={query.data} activeSection={section} />}
             </div>
           </div>
         }
         loading={<LoadingState />}
-        empty={<StateCenter title="没有可展示的设置" desc="当前身份没有可读取的设置项。" />}
+        empty={<StateCenter title="没有可展示的设置" desc="当前账号没有可读取的设置项。" />}
         error={
           <SettingsErrorBlock
             error={query.error}
@@ -167,7 +279,6 @@ function AppearanceCard({
       <div className="set">
         <div>
           <b>主题</b>
-          <small>跟随系统，或固定亮 / 暗</small>
         </div>
         <Seg options={THEME_OPTIONS} value={themeMode} onChange={onTheme} />
       </div>
@@ -175,7 +286,6 @@ function AppearanceCard({
       <div className="set">
         <div>
           <b>强调色</b>
-          <small>用于选中态、徽标与焦点</small>
         </div>
         <div className="sw">
           {ACCENT_OPTIONS.map((option) => (
@@ -191,6 +301,87 @@ function AppearanceCard({
             />
           ))}
         </div>
+      </div>
+
+      <div className="ui-preview" aria-label="外观实时预览">
+        <span className="ui-preview-lbl">实时预览</span>
+        <div className="ui-preview-box">
+          <Button variant="pri">主按钮</Button>
+          <Button>次要按钮</Button>
+          <Status kind="now">进行中</Status>
+          <Status kind="ok">已完成</Status>
+          <input
+            type="text"
+            className="ui-preview-input"
+            readOnly
+            value="示例单号 A-0001"
+            aria-label="预览输入框"
+          />
+        </div>
+        <div className="ui-preview-row">
+          <span>示例表格行 · 宁波塑料厂</span>
+          <span>¥4,300.00</span>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * 界面与排版偏好（纯本机，不走接口）。
+ */
+function LayoutPrefsCard({
+  prefs,
+  onDensity,
+  onFontSize,
+  onRadius,
+  onMotion,
+  onModalBlur,
+}: {
+  readonly prefs: UiPrefs;
+  readonly onDensity: (value: string) => void;
+  readonly onFontSize: (value: string) => void;
+  readonly onRadius: (value: string) => void;
+  readonly onMotion: (value: string) => void;
+  readonly onModalBlur: (value: string) => void;
+}) {
+  return (
+    <Card>
+      <CardHeader title="界面与排版" />
+
+      <div className="set">
+        <div>
+          <b>列表与表格密度</b>
+        </div>
+        <Seg options={DENSITY_OPTIONS} value={prefs.density} onChange={onDensity} />
+      </div>
+
+      <div className="set">
+        <div>
+          <b>字体大小</b>
+        </div>
+        <Seg options={FONT_SIZE_OPTIONS} value={prefs.fontSize} onChange={onFontSize} />
+      </div>
+
+      <div className="set">
+        <div>
+          <b>边角风格</b>
+        </div>
+        <Seg options={RADIUS_OPTIONS} value={prefs.radius} onChange={onRadius} />
+      </div>
+
+      <div className="set">
+        <div>
+          <b>界面动效</b>
+        </div>
+        <Seg options={MOTION_OPTIONS} value={prefs.motion} onChange={onMotion} />
+      </div>
+
+      <div className="set">
+        <div>
+          <b>弹窗背景模糊</b>
+        </div>
+        <Seg options={MODAL_BLUR_OPTIONS} value={prefs.modalBlur} onChange={onModalBlur} />
       </div>
     </Card>
   );
@@ -212,7 +403,6 @@ function DataCard({ onReset }: { readonly onReset: () => void }) {
       <div className="set">
         <div>
           <b>恢复默认设置</b>
-          <small>清除本机保存的外观偏好</small>
         </div>
         <Button variant="danger" onClick={onReset}>
           恢复默认
@@ -248,12 +438,7 @@ export function SettingsErrorBlock({
         tone="error"
         icon="warn"
         title="你没有查看公司资料的权限"
-        desc={
-          <>
-            设置中心要 <code>company.read</code> 才能打开。联系管理员给你授予这个权限 ——
-            这是「你不被允许看这份资料」，不是「公司数据丢了」。
-          </>
-        }
+        desc="需要 company.read 权限，请联系管理员开通。"
       />
     );
   }
@@ -284,17 +469,29 @@ export function SettingsErrorBlock({
  */
 function OverviewBlocks({
   overview,
+  activeSection,
 }: {
   readonly overview: SettingsOverview;
+  readonly activeSection: SettingsSectionKey;
 }) {
+  const show = (key: Exclude<SettingsSectionKey, 'all'>) =>
+    activeSection === 'all' || activeSection === key;
   return (
     <>
-      <MyProfileBlock overview={overview} />
-      <MyCompaniesBlock overview={overview} />
-      <TenantBlock overview={overview} />
-      <NumberingBlock overview={overview} />
-      <PermissionsBlock overview={overview} />
-      <SessionsBlock />
+      <div className="sets-slot" data-hidden={!show('profile')}>
+        <MyProfileBlock overview={overview} />
+        <MyCompaniesBlock overview={overview} />
+        <TenantBlock overview={overview} />
+      </div>
+      <div className="sets-slot" data-hidden={!show('rules')}>
+        <NumberingBlock overview={overview} />
+      </div>
+      <div className="sets-slot" data-hidden={!show('permissions')}>
+        <PermissionsBlock overview={overview} />
+      </div>
+      <div className="sets-slot" data-hidden={!show('sessions')}>
+        <SessionsBlock />
+      </div>
     </>
   );
 }
@@ -384,7 +581,6 @@ function MyProfileBlock({ overview }: { readonly overview: SettingsOverview }) {
       <div className="set">
         <div>
           <b>手机号</b>
-          <small>登录用手机号，只显示脱敏形式</small>
         </div>
         <SubActions>
           <span className="muted"><Mono>{me.phoneMasked}</Mono></span>
@@ -406,7 +602,7 @@ function MyProfileBlock({ overview }: { readonly overview: SettingsOverview }) {
         </div>
         {me.positions.length === 0 ? (
           // 岗位可以是空的（老员工没挂岗位），这里说清「不是没加载出来」。
-          <span className="muted">未分配岗位，权限按个人覆盖计算</span>
+          <span className="muted">未分配岗位</span>
         ) : (
           <ChipGroup>
             {me.positions.map((position) => (
@@ -440,8 +636,8 @@ function MyProfileBlock({ overview }: { readonly overview: SettingsOverview }) {
           title={step === 'phone' ? '更换手机号' : '确认更换手机号'}
           subtitle={
             step === 'phone'
-              ? '向新手机号发送 6 位验证码；同号 60 秒一条、24 小时最多 10 条。'
-              : '输入新手机号收到的 6 位验证码；确认后本人全部登录会话会被吊销。'
+              ? '验证码将发送到新手机号。'
+              : '确认后全部登录会话将被吊销。'
           }
           fields={
             step === 'phone'
@@ -499,7 +695,7 @@ function MyCompaniesBlock({ overview }: { readonly overview: SettingsOverview })
   const { companies } = overview;
   return (
     <Card>
-      <CardHeader title="我的公司" hint="当前公司来自登录时选择的那家" />
+      <CardHeader title="我的公司" />
       {companies.map((company, index) => (
         // 当前公司取第一个：后端按「登录时选的那家」排在首位。这里只做展示，
         // 切换器在顶栏（#300 已做）—— 两处都能切会让人以为有两个开关。
@@ -601,12 +797,6 @@ function PermissionsBlock({ overview }: { readonly overview: SettingsOverview })
     <Card>
       <CardHeader title="我的权限" />
       <Table columns={PERMISSION_COLUMNS} rows={rows} rowKey={(row) => row.domain} />
-      <div className="card-b">
-        <p className="muted">
-          这里只显示你当前生效的权限，含岗位并集、个人覆盖与令牌收窄的结果。
-          改权限在「权限设置」页。
-        </p>
-      </div>
     </Card>
   );
 }

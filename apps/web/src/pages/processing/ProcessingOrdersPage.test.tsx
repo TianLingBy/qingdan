@@ -187,7 +187,7 @@ describe('加工单 B 页面', () => {
     );
 
     expect(html).toContain(MASKED_AMOUNT);
-    expect(html).toContain('当前身份无「看价」权限');
+    expect(html).toContain('当前账号无看价权限');
     expect(html).not.toContain('¥');
   });
 
@@ -309,13 +309,13 @@ describe('加工单开单前校验', () => {
     const negative = { ...validFee, amount: '-200' };
     expect(
       validateDraft(PROCESSOR_ID, PRODUCT_ID, [validMaterial], [negative], '', ''),
-    ).toContain('第 1 行费用：金额必须是非负数字（D39：B 单加工费 / 运杂费不可为负）');
+    ).toContain('第 1 行费用：金额必须是非负数字');
   });
 
   it('归属单只收 E / N 单号（D18 / D35）', () => {
     expect(
       validateDraft(PROCESSOR_ID, PRODUCT_ID, [validMaterial], [validFee], '', 'A-0001-20261105-0001'),
-    ).toContain('归属单只收 E / N 单号，格式如 E-0001-20261105-0001（D16 / D35）');
+    ).toContain('归属单只收 E / N 单号，格式如 E-0001-20261105-0001');
     expect(
       validateDraft(PROCESSOR_ID, PRODUCT_ID, [validMaterial], [validFee], '', 'E-0001-20261105-0001'),
     ).toHaveLength(0);
@@ -341,7 +341,7 @@ describe('加工单开单前校验', () => {
     expect(feeAmountOf({ ...incomplete, amount: '' })).toBe('1500');
     expect(
       validateDraft(PROCESSOR_ID, PRODUCT_ID, [validMaterial], [incomplete], '', ''),
-    ).toContain('第 1 行费用：金额必须是非负数字（D39：B 单加工费 / 运杂费不可为负）');
+    ).toContain('第 1 行费用：金额必须是非负数字');
     expect(
       validateDraft(
         PROCESSOR_ID,

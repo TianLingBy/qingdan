@@ -2,6 +2,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { LoginFieldShell, LoginFormShell } from '../../components/LoginFormPrimitives';
+import { LoginInteractiveStage } from '../../components/LoginInteractiveStage';
+import type { MeteorBackdropTone } from '../../components/MeteorBackdrop';
 import { Icon } from '../../components/icons/Icon';
 import { DEFAULT_ROUTE_PATH } from '../../router/routes';
 import {
@@ -56,25 +58,38 @@ export function LoginErrorAlert({ error }: { error: LoginErrorView }) {
   );
 }
 
-/** 版式壳：左侧品牌区（≤ 900px 隐藏，见 app-v30.css §5）+ 右侧表单区。 */
-export function LoginBrandShell({ children }: { children: ReactNode }) {
+/** 版式壳：开放式品牌区 + 悬浮表单卡，统一衬在全屏流星雨交互背景之上。 */
+export function LoginBrandShell({
+  children,
+  tone = 'neutral',
+}: {
+  children: ReactNode;
+  readonly tone?: MeteorBackdropTone;
+}) {
   return (
-    <div className="lg-wrap">
-      <aside className="lg-brand">
-        <div className="lg-mark">轻</div>
-        <h1 className="lg-slogan">
-          每一笔内部交易
-          <br />都<em>算得清</em>成本
-        </h1>
-        <p className="lg-sub">
-          <span>采购 加工 销售 调拨 结算</span>
-          <span>一套账本 口径统一 权限分明 数据透明</span>
-        </p>
-        <div className="lg-foot">QINGDAN · INTERNAL LEDGER</div>
-      </aside>
+    <LoginInteractiveStage tone={tone}>
+      <div className="lg-wrap">
+        <aside className="lg-brand">
+          <div className="lg-brand-top">
+            <div className="lg-mark">轻</div>
+            <div className="lg-brand-meta">
+              <span className="lg-brand-name">轻单</span>
+              <span className="lg-brand-tag">内部账本</span>
+            </div>
+          </div>
+          <h1 className="lg-slogan">
+            每一笔内部交易
+            <br />都<em>算得清</em>成本
+          </h1>
+          <p className="lg-brand-desc">面向多公司协作的轻量进销存与内部结算工作台。</p>
+          <div className="lg-foot">QINGDAN · INTERNAL LEDGER</div>
+        </aside>
 
-      <main className="lg-formpane">{children}</main>
-    </div>
+        <main className="lg-formpane" data-lg-card>
+          {children}
+        </main>
+      </div>
+    </LoginInteractiveStage>
   );
 }
 
@@ -86,39 +101,44 @@ export function LoginBrandShell({ children }: { children: ReactNode }) {
  */
 export function LoginNoCompany({ onBack }: { onBack?: () => void }) {
   return (
-    <div className="ent-wrap">
-      <aside className="ent-brand">
-        <div className="lg-mark">轻</div>
-        <h1 className="lg-slogan">
-          这个手机号
-          <br />还<em>没有公司</em>
-        </h1>
-        <p className="lg-sub">
-          <span>加入企业由管理员在员工页建号</span>
-          <span>建号后，用同一手机号登录即可进入公司账本</span>
-        </p>
-        <div className="lg-foot">QINGDAN · NO COMPANY YET</div>
-      </aside>
-
-      <main className="ent-pane">
-        <div className="ent-card" data-state="empty">
-          <div className="st-block st-empty">
-            <div className="st-ico">
-              <Icon name="shield" size={96} />
-            </div>
-            <div className="st-title">还没有加入任何企业</div>
-            <p className="st-desc">
-              当前手机号还没有加入任何企业，请联系管理员开通；开通后用同一手机号重新登录即可。
-            </p>
-            <div className="st-actions">
-              <button type="button" className="btn btn-primary" onClick={onBack}>
-                返回登录
-              </button>
+    <LoginInteractiveStage tone="neutral">
+      <div className="ent-wrap">
+        <aside className="ent-brand">
+          <div className="lg-brand-top">
+            <div className="lg-mark">轻</div>
+            <div className="lg-brand-meta">
+              <span className="lg-brand-name">轻单</span>
+              <span className="lg-brand-tag">等待入企</span>
             </div>
           </div>
-        </div>
-      </main>
-    </div>
+          <h1 className="lg-slogan">
+            这个手机号
+            <br />还<em>没有公司</em>
+          </h1>
+          <p className="lg-brand-desc">管理员在员工页开通所属公司后，重新登录即可进入。</p>
+          <div className="lg-foot">QINGDAN · NO COMPANY YET</div>
+        </aside>
+
+        <main className="ent-pane" data-lg-card>
+          <div className="ent-card" data-state="empty">
+            <div className="st-block st-empty">
+              <div className="st-ico">
+                <Icon name="shield" size={96} />
+              </div>
+              <div className="st-title">还没有加入任何企业</div>
+              <p className="st-desc">
+                请联系管理员开通，开通后用同一手机号登录。
+              </p>
+              <div className="st-actions">
+                <button type="button" className="btn btn-primary" onClick={onBack}>
+                  返回登录
+                </button>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </LoginInteractiveStage>
   );
 }
 
@@ -131,9 +151,10 @@ export interface LoginFormProps {
   readonly onSucceeded?: () => void;
   /** 内测密码登录入口；开关关闭/未传入时不渲染（默认隐藏）。 */
   readonly passwordEntry?: ReactNode;
+  readonly onToneChange?: (tone: MeteorBackdropTone) => void;
 }
 
-export function LoginForm({ onLogin, onSendCode, onSucceeded, passwordEntry }: LoginFormProps) {
+export function LoginForm({ onLogin, onSendCode, onSucceeded, passwordEntry, onToneChange }: LoginFormProps) {
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
@@ -147,6 +168,11 @@ export function LoginForm({ onLogin, onSendCode, onSucceeded, passwordEntry }: L
   const busy = pending || succeeded;
   /** v3.0 三态：提交中 loading、有错 error、其余 idle（样式见 `.lg-form[data-state=…]`）。 */
   const formState = busy ? 'loading' : formError ? 'error' : 'idle';
+  const bgTone: MeteorBackdropTone = succeeded ? 'success' : formError ? 'error' : 'neutral';
+
+  useEffect(() => {
+    onToneChange?.(bgTone);
+  }, [bgTone, onToneChange]);
 
   // 倒计时每秒减一；到 0 自动停。
   useEffect(() => {
@@ -218,7 +244,7 @@ export function LoginForm({ onLogin, onSendCode, onSucceeded, passwordEntry }: L
   return (
     <form className="lg-form" id="lgForm" data-state={formState} onSubmit={handleSubmit} noValidate>
       <h2>登录轻单</h2>
-      <p className="lg-hint">手机号 + 验证码登录 · 账号由管理员统一创建</p>
+      <p className="lg-lead">使用手机号验证码登录工作台</p>
 
       {formError && <LoginErrorAlert error={formError} />}
 
@@ -288,7 +314,7 @@ export function LoginForm({ onLogin, onSendCode, onSucceeded, passwordEntry }: L
           )}
         </div>
         {sendNotice && (
-          <p className="lg-hint" role="status">
+          <p className="lg-status" role="status">
             {sendNotice}
           </p>
         )}
@@ -313,13 +339,13 @@ export function LoginForm({ onLogin, onSendCode, onSucceeded, passwordEntry }: L
       {passwordEntry}
 
       {succeeded && (
-        <p className="lg-hint" role="status">
+        <p className="lg-status" role="status">
           登录成功，正在进入工作台…
         </p>
       )}
 
-      <p className="lg-hint">
-        企业注册与入企暂未开放（一期），账号由管理员统一创建。
+      <p className="lg-hint lg-hint--foot">
+        账号由管理员统一创建。
         {/* 演示账号只在开发构建里提示：生产下后端对 000000 一律拒绝
             （login.ts 的 devCodeAccepted 带 !isProduction），把老板演示号
             印在登录页等于泄露最高权限账号。 */}
@@ -637,6 +663,7 @@ export function LoginPage() {
     readonly phone: string;
     readonly currentPassword: string;
   } | null>(null);
+  const [tone, setTone] = useState<MeteorBackdropTone>('neutral');
 
   useEffect(() => {
     let active = true;
@@ -710,7 +737,7 @@ export function LoginPage() {
   if (noCompany) return <LoginNoCompany onBack={handleBackToLogin} />;
 
   return (
-    <LoginBrandShell>
+    <LoginBrandShell tone={mode === 'sms' ? tone : 'neutral'}>
       {mode === 'password' ? (
         <LoginPasswordForm
           onLogin={handlePasswordLogin}
@@ -737,6 +764,7 @@ export function LoginPage() {
           onLogin={handleLogin}
           onSendCode={handleSendCode}
           onSucceeded={handleSucceeded}
+          onToneChange={setTone}
           passwordEntry={
             <PasswordLoginEntry
               enabled={passwordEnabled}

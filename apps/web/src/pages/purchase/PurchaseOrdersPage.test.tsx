@@ -248,7 +248,7 @@ describe('采购单 A 页面', () => {
     );
 
     expect(html).toContain(MASKED_AMOUNT);
-    expect(html).toContain('当前身份无「看价」权限');
+    expect(html).toContain('当前账号无看价权限');
     // 关键断言：遮罩页面里不能出现任何已格式化的金额
     expect(html).not.toContain('¥');
     expect(html).not.toContain('¥0.00');
@@ -269,7 +269,7 @@ describe('采购单 A 页面', () => {
   it('空列表给出明确空态与下一步（文案取自稿子 EMPTY[\'purchase-orders\']）', () => {
     const html = renderPage(seedClient({ me: ME_WITH_PRICE, orders: [] }));
     expect(html).toContain('还没有采购单');
-    expect(html).toContain('到货确认时自动建批次并锁价');
+    expect(html).not.toContain('到货确认时自动建批次并锁价');
     // 空态的主行动照稿子 `emptyAction()`：`btn pri` + 「新建采购单」
     expect(html).toMatch(/class="btn pri"[\s\S]*?新建采购单/);
   });

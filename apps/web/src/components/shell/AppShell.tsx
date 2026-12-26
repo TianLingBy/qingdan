@@ -94,7 +94,6 @@ export function AccountMenu({
         >
           <div>
             <b>设置中心</b>
-            <small>主题、资料与登录设备</small>
           </div>
         </button>
       ) : null}

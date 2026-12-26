@@ -71,9 +71,7 @@ export function ProcessingShipDialog({
         <div className="sheet-h">
           <div>
             <h2>发货 · {orderNo}</h2>
-            <small>
-              投入量 {formatQty(inputQty)} · 发货后状态变「在途」，到货确认后才算完成。
-            </small>
+            <small>投入量 {formatQty(inputQty)}</small>
           </div>
           <button type="button" onClick={onClose} disabled={busy} className="sheet-close">
             关闭
@@ -81,10 +79,6 @@ export function ProcessingShipDialog({
         </div>
 
         <div className="sheet-b form-stack">
-          <p className="alert alert-info alert-sm">
-            一段物流一个分段：<b>料</b>是材料在去加工厂路上（去哪就是本单的加工厂，不用选）；
-            <b>成品</b>是货往仓或客户走。成品段要在发货时承诺损耗量，因为验收口径跟着成品一起走。
-          </p>
 
           <div className="fm">
             <label>

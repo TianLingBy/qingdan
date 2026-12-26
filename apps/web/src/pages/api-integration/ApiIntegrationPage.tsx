@@ -52,8 +52,6 @@ import { DOMAIN_WORDS } from '../employees/domain-words';
  *   服务端还会再判一次，超范围直接拒绝创建。
  */
 
-const PAGE_SUBTITLE = '外部系统接入与密钥管理。密钥只在创建时完整显示一次；吊销立即生效，不可恢复。';
-
 /** 状态片（稿子 `PG['api-integration'].tools`）：全部 / 生效中 / 已吊销，顺序逐字。 */
 const CHIP_SPECS: readonly ListChipSpec[] = [
   { key: 'all', label: '全部' },
@@ -294,7 +292,7 @@ export function ApiIntegrationPage() {
     if (!canDelete) return;
     if (armedId !== token.id) {
       setArmedId(token.id);
-      setNotice(`再点一次「确认吊销」：请求立刻生效、不可恢复（DELETE /api-tokens/${token.id}）。`);
+      setNotice('再点一次「确认吊销」：立即生效，不可恢复。');
       return;
     }
     setNotice(null);
@@ -383,7 +381,6 @@ export function ApiIntegrationPage() {
 
       <ListPage<ApiToken>
         title="API 与集成"
-        subtitle={PAGE_SUBTITLE}
         actions={[{ label: '新建密钥', variant: 'pri', icon: 'plus', need: 'api_integration.create', onClick: openForm }]}
         allows={(key) => allows(scope, 'api_integration', key.split('.').pop() as ScopeAction)}
         search={{
@@ -409,14 +406,9 @@ export function ApiIntegrationPage() {
             {hasFilter && hasMore ? (
               <span className="note">
                 <Icon name="search" />
-                {`搜索范围：已加载的 ${tokens.length} 枚（还有更早的未加载）`}
+                {`搜索范围：已加载 ${tokens.length} 枚`}
               </span>
-            ) : (
-              <span className="note">
-                <Icon name="shield" />
-                密钥仅创建时显示一次，之后只能吊销重发
-              </span>
-            )}
+            ) : null}
             {hasMore ? (
               <Button
                 variant="sm"
@@ -443,7 +435,6 @@ export function ApiIntegrationPage() {
               <ListEmpty
                 icon="filter"
                 title={`已加载的 ${tokens.length} 枚里没有符合条件的密钥`}
-                hint="密钥是游标分页，每次只取 100 枚；更早的还没加载，目标可能在里面。"
                 action={
                   <>
                     <Button variant="pri" onClick={loadMore} disabled={loadingMore}>
@@ -464,7 +455,6 @@ export function ApiIntegrationPage() {
               <ListEmpty
                 icon="filter"
                 title="没有符合条件的记录"
-                hint={`已加载全部 ${tokens.length} 枚，其中没有${keyword.trim() ? `匹配「${keyword.trim()}」` : '符合当前状态筛选'}的密钥。`}
                 action={
                   <Button
                     onClick={() => {
@@ -478,10 +468,7 @@ export function ApiIntegrationPage() {
               />
             )
           ) : (
-            <ListEmpty
-              title="还没有密钥"
-              hint="新建一枚密钥用于外部系统对接；密钥只在创建时显示一次。"
-            />
+            <ListEmpty title="还没有密钥" />
           )
         }
         error={
@@ -489,37 +476,26 @@ export function ApiIntegrationPage() {
             title="密钥列表加载失败"
             message={
               listQuery.error instanceof ApiError && listQuery.error.status === 403
-                ? '查看密钥列表需要 api_integration.read 权限（敏感读），请联系老板开通。'
+                ? '查看密钥列表需要 api_integration.read 权限，请联系老板开通。'
                 : '网络波动或服务暂不可用，已保留你的筛选条件。'
             }
             onRetry={() => void listQuery.refetch()}
           />
         }
         footerLeft={
-          // 一整串插值：稿子 `tableCard()` 的页脚是单文本节点「共 N 条 · 共 M 枚 · 吊销后不可恢复」
-          // （`design/v3.0/index.html:1836`）；枚 = 密钥数。还有未加载的批时必须说清
-          // 「这是已加载范围内的条数」，否则「共 3 条」会被读成全量。
           `共 ${matched.length} 条${
-            hasMore ? `（已加载 ${tokens.length} 枚，还有更早的未加载）` : ''
-          } · 共 ${tokens.length} 枚 · 吊销后不可恢复`
+            hasMore ? `（已加载 ${tokens.length} 枚）` : ''
+          }`
         }
       />
 
-      {/*
-        接口契约真源与哈希口径：稿子这一页没有这块，但「密钥到底能调哪些接口」只有
-        openapi.json 说得清，删了等于让人去翻代码。登记为有意差异。
-      */}
-      <p className="note">
-        明文密钥只在创建时显示一次，服务端只存 SHA-256；授权范围不能超出你自己的权限（服务端强制）。
-        接口契约真源：<span className="mono">GET /api/v1/openapi.json</span>（公开只读）。
-      </p>
 
       {form.open ? (
         <>
           <div className="mask on" aria-hidden="true" onClick={() => setForm(EMPTY_FORM)} />
           <FormModal
             title="新建 API Token"
-            subtitle="POST /api-tokens 创建；token 只在创建后显示一次，请立即复制保存。"
+            subtitle="token 创建后只显示一次，请立即保存。"
             fields={[
               {
                 key: 'name',
@@ -546,7 +522,7 @@ export function ApiIntegrationPage() {
             ]}
             extra={
               <div className="fm-field">
-                <span>授权范围（勾上 = 继承你在该域的全部动作；不勾则该域无权限）</span>
+                <span>授权范围</span>
                 <ChipGroup>
                   {grantableDomains.map((domain) => (
                     <Chip
@@ -580,7 +556,7 @@ export function ApiIntegrationPage() {
           <div className="mask on" aria-hidden="true" onClick={() => setCreated(null)} />
           <Modal
             title="Token 已创建"
-            subtitle={`「${created.name}」的 token 如下，只显示这一次（后端创建接口只返回一次）。`}
+            subtitle={`「${created.name}」的 token 只显示这一次，请立即复制保存。`}
             actions={
               // 稿子 `showOnce()` 里「我已保存」是次按钮：主按钮留给上面那颗「复制」。
               <Button onClick={() => setCreated(null)}>我已保存</Button>
@@ -602,7 +578,7 @@ export function ApiIntegrationPage() {
               </div>
               <div className="once-warn">
                 <Icon name="warn" />
-                {'关闭后不可再次查看；丢了只能 DELETE /api-tokens/{id} 撤销后新建一枚。'}
+                {'关闭后不可再次查看。'}
               </div>
             </div>
           </Modal>

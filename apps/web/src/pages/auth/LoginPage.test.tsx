@@ -17,10 +17,12 @@ describe('登录页版式（v3.0）', () => {
     expect(html).toContain('QINGDAN · INTERNAL LEDGER');
     expect(html).toContain('每一笔内部交易');
     expect(html).toContain('表单占位');
-    // v3.0 版式：左品牌右表单，品牌区在窄屏由 app-v30.css 的 @media 隐藏（≤ 900px）
+    // v3.0 版式：开放式品牌区 + 悬浮表单卡，默认挂可见流星雨交互背景
     expect(html).toContain('lg-wrap');
     expect(html).toContain('lg-brand');
     expect(html).toContain('lg-formpane');
+    expect(html).toContain('lg-interactive-stage');
+    expect(html).toContain('class="meteor-bg on"');
   });
 
   it('表单字段、可访问性与演示账号提示齐全', () => {

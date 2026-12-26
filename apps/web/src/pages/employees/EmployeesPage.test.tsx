@@ -179,7 +179,7 @@ describe('员工页：列表骨架', () => {
     const html = render({ scope: READ, employees: [] });
 
     expect(html).toContain('还没有员工');
-    expect(html).toContain('员工建档后按岗位分配权限，停用即断权。');
+    expect(html).not.toContain('员工建档后按岗位分配权限');
   });
 
   it('首屏未取数：data-state=loading 且不含数据行（#396）', () => {

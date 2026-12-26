@@ -255,10 +255,6 @@ export function BatchCostAdjustments({
       <div className="cost-head">
         <div>
           <h3 className="cost-title">成本更正</h3>
-          <p className="cost-desc">
-            只改批次成本、不改数量。档位由服务端按下游引用自动判定：T1 直接生效，T2
-            待审批，T3 已结算锁定。
-          </p>
         </div>
         <button
           type="button"
@@ -358,7 +354,7 @@ export function BatchCostAdjustments({
               onRetry={() => void list.refetch()}
             />
           )}
-          empty={<ListEmpty title="暂无成本更正记录。只有确实需要修正批次锁价时才发起。" />}
+          empty={<ListEmpty title="暂无成本更正记录" />}
           filled={(
           <table className="cost-table">
             <thead>
@@ -439,9 +435,7 @@ export function BatchCostAdjustments({
                       </div>
                     ) : (
                       <span className="cost-muted">
-                        {item.status === 'pending_approval'
-                          ? '需 inventory_qty.approve'
-                          : '已处理'}
+                        {item.status === 'pending_approval' ? '待审批' : '已处理'}
                       </span>
                     )}
                   </td>
@@ -457,7 +451,7 @@ export function BatchCostAdjustments({
         <div className="cost-reject">
           <p className="cost-title">驳回成本更正</p>
           <p className="cost-desc">
-            原更正原因：{rejectingItem.reason}。驳回不会改变批次锁定成本。
+            原更正原因：{rejectingItem.reason}
           </p>
           <div className="cost-reject-row">
             <label className="cost-field cost-reject-field">

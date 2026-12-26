@@ -656,7 +656,7 @@ try {
   await limitedPage.goto(`${base}/purchase-orders`, { waitUntil: 'networkidle' });
   await limitedPage.getByText(ORDER.orderNo).first().waitFor({ timeout: 10000 });
   const text = (await limitedPage.locator('body').textContent()) ?? '';
-  check('no-view-price-note', text.includes('当前身份无「看价」权限'));
+  check('no-view-price-note', text.includes('当前账号无看价权限，金额已隐藏'));
   check('no-view-price-masked-no-yuan', !text.includes('4,400') && !text.includes('4,300'));
   const createButton = limitedPage.getByRole('button', { name: '新建采购单' }).first();
   check('no-create-button-disabled', await createButton.isDisabled());

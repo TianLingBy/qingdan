@@ -926,7 +926,6 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       */}
       <PageHeader
         title="轻单客户账号"
-        subtitle="这里列出使用轻单的客户及其员工，不是客户的往来单位。"
         actions={
           <>
             <a className="link" href={DEVELOPER_BUSINESS_PAGE_PATH}>
@@ -1055,8 +1054,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                       <TenantStatus status={selected.status} />
                     </span>
                   }
-                  hint="手机号仅显示前 3 位和后 4 位"
-                />
+                      />
                 {notice !== null && (
                   <div className="dev-cust__section">
                     <Alert kind="ok">{notice}</Alert>
@@ -1519,7 +1517,6 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       {tenantDraft !== null && canCreateTenant && (
         <Modal
           title="新开客户"
-          subtitle="将一并创建客户、首家公司与首位主账号；任一步失败都不会留下半套数据。"
           onClose={createTenantMutation.isPending ? undefined : () => setTenantDraft(null)}
         >
           <TenantCreateFormFields

@@ -38,7 +38,6 @@ import {
   validateStocktakeRejectReason,
 } from './reversals-api';
 import {
-  BasisNote,
   ErrorBar,
   ErrorList,
   FIELD_CLASS,
@@ -315,13 +314,6 @@ export function StocktakesPanel({
 
   return (
     <div className="panel-stack">
-      <BasisNote>
-        盘点是仓库里<b>唯一能直接改批次数量</b>
-        的单据：审批通过后调整入库量并追加一条冲正流水， 历史行不改不删（D47 /
-        D67）。状态是审批流三态（待审批 / 已批准 / 已驳回）， 不是单据的「进行中
-        / 已完成 / 已取消」。盘盈走 create、盘亏走 delete（D71）。
-      </BasisNote>
-
       <Toolbar>
         {companyIds.length > 1 ? (
           <select
@@ -373,24 +365,15 @@ export function StocktakesPanel({
         </button>
       </Toolbar>
 
-      <p className="detail-why">
-        当前筛选：公司 {companyId ? idLabel(companyId) : '全部可见公司'} ·{' '}
-        {status || '全部状态'} · 单号 {keyword.trim() || '全部'}
-      </p>
-
       {formOpen ? (
         <section className="form-card">
           <div className="form-head">
             <h2>发起盘点单</h2>
-            <span className="detail-why">
-              一张盘点单对应一个批次；差异量由服务端算，前端只填账面量与实盘量
-            </span>
           </div>
 
           <div className="fm c3">
             <Field
               label="商品筛选（可选）"
-              hint="按公司 / 商品 / 关键字筛选批次，支持翻页"
             >
               <CandidateControls
                 keyword={products.keyword}
@@ -426,7 +409,6 @@ export function StocktakesPanel({
             </Field>
             <Field
               label="盘点批次"
-              hint="选批次后自动带出可用量作为账面量，可改"
             >
               <CandidateControls
                 keyword={batches.keyword}
@@ -464,7 +446,7 @@ export function StocktakesPanel({
                 ) : null}
               </select>
             </Field>
-            <Field label="账面量" hint="系统账上的数量">
+            <Field label="账面量">
               <input
                 value={bookQty}
                 onChange={(event) => setBookQty(event.target.value)}
@@ -472,7 +454,7 @@ export function StocktakesPanel({
                 className={FIELD_CLASS}
               />
             </Field>
-            <Field label="实盘量" hint="实际点出来的数量">
+            <Field label="实盘量">
               <input
                 value={actualQty}
                 onChange={(event) => setActualQty(event.target.value)}
@@ -502,7 +484,7 @@ export function StocktakesPanel({
               {direction === 'increase'
                 ? '需要 stocktake.create 权限'
                 : direction === 'decrease'
-                  ? '需要 stocktake.delete 权限（仅删减，D71）'
+                  ? '需要 stocktake.delete 权限'
                   : '实盘量与账面量相同'}
             </span>
           </div>
@@ -566,11 +548,10 @@ export function StocktakesPanel({
           </tr>
         }
         emptyText="还没有盘点单"
-        emptyHint="盘点只用于盘盈盘亏冲正；实盘量与账面量一致时不需要开单。"
         errorTitle="盘点单加载失败"
         error={list.error}
         onRetry={() => void list.refetch()}
-        summary={`共 ${items.length} 条 · 审批后批次数量才会变`}
+        summary={`共 ${items.length} 条`}
         pager={
           <BatchPager
             batch={pageIndex + 1}
@@ -776,12 +757,7 @@ export function StocktakesPanel({
               ) : null}
               {actionError ? <ErrorBar message={actionError} /> : null}
 
-              {detail.data.approvable.allowed ? (
-                <p className="detail-why">
-                  批准后会调整批次可用量并追加一条冲正流水（D47 /
-                  D67）；驳回只终止审批流，不改库存、不写流水。
-                </p>
-              ) : (
+              {detail.data.approvable.allowed ? null : (
                 <p className="alert alert-info alert-sm">
                   {approveBlockedText(detail.data.approvable.reason) ??
                     '当前状态不可审批'}

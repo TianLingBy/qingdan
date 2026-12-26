@@ -14,6 +14,7 @@ import { useCompanyLabel } from '../../lib/company-directory';
 import { formatShanghaiDateTime } from '../../lib/date';
 import { resolveListState } from '../../lib/list-state';
 import { describeWriteError } from '../../lib/write-error';
+import { Alert, Card, PageHeader, TableFooter, Toolbar } from '../../ui';
 import { authApi, authKeys } from '../auth/auth-api';
 import { dedupeApi, dedupeQueryKeys } from './dedupe-api';
 
@@ -56,10 +57,6 @@ const STATE_LABEL: Record<DedupeState, string> = {
   merged: '已合并',
 };
 
-const PAGE_DESCRIPTION =
-  '开单即建档（D100）会静默建客户 / 供应商 / 加工厂 / 商品档案，疑似同一家的对子进这条队列。' +
-  '判为不同之后这对不再提示；合并会改写全库引用且不可撤销（D103③）。';
-
 const COLUMN_COUNT = 8;
 
 /** 相似度 0–1 → 百分比两位小数。给「越高越像同一家」这句解释留位置，别让人把 0.62 当成评分。 */
@@ -93,20 +90,16 @@ function readReason(raw: string | null): { readonly reason: string } | { readonl
 /** 一侧档案摘要：名字没了说明档案已被删除（D93 物理删除），不能渲染成空白。 */
 function ArchiveSide({ archive }: { readonly archive: DedupeArchive }) {
   return (
-    <span className="inline-flex flex-col text-left">
+    <span className="dedupe-archive">
       {archive.name === null ? (
-        <span className="text-slate-400" title="这条档案已被物理删除（D93），队列行仍在">
+        <span className="muted" title="这条档案已被物理删除（D93），队列行仍在">
           档案已删除
         </span>
       ) : (
-        <span className="text-slate-900">{archive.name}</span>
+        <span>{archive.name}</span>
       )}
-      {archive.specification !== null ? (
-        <span className="text-xs text-slate-500">规格 {archive.specification}</span>
-      ) : null}
-      {archive.contactPhone !== null ? (
-        <span className="text-xs text-slate-500">{archive.contactPhone}</span>
-      ) : null}
+      {archive.specification !== null ? <small>规格 {archive.specification}</small> : null}
+      {archive.contactPhone !== null ? <small>{archive.contactPhone}</small> : null}
     </span>
   );
 }
@@ -270,22 +263,16 @@ export function DedupeConsolePage() {
   };
 
   return (
-    <section className="mx-auto max-w-7xl space-y-5">
-      <div className="p-head">
-        <div>
-          <div className="eyebrow">主数据 · 去重审核台</div>
-          <h1>主数据去重审核台</h1>
-          <p className="sub">{PAGE_DESCRIPTION}</p>
-        </div>
-      </div>
+    <section className="page-body">
+      <PageHeader title="主数据去重审核台" />
 
-      {/* 工具条（v0.13）：公司、类型、状态三个筛选都是下拉，当前选择值就是查询条件本身 */}
-      <div className="toolbar">
+      {/* 工具条：复用 @/ui 的 Toolbar + .dedupe-select 统一下拉样式 */}
+      <Toolbar>
         <select
           value={activeCompanyId}
           onChange={(event) => onCompanyChange(event.target.value)}
           aria-label="选择公司"
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+          className="dedupe-select"
         >
           {(me.data?.companyIds ?? []).map((id) => (
             <option key={id} value={id}>
@@ -298,7 +285,7 @@ export function DedupeConsolePage() {
           value={kind}
           onChange={(event) => setKind(event.target.value as '' | DedupeKind)}
           aria-label="按档案类型筛选"
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+          className="dedupe-select"
         >
           <option value="">全部类型</option>
           {(Object.keys(KIND_LABEL) as DedupeKind[]).map((item) => (
@@ -312,7 +299,7 @@ export function DedupeConsolePage() {
           value={state}
           onChange={(event) => setState(event.target.value as DedupeState)}
           aria-label="按判定状态筛选"
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+          className="dedupe-select"
         >
           {(Object.keys(STATE_LABEL) as DedupeState[]).map((item) => (
             <option key={item} value={item}>
@@ -320,34 +307,22 @@ export function DedupeConsolePage() {
             </option>
           ))}
         </select>
+      </Toolbar>
 
-        <span className="ml-auto text-sm" style={{ color: 'var(--text-3)' }}>
-          一次最多 {DEDUPE_CONSOLE_LIMIT} 条，按相似度倒序（不翻页：队列是「今天要处理掉」的活）
-        </span>
-      </div>
+      {notice ? <Alert kind="ok">{notice}</Alert> : null}
+      {actionError ? <Alert kind="bad">{actionError}</Alert> : null}
 
-      {notice ? (
-        <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
-          {notice}
-        </p>
-      ) : null}
-      {actionError ? (
-        <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700" role="alert">
-          {actionError}
-        </p>
-      ) : null}
-
-      {/* 列表四态（v0.13）：容器与 tbody 各带 data-state，三个状态行常驻，显隐交给 CSS。 */}
-      <div className="panel" data-state={listState}>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[1080px] text-left">
+      {/* 列表四态：容器与 tbody 各带 data-state，三个状态行常驻，显隐交给 CSS。 */}
+      <Card className="list-card" dataState={listState}>
+        <div className="tw">
+          <table className="dedupe-table">
             <thead>
               <tr>
                 <th>类型</th>
                 <th>档案 A</th>
                 <th>档案 B</th>
-                <th className="num" title="相似度 0–100%，越高越像同一家">
-                  相似度（越高越像）
+                <th className="num" title="相似度 0–100%">
+                  相似度
                 </th>
                 <th>命中依据</th>
                 <th>备注</th>
@@ -372,10 +347,7 @@ export function DedupeConsolePage() {
               </tr>
               <tr className="st-tr st-empty">
                 <td colSpan={COLUMN_COUNT}>
-                  <ListEmpty
-                    title="这条队列里没有要处理的疑似重复档案。"
-                    hint="开单时静默建档（D100）才会产生候选；已判为不同的对子可以在上面把状态切到「已判为不同」查看并撤销。"
-                  />
+                  <ListEmpty title="这条队列里没有要处理的疑似重复档案。" />
                 </td>
               </tr>
               {rows.map((pair) => {
@@ -440,7 +412,7 @@ export function DedupeConsolePage() {
                                 aria-label={`选择合并方向：${pair.left.name ?? '档案已删除'} 与 ${
                                   pair.right.name ?? '档案已删除'
                                 }`}
-                                className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                                className="dedupe-select dedupe-select-sm"
                               >
                                 {/* 不预置方向：先并谁后并谁决定单据挂到哪个档案，必须人来选 */}
                                 <option value="">选择合并方向…</option>
@@ -492,12 +464,9 @@ export function DedupeConsolePage() {
             </tbody>
           </table>
         </div>
-      </div>
+        <TableFooter left={`共 ${rows.length} 条`} />
+      </Card>
 
-      <p className="note">
-        只有持有某类档案 `read` 权限的人，才会在这条队列里看到那一类对子（服务端按 kind 鉴权）；
-        合并 / 判定 / 撤销判定需要该类档案的 `merge` 权限。前端置灰只是提前提示，判定一律以服务端为准。
-      </p>
     </section>
   );
 }

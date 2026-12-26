@@ -116,7 +116,7 @@ describe('利润报表页（照稿子三段：KPI / 趋势 / 月度表）', () =
     const html = renderView();
 
     expect(html).toContain('利润报表');
-    expect(html).toContain('由已结算 C 单按期间聚合，正青负红');
+    expect(html).not.toContain('由已结算 C 单按期间聚合');
     for (const label of ['近 3 个月', '近 6 个月', '本年全部']) {
       expect(html).toContain(label);
     }
@@ -167,7 +167,7 @@ describe('利润报表页（照稿子三段：KPI / 趋势 / 月度表）', () =
     const html = renderView({ canViewPrice: false });
 
     expect(html).toContain('金额已脱敏');
-    expect(html).toContain('view_price');
+    expect(html).toContain('当前账号没有看价权限');
     expect(html).not.toContain('¥');
     expect(html).not.toContain('期间毛利合计');
   });

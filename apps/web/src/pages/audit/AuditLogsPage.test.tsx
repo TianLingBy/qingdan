@@ -69,7 +69,7 @@ describe('操作日志页（v3.0 四态 / 翻页，#431）', () => {
     const html = render((client) => seedLogs(client, [], null));
     expect(html).toContain('data-state="empty"');
     expect(html).toContain('还没有操作日志');
-    expect(html).toContain('谁在什么时候从哪来、对谁做了什么、成没成，都会记在这里。');
+    expect(html).not.toContain('谁在什么时候从哪来');
   });
 
   it('有数据：data-state=filled，动作 / 来源 / 结果都画出来', () => {
@@ -87,9 +87,10 @@ describe('操作日志页（v3.0 四态 / 翻页，#431）', () => {
     expect(html).toContain('st bad');
   });
 
-  it('页脚写「共 N 条 · 只追加不修改」，与稿子 tableCard 的 foot 一致', () => {
+  it('页脚只留条数，不再挂解释性后缀', () => {
     const html = render((client) => seedLogs(client, [log()], null));
-    expect(html).toContain('共 1 条 · 只追加不修改');
+    expect(html).toContain('共 1 条');
+    expect(html).not.toContain('只追加不修改');
   });
 
   it('游标翻页：「下一批」由 nextCursor 决定可点与否', () => {
@@ -112,9 +113,10 @@ describe('操作日志页（v3.0 四态 / 翻页，#431）', () => {
     expect(partial).toContain('当前这一批');
   });
 
-  it('副说明里点明「本页会实时记录」，逐字照稿子 head', () => {
+  it('不再显示冗长副说明，页头只留标题', () => {
     const html = render((client) => seedLogs(client, [log()], null));
-    expect(html).toContain('本页会实时记录你在工作台里的操作');
+    expect(html).toContain('操作日志');
+    expect(html).not.toContain('本页会实时记录');
   });
 
   it('无 audit.read 时整块不渲染，显示无权限态', () => {

@@ -146,14 +146,14 @@ export function describeBusinessError(error: unknown): BusinessErrorView {
       return {
         kind: 'login',
         title: '需要登录开发者后台',
-        desc: '当前没有有效的开发者会话；本页不会显示任何业务数据，请重新登录开发者后台。',
+        desc: '当前没有有效的开发者会话，请重新登录开发者后台。',
       };
     }
     if (error.status === 403) {
       return {
         kind: 'forbidden',
         title: '无权查看业务数据',
-        desc: '当前开发者账号未获 developer_business.read 授权；旧数据已清空，本页不会用缓存冒充结果。',
+        desc: '当前开发者账号未获 developer_business.read 授权。',
       };
     }
     if (error.status === 404) {
@@ -835,8 +835,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
         <main className="page">
           <PageHeader
             title="开发者业务只读"
-            subtitle="先选客户，再选该客户内已授权的一家公司；只读销售单、采购单与库存批次，不含价格、金额、成本与经手人。"
-          />
+              />
 
           {authView !== null ? (
             <Card>
@@ -917,7 +916,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
                   ) : companies.length === 0 ? (
                     <EmptyState
                       title="这家客户没有已授权公司"
-                      desc="请联系平台负责人授予公司后再试；本页不会从全库枚举公司。"
+                      desc="请联系平台负责人授予公司。"
                     />
                   ) : (
                     <div className="toolbar">
@@ -947,7 +946,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
 
               {hasCompany && selection !== null && (
                 <Card>
-                  <CardHeader title="当前范围" hint="服务端已校验客户、获准公司与本次选择" />
+                  <CardHeader title="当前范围" />
                   <p>
                     客户：<b>{selection.tenantName}</b> 公司：<b>{selection.companyName}</b>
                   </p>
@@ -974,8 +973,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
                   />
                   <div className="toolbar">
                     <Seg options={TABS} value={tab} onChange={changeTab} />
-                    <span className="muted">{`每页最多 ${PAGE_SIZE} 条，数量按服务端 decimal 原样显示`}</span>
-                  </div>
+                        </div>
 
                   {listState === 'loading' ? (
                     <LoadingState />
@@ -1025,7 +1023,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
 
               {activeId !== null && (
                 <Card>
-                  <CardHeader title={`${TAB_TITLE[tab]}详情`} hint="只读；仅单号、状态、行号与允许数量" />
+                  <CardHeader title={`${TAB_TITLE[tab]}详情`} />
                   {detailState === 'loading' ? (
                     <LoadingState rows={3} />
                   ) : detailState === 'error' ? (

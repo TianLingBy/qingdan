@@ -107,7 +107,7 @@ describe('公司管理页（#144）', () => {
     expect(html).toContain('0002');
     expect(html).toContain('华南分公司');
     expect(html).toContain('共 1 家');
-    expect(html).toContain('公司码不可修改（D16）');
+    expect(html).not.toContain('公司码不可修改（D16）');
     // 稿子的 `.card.list-card` 是表头粘性 / 首末列内边距的前提，不能只剩 `.card`
     expect(html).toContain('card list-card');
   });
@@ -150,7 +150,7 @@ describe('公司管理页（#144）', () => {
       client.setQueryData(['admin', 'companies'], { items: [], nextCursor: null });
     });
     expect(html).toContain('还没有子公司');
-    expect(html).toContain('登记子公司与公司码后，数据按公司隔离（D15）。');
+    expect(html).not.toContain('登记子公司与公司码后');
   });
 
   it('首屏未取数：data-state=loading 且不含数据行（#396）', () => {
@@ -269,8 +269,7 @@ describe('操作日志页（#144）', () => {
       client.setQueryData(['admin', 'audit-logs', null], { items: [AUDIT_LOG], nextCursor: null });
     });
     expect(html).toContain('操作日志');
-    // D54②：敏感读的提示按稿子并进副说明，不再单独挂一枚徽标
-    expect(html).toContain('本页会实时记录你在工作台里的操作');
+    expect(html).not.toContain('本页会实时记录');
     expect(html).toContain('platform.company.create');
     expect(html).toContain('成功');
   });
@@ -330,8 +329,8 @@ describe('API 与集成页（#144）', () => {
     });
     expect(html).toContain('API 与集成');
     expect(html).toContain('AI 助手');
-    expect(html).toContain('接口契约真源');
-    expect(html).toContain('/api/v1/openapi.json');
-    expect(html).toContain('只存');
+    expect(html).not.toContain('接口契约真源');
+    expect(html).not.toContain('/api/v1/openapi.json');
+    expect(html).toContain('新建密钥');
   });
 });

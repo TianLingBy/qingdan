@@ -142,7 +142,7 @@ describe('轻单客户账号目录页面', () => {
   it('标题/说明与主账号 0/多：多个全列，无则“未设置主账号”', () => {
     const html = render(T1);
     expect(html).toContain('轻单客户账号');
-    expect(html).toContain('不是客户的往来单位');
+    expect(html).not.toContain('不是客户的往来单位');
     expect(html).toContain('甲老板');
     expect(html).toContain('乙老板');
     expect(html).toContain('189****1001');

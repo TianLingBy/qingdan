@@ -1827,6 +1827,20 @@ a.node,
 .co-pop{position:fixed;top:var(--top,104px);left:var(--left,16px);width:var(--w,216px);min-width:0;z-index:70}
 @media (max-width:900px){.co-pop{max-width:calc(100vw - 24px)}}
 
+/* 工作台最近动态：失败态徽标（成功态不再重复写「成功」）。 */
+.feed p b{font-weight:600;color:var(--ink)}
+.feed-fail{
+  display:inline-flex;
+  align-items:center;
+  margin-left:8px;
+  padding:1px 6px;
+  border-radius:999px;
+  font-size:11px;
+  font-weight:500;
+  color:var(--bad);
+  background:color-mix(in srgb,var(--bad) 12%,transparent);
+}
+
 /* 采购单新建/编辑弹窗：脱离文档流并模糊背景（高于侧栏与抽屉）。 */
 .mask-scroll.mask-blur{
   z-index:60;
@@ -1845,4 +1859,866 @@ a.node,
 .sheet.sheet-wide .sheet-f{
   border-top:1px solid var(--line);
   margin-top:16px;
+}
+
+/* ============================================================================
+ * 方案 C · 分页型模板布局优化（feat/web-layout-scheme-c）
+ *
+ * 背景：精简版去掉副标题与赘述小字后，原有为说明文案预留的留白显得空旷。
+ * 原则：不改 app-v30.css（逐字副本），不引入任何写死色值，全部复用 var(--*)。
+ * ============================================================================ */
+
+/* 1. 收紧页头与工具栏纵向节奏，避免无副标题页首屏大段空隙 */
+.page-body > .ph {
+  margin-bottom: 14px;
+  align-items: center;
+}
+.page-body > .ph h1 {
+  font-size: 21px;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+.page-body > .tools,
+.page-body > #dyn > .tools,
+.page-body > [data-state] > .tools {
+  margin-bottom: 10px;
+}
+
+/* 2. 顶栏搜索防折行；收紧侧栏垂直密度避免底部项被截断 */
+.top .search {
+  white-space: nowrap;
+}
+.top .search span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb .nav a,
+.sb .nav .gh {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+/* 3. 一体式列表卡：铺满剩余视口高度，页脚分页沉底，消除短表半空悬浮感 */
+.list-card {
+  display: flex;
+  flex-direction: column;
+  min-height: clamp(320px, calc(100dvh - 224px), 740px);
+}
+.list-card > .tw {
+  flex: 1 1 auto;
+}
+.list-card > .tf {
+  margin-top: auto;
+  background: var(--v30-surface-2);
+}
+
+/* 4. 方案 C · 薄型 KPI 摘要条（核心单据 / 库存页，点击可联动筛选） */
+.sc-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--v30-surface);
+  border: 1px solid var(--v30-line);
+  border-radius: var(--v30-r);
+  box-shadow: var(--sh-1);
+  margin-bottom: 12px;
+  overflow: hidden;
+}
+.sc-kpi-strip.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.sc-kpi-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 16px;
+  border: 0;
+  border-right: 1px solid var(--v30-line);
+  background: transparent;
+  color: var(--v30-ink);
+  text-align: left;
+  font: inherit;
+  position: relative;
+  min-width: 0;
+  transition: background 0.14s ease;
+}
+.sc-kpi-cell:last-child {
+  border-right: 0;
+}
+button.sc-kpi-cell {
+  cursor: pointer;
+}
+button.sc-kpi-cell:hover {
+  background: var(--v30-surface-2);
+}
+.sc-kpi-cell.is-active {
+  background: var(--a-10);
+}
+.sc-kpi-cell.is-active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+}
+.sc-kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--v30-ink-3);
+}
+.sc-kpi-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 6px;
+  background: var(--v30-ink-3);
+}
+.sc-kpi-dot.ok { background: var(--ok); }
+.sc-kpi-dot.now { background: var(--now); }
+.sc-kpi-dot.transit { background: var(--transit); }
+.sc-kpi-dot.warn { background: var(--warn); }
+.sc-kpi-dot.bad { background: var(--v30-bad); }
+.sc-kpi-val {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sc-kpi-val.ok { color: var(--ok); }
+.sc-kpi-val.now { color: var(--now); }
+.sc-kpi-val.transit { color: var(--transit); }
+.sc-kpi-val.bad { color: var(--v30-bad); }
+.sc-kpi-sub {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--v30-ink-3);
+}
+.sc-kpi-bar {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--hover);
+  overflow: hidden;
+  margin-top: 3px;
+}
+.sc-kpi-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--v30-ink);
+}
+.sc-kpi-bar > span.ok { background: var(--ok); }
+.sc-kpi-bar > span.now { background: var(--now); }
+.sc-kpi-bar > span.transit { background: var(--transit); }
+.sc-kpi-bar > span.warn { background: var(--warn); }
+.sc-kpi-bar > span.bad { background: var(--v30-bad); }
+@media (max-width: 960px) {
+  .sc-kpi-strip,
+  .sc-kpi-strip.cols-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sc-kpi-cell {
+    border-bottom: 1px solid var(--v30-line);
+  }
+}
+
+/* 5. 模板 2 · 主数据页窄表居中 & 6:4 主从分栏 */
+.md-page {
+  max-width: 1080px;
+  margin: 0 auto;
+}
+.md-page.has-detail {
+  max-width: 1280px;
+}
+.md-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.md-page.has-detail .md-split {
+  grid-template-columns: minmax(0, 1.3fr) minmax(340px, 0.9fr);
+}
+.md-page.has-detail .md-split > .card.detail {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100dvh - 88px);
+  overflow: auto;
+  margin-bottom: 0;
+}
+.md-page .list-card {
+  min-height: clamp(320px, calc(100dvh - 210px), 700px);
+}
+@media (max-width: 1080px) {
+  .md-page.has-detail .md-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .md-page.has-detail .md-split > .card.detail {
+    position: static;
+    max-height: none;
+  }
+}
+
+/* 6. 模板 4A · 设置中心（左目录导航 + 右居中 760px 卡片列） */
+.sets-page-head {
+  max-width: 964px;
+  margin: 0 auto 14px;
+  width: 100%;
+}
+.sets-split {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 760px);
+  gap: 20px;
+  justify-content: center;
+  align-items: start;
+  width: 100%;
+  margin: 0 auto;
+}
+.sets-nav {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sets-nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--v30-ink-2);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+.sets-nav-item:hover {
+  background: var(--hover);
+  color: var(--v30-ink);
+}
+.sets-nav-item.on {
+  background: var(--v30-surface);
+  border-color: var(--v30-line);
+  color: var(--v30-ink);
+  font-weight: 600;
+  box-shadow: var(--sh-1);
+}
+.sets-nav-count {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--v30-ink-3);
+}
+.sets-split .sets {
+  width: 100%;
+  max-width: 760px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sets-slot[data-hidden='true'] {
+  display: none;
+}
+@media (max-width: 900px) {
+  .sets-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sets-nav {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .sets-nav-item {
+    width: auto;
+  }
+}
+
+/* 8. 模板 4C · 业务全流程图（紧凑状态条 + 4 列辅助网格） */
+.flow-status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--v30-line);
+  border-radius: 10px;
+  background: var(--v30-surface);
+  font-size: 12.5px;
+}
+.flow-status-strip.is-ok {
+  border-color: color-mix(in srgb, var(--ok) 28%, transparent);
+  background: color-mix(in srgb, var(--ok) 7%, var(--v30-surface));
+}
+.flow-status-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  color: var(--v30-ink);
+}
+.flow-status-meta {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--v30-ink-3);
+}
+.flow-aux-card {
+  margin-bottom: 14px;
+}
+.chain.flow-aux-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px 14px;
+}
+.chain.flow-aux-grid a {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--v30-line);
+  border-radius: 10px;
+  background: var(--v30-surface-2);
+}
+.chain.flow-aux-grid a:hover {
+  background: var(--hover);
+  border-color: var(--v30-line-2);
+}
+.chain.flow-aux-grid .cnt {
+  margin-left: 0;
+  font-size: 11.5px;
+  color: var(--v30-ink-3);
+}
+@media (max-width: 1080px) {
+  .chain.flow-aux-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .chain.flow-aux-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 9. 主数据去重台风格对齐 */
+.dedupe-select {
+  height: 36px;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--v30-line);
+  border-radius: 10px;
+  background: var(--v30-surface);
+  color: var(--v30-ink);
+  font: inherit;
+  font-size: 13px;
+  outline: 0;
+  cursor: pointer;
+}
+.dedupe-select:hover,
+.dedupe-select:focus {
+  border-color: var(--v30-line-2);
+}
+.dedupe-select-sm {
+  height: 28px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.dedupe-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.dedupe-table td {
+  vertical-align: top;
+}
+.dedupe-archive {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+}
+.dedupe-archive small {
+  font-size: 11.5px;
+  color: var(--v30-ink-3);
+}
+/* ------------------------------------------------------------------ *
+ * 设置中心：界面与排版偏好（密度 / 字号 / 圆角 / 动效 / 弹窗模糊度）
+ * 全走 html[data-*] 覆盖既有变量，不修改 app-v30.css 逐字副本。
+ * ------------------------------------------------------------------ */
+html[data-density='compact']{--row:38px}
+html[data-density='compact'] .set{padding:10px 20px}
+html[data-density='standard']{--row:50px}
+html[data-density='comfortable']{--row:60px}
+html[data-density='comfortable'] .set{padding:20px 20px}
+
+html[data-font-size='sm']{--fs:13px;--fs-14:13px}
+html[data-font-size='md']{--fs:14px}
+html[data-font-size='lg']{--fs:15px;--fs-14:15px}
+
+html[data-radius='sharp']{--r:6px;--v30-r:6px}
+html[data-radius='default']{--r:12px;--v30-r:12px}
+html[data-radius='round']{--r:16px;--v30-r:16px}
+
+html[data-motion='reduced'] *,
+html[data-motion='reduced'] *::before,
+html[data-motion='reduced'] *::after{
+  animation-duration:.01ms!important;
+  animation-delay:0s!important;
+  transition-duration:.01ms!important;
+}
+
+html[data-modal-blur='off']{--modal-blur:0px}
+html[data-modal-blur='standard']{--modal-blur:6px}
+html[data-modal-blur='strong']{--modal-blur:10px}
+
+/* 外观卡底部迷你实时预览条 */
+.ui-preview{
+  padding:14px 20px 18px;
+  border-top:1px solid var(--line);
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+}
+.ui-preview-lbl{
+  font-size:12px;
+  color:var(--ink-3);
+}
+.ui-preview-box{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:10px;
+  padding:12px 14px;
+  background:var(--surface-2);
+  border:1px solid var(--line);
+  border-radius:var(--r);
+}
+.ui-preview-input{
+  height:32px;
+  padding:0 10px;
+  border-radius:var(--r);
+  border:1px solid var(--line-2);
+  background:var(--surface);
+  color:var(--ink-2);
+  font-size:12.5px;
+  min-width:140px;
+}
+.ui-preview-row{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  min-height:var(--row);
+  padding:0 14px;
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:var(--r);
+  font-size:13px;
+  color:var(--ink);
+}
+.ui-preview-row span:last-child{color:var(--ink-3);font-family:var(--mono);font-size:12px}
+
+/* ------------------------------------------------------------------ *
+ * 登录页全屏交互背景舞台（员工 /login 与开发者 /developer/login 共用）
+ *
+ * 原则：不改 app-v30.css（逐字副本），不写死任何色值，全部复用 var(--*)。
+ * - `.lg-interactive-stage` 铺满视口并强制显示其直属 `.meteor-bg`（不影响设置页星空开关）；
+ * - 开放式品牌区直接衬在流星雨之上，避免硬拼「黑块 + 白块」；
+ * - 右侧为单一悬浮磨砂表单卡，员工/入企空态/开发者三态视觉完全统一；
+ * - 点击空白背景可触发涟漪与流星反馈（由 LoginInteractiveStage 过滤卡片内点击）。
+ * ------------------------------------------------------------------ */
+.lg-interactive-stage {
+  position: relative;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(28px, 4vw, 56px) clamp(20px, 4vw, 48px);
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 80% 60% at 18% 20%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 62%),
+    radial-gradient(ellipse 70% 55% at 85% 82%, color-mix(in srgb, var(--ink) 7%, transparent), transparent 60%),
+    var(--bg);
+}
+
+/* 登录页交互舞台默认开启流星雨画布，且作用域严格限定在舞台内，不动全局 .meteor-bg 开关。 */
+.lg-interactive-stage > .meteor-bg {
+  display: block;
+  z-index: 0;
+}
+
+.lg-interactive-stage > .lg-wrap,
+.lg-interactive-stage > .ent-wrap {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 1080px;
+  min-height: 0;
+  height: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(380px, 436px);
+  gap: clamp(32px, 5vw, 84px);
+  align-items: center;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-brand,
+.lg-interactive-stage > .ent-wrap > .ent-brand {
+  position: static;
+  min-height: 0;
+  padding: 12px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-brand::before,
+.lg-interactive-stage > .ent-wrap > .ent-brand::before {
+  display: none;
+}
+
+.lg-brand-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.lg-interactive-stage .lg-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  font-size: 19px;
+  font-weight: 800;
+  box-shadow: 0 10px 26px -10px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.lg-brand-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lg-brand-name {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.lg-brand-tag {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-3);
+  line-height: 1.2;
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-brand .lg-slogan,
+.lg-interactive-stage > .ent-wrap > .ent-brand .lg-slogan {
+  margin: 34px 0 16px;
+  font-size: clamp(34px, 3.8vw, 48px);
+  font-weight: 700;
+  line-height: 1.22;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+  max-width: 15ch;
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-brand .lg-slogan em,
+.lg-interactive-stage > .ent-wrap > .ent-brand .lg-slogan em {
+  font-style: normal;
+  color: var(--accent);
+}
+
+.lg-brand-desc {
+  margin: 0;
+  max-width: none;
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-brand .lg-foot,
+.lg-interactive-stage > .ent-wrap > .ent-brand .lg-foot {
+  position: static;
+  left: auto;
+  bottom: auto;
+  margin-top: 32px;
+  font: 500 11.5px var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+}
+
+.lg-interactive-stage > .lg-wrap > .lg-formpane,
+.lg-interactive-stage > .ent-wrap > .ent-pane {
+  position: relative;
+  min-height: 0;
+  padding: 40px 36px;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--line-2) 88%, transparent);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow:
+    0 24px 60px -22px color-mix(in srgb, var(--ink) 18%, transparent),
+    0 4px 18px -6px color-mix(in srgb, var(--ink) 7%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--surface) 90%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lg-interactive-stage .lg-form,
+.lg-interactive-stage .ent-card,
+.lg-dev-form {
+  width: 100%;
+  max-width: none;
+}
+
+.lg-interactive-stage .lg-form h2,
+.lg-dev-form h2 {
+  margin: 0 0 6px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.lg-interactive-stage .lg-lead {
+  margin: 0 0 26px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+
+.lg-interactive-stage .lg-field {
+  margin-bottom: 18px;
+}
+
+.lg-interactive-stage .lg-field label,
+.lg-dev-field > label > span {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.lg-dev-field > label > span b {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.lg-interactive-stage .lg-field input,
+.lg-dev-field > label > input {
+  width: 100%;
+  height: 46px;
+  padding: 0 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg) 82%, var(--surface));
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  outline: 0;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
+.lg-interactive-stage .lg-field input:focus,
+.lg-dev-field > label > input:focus {
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.lg-interactive-stage .lg-field input.err,
+.lg-dev-field > label > input.err {
+  border-color: var(--bad);
+}
+
+.lg-interactive-stage .lg-code {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.lg-interactive-stage .lg-code button,
+.lg-dev-code-row > .btn {
+  height: 46px;
+  padding: 0 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px !important;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.18s ease, color 0.18s ease, background 0.18s ease;
+}
+
+.lg-interactive-stage .lg-code button:hover:not(:disabled),
+.lg-dev-code-row > .btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+
+.lg-interactive-stage .lg-code button:disabled,
+.lg-dev-code-row > .btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.lg-interactive-stage .lg-submit,
+.lg-dev-submit > .btn {
+  width: 100%;
+  height: 46px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 12px !important;
+  background: var(--accent);
+  color: var(--on-accent, var(--bg));
+  font-size: 14.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 12px 26px -14px color-mix(in srgb, var(--accent) 70%, transparent);
+  transition: opacity 0.18s ease, transform 0.12s ease, box-shadow 0.18s ease;
+}
+
+.lg-interactive-stage .lg-submit:hover:not(:disabled),
+.lg-dev-submit > .btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--on-accent, var(--bg));
+  opacity: 0.92;
+  box-shadow: 0 14px 30px -12px color-mix(in srgb, var(--accent) 80%, transparent);
+}
+
+.lg-interactive-stage .lg-submit:disabled,
+.lg-dev-submit > .btn:disabled {
+  opacity: 0.6;
+  box-shadow: none;
+}
+
+.lg-interactive-stage .lg-status {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ok);
+}
+
+.lg-interactive-stage .lg-hint--foot,
+.lg-interactive-stage .lg-form .lg-hint--foot {
+  margin: 22px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink-3);
+}
+
+/* 开发者登录复用同一套字段、间距与按钮层级 */
+.lg-dev-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.lg-dev-field {
+  margin-bottom: 18px;
+  min-width: 0;
+}
+
+.lg-dev-field > label {
+  display: block;
+}
+
+.lg-dev-code-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 18px;
+}
+
+.lg-dev-code-row > .lg-dev-field {
+  margin-bottom: 0;
+}
+
+.lg-dev-form .alert {
+  margin-bottom: 12px;
+}
+
+.lg-dev-submit {
+  display: block;
+}
+
+@media (max-width: 900px) {
+  .lg-interactive-stage {
+    align-items: center;
+    padding: 28px 18px 36px;
+  }
+  .lg-interactive-stage > .lg-wrap,
+  .lg-interactive-stage > .ent-wrap {
+    max-width: 440px;
+    grid-template-columns: 1fr;
+    gap: 22px;
+  }
+  .lg-interactive-stage > .lg-wrap > .lg-brand,
+  .lg-interactive-stage > .ent-wrap > .ent-brand {
+    display: flex;
+    padding: 0 4px;
+    align-items: flex-start;
+  }
+  .lg-interactive-stage > .lg-wrap > .lg-brand .lg-slogan,
+  .lg-interactive-stage > .ent-wrap > .ent-brand .lg-slogan {
+    display: none;
+  }
+  .lg-brand-desc,
+  .lg-interactive-stage > .lg-wrap > .lg-brand .lg-foot,
+  .lg-interactive-stage > .ent-wrap > .ent-brand .lg-foot {
+    display: none;
+  }
+  .lg-interactive-stage > .lg-wrap > .lg-formpane,
+  .lg-interactive-stage > .ent-wrap > .ent-pane {
+    min-height: 0;
+    padding: 30px 24px 28px;
+    border-radius: 20px;
+  }
+  .lg-interactive-stage .lg-form h2,
+  .lg-dev-form h2 {
+    font-size: 24px;
+  }
+  .lg-interactive-stage .lg-lead {
+    margin-bottom: 22px;
+  }
 }

@@ -165,15 +165,12 @@ export function FlowView({ scope, loading, error, onRetry, onOpen }: FlowViewPro
 
   return (
     <section className="page-body">
-      <PageHeader
-        title="业务全流程图"
-        subtitle="主线：一张货的流向 —— 采购 A → 加工 B → 销售 E → 结算 C；辅助是内部交易 N、冲正 R / S / I。"
-      />
+      <PageHeader title="业务全流程图" />
 
       {error ? (
         <div className="alert alert-bad alert-sm">
           <div className="alert-row">
-            <p>身份读取失败：{error}。下面的入口暂时无法判断可用性，点进去会被接口拦下。</p>
+            <p>身份读取失败：{error}</p>
             <Button variant="sm" onClick={onRetry}>
               重试
             </Button>
@@ -183,7 +180,7 @@ export function FlowView({ scope, loading, error, onRetry, onOpen }: FlowViewPro
 
       {noneOpenable ? (
         <div className="alert alert-info alert-sm">
-          当前身份没有任何单据权限，图仍然可以看（D44），但下面的入口都点不开。要录单请联系管理员调整岗位权限。
+          当前身份没有任何单据权限，入口暂不可用；请联系管理员调整岗位权限。
         </div>
       ) : null}
 
@@ -199,21 +196,19 @@ export function FlowView({ scope, loading, error, onRetry, onOpen }: FlowViewPro
         ))}
       </Card>
 
-      <p className="muted text-xs leading-relaxed">
-        批次是这条链上唯一的数量载体：可用量 = 入库量 − 已引用 − 在途 − 待执行超在途部分（D41 / D94）。
-        采购/加工完成建批、销售出库（或跳过在途的签收）、内部交易收货拆批、供应商退货完成、客户退货退款与盘点审批都会改数量，统一走同一个库存写入服务（D67 / D70）。
-      </p>
-
-      <Card>
-        <CardHeader
-          title={`链路断点（${BROKEN_LINKS.length} 处）`}
-          hint="断点不是单据，所以没有入口，也不能点"
-        />
-        {BROKEN_LINKS.length === 0 ? (
-          <p className="card-b text-sm">
-            主链已打通：A 完成生成入库批次（D5）、B 完成产出批次并结转损耗（F3）、E 完成自动生成 C 草稿。
-          </p>
-        ) : (
+      {BROKEN_LINKS.length === 0 ? (
+        <div className="flow-status-strip is-ok">
+          <span className="flow-status-main">
+            <Status kind="ok">主链已打通</Status>
+            <span>{`链路断点（${BROKEN_LINKS.length} 处）`}</span>
+          </span>
+          <span className="flow-status-meta">
+            {`主链 ${MAIN_FLOW.length} 单 · 辅助 ${SIDE_FLOW.length} 单 · 共 ${FLOW_DOCS.reduce((sum, node) => sum + node.done.length, 0)} 条接口`}
+          </span>
+        </div>
+      ) : (
+        <Card>
+          <CardHeader title={`链路断点（${BROKEN_LINKS.length} 处）`} />
           <ul className="card-b grid grid-cols-1 gap-3 sm:grid-cols-2">
             {BROKEN_LINKS.map(({ link, fromName, toName }) => (
               <li key={`${link.from}-${link.to}`} className="notice notice-warn">
@@ -224,15 +219,12 @@ export function FlowView({ scope, loading, error, onRetry, onOpen }: FlowViewPro
               </li>
             ))}
           </ul>
-        )}
-      </Card>
+        </Card>
+      )}
 
-      <Card>
-        <CardHeader
-          title="辅助与冲正"
-          hint="不接在主链上：N 走跨公司调货，R / S 只退钱，I 直接调批次数量"
-        />
-        <div className="chain">
+      <Card className="flow-aux-card">
+        <CardHeader title="辅助与冲正" />
+        <div className="chain flow-aux-grid">
           {SIDE_FLOW.map((node) => {
             const can = openable(node);
             return (
@@ -250,7 +242,6 @@ export function FlowView({ scope, loading, error, onRetry, onOpen }: FlowViewPro
                 <span className="lt">{node.code}</span>
                 <div>
                   <b>{node.name}</b>
-                  <small>{node.summary}</small>
                 </div>
                 <span className="cnt">{node.done.length} 条接口</span>
               </a>
@@ -260,7 +251,7 @@ export function FlowView({ scope, loading, error, onRetry, onOpen }: FlowViewPro
       </Card>
 
       <Card className="min-w-0">
-        <CardHeader title="落地情况" hint="图的可读版：每条链路缺什么，以这张表为准" />
+        <CardHeader title="落地情况" />
 
         <div className="tw">
           <table className="flowdoc-table">
@@ -312,16 +303,6 @@ export function FlowView({ scope, loading, error, onRetry, onOpen }: FlowViewPro
         </div>
       </Card>
 
-      <Card>
-        <CardHeader title="怎么看这张图" />
-        <ul className="card-b muted space-y-1 text-xs leading-relaxed">
-          <li>· 本期只做业务全流程图（D7），实时看板与集团看板二期；图对全部登录员工开放（D44），节点能不能点取决于你的岗位权限。</li>
-          <li>· 箭头只表示单据的业务先后，不代表系统会自动跑批；每一步都要有人开单或确认。</li>
-          <li>· 「已通」= 这张单的核心动作接口都在；「缺动作」= 核心动作还缺（见卡片上的缺口说明）。</li>
-          <li>· 灰色卡片是你没有权限进入的单据；图本身不拦人，接口会拦（D15 / D27）。</li>
-          <li>· 金额一律以接口返回为准；图上不写示例数字，避免和真实账目混淆。</li>
-        </ul>
-      </Card>
     </section>
   );
 }

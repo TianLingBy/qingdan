@@ -8,7 +8,9 @@ import {
   type DeveloperPasswordLoginInput,
   type DeveloperPasswordLoginResult,
 } from '../../api/developer-auth';
-import { Alert, Button, Card, CardHeader, Field, FormGrid, Input, PageHeader } from '../../ui';
+import { Alert, Button, Card, CardHeader, Field, FormGrid, Input } from '../../ui';
+import { LoginInteractiveStage } from '../../components/LoginInteractiveStage';
+import type { MeteorBackdropTone } from '../../components/MeteorBackdrop';
 import './CustomerDirectoryPage.css';
 
 /**
@@ -525,14 +527,32 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
     await completeLogin();
   };
 
+  const bgTone: MeteorBackdropTone = login.isSuccess
+    ? 'success'
+    : inputError || problem
+      ? 'error'
+      : 'neutral';
+
   return (
-    <div className="main">
-      <div className="scroll">
-        <main className="page">
-          <PageHeader
-            title="开发者登录"
-            subtitle="仅限平台开发者后台账号；使用独立后台会话，不会读取或使用其他登录态。"
-          />
+    <LoginInteractiveStage tone={mode === 'sms' ? bgTone : 'neutral'}>
+      <div className="lg-wrap">
+        <aside className="lg-brand">
+          <div className="lg-brand-top">
+            <div className="lg-mark">轻</div>
+            <div className="lg-brand-meta">
+              <span className="lg-brand-name">轻单</span>
+              <span className="lg-brand-tag">开发者后台</span>
+            </div>
+          </div>
+          <h1 className="lg-slogan">
+            多租户目录
+            <br />与<em>集成联调</em>入口
+          </h1>
+          <p className="lg-brand-desc">独立会话鉴权，用于管理客户目录、授权与联调诊断。</p>
+          <div className="lg-foot">QINGDAN · DEVELOPER CONSOLE</div>
+        </aside>
+
+        <main className="lg-formpane" data-lg-card>
           {mode === 'password' ? (
             <DeveloperPasswordLoginForm
               onLogin={handlePasswordLogin}
@@ -555,68 +575,73 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
               }}
             />
           ) : (
-            <Card>
-              <CardHeader
-                title="手机号验证码登录"
-                hint="验证码只通过短信下发给开发者账号绑定的手机号"
-              />
-              <div className="dev-cust__section">
-                <FormGrid>
-                  <Field label="手机号" required>
-                    <Input value={phone} onChange={setPhone} placeholder="11 位手机号" />
-                  </Field>
+            <div className="lg-dev-form">
+              <h2>开发者登录</h2>
+              <p className="lg-lead">手机号验证码登录后台控制台</p>
+
+              <div className="lg-dev-field">
+                <Field label="手机号" required>
+                  <Input value={phone} onChange={setPhone} placeholder="11 位手机号" type="tel" />
+                </Field>
+              </div>
+
+              <div className="lg-dev-code-row">
+                <div className="lg-dev-field">
                   <Field label="验证码" required>
                     <Input value={code} onChange={setCode} placeholder="6 位数字" />
                   </Field>
-                </FormGrid>
-                {inputError && <Alert kind="warn">{inputError}</Alert>}
-                {notice && <Alert kind="ok">{notice}</Alert>}
-                {problem && (
-                  <Alert kind="warn">
-                    <div>{problem.title}</div>
-                    <div className="muted">{problem.desc}</div>
-                  </Alert>
-                )}
-                <div className="dev-cust__section-h">
-                  <Button
-                    variant="sm"
-                    disabled={sendCode.isPending || !/^1[0-9]{10}$/.test(phone)}
-                    onClick={() => {
-                      if (!/^1[0-9]{10}$/.test(phone)) {
-                        setInputError('手机号必须是 11 位数字、以 1 开头');
-                        return;
-                      }
-                      setInputError(null);
-                      sendCode.mutate();
-                    }}
-                  >
-                    {sendCode.isPending ? '发送中…' : '发送验证码'}
-                  </Button>
-                  <Button
-                    variant="pri"
-                    disabled={login.isPending}
-                    onClick={() => {
-                      const message = validateDeveloperLoginInput({ phone, code });
-                      if (message !== null) {
-                        setInputError(message);
-                        return;
-                      }
-                      setInputError(null);
-                      login.mutate();
-                    }}
-                  >
-                    {login.isPending ? '登录中…' : '登录并进入客户目录'}
-                  </Button>
                 </div>
-                <DeveloperPasswordEntry
-                  enabled={passwordEnabled}
-                  onSwitch={() => setMode('password')}
-                />
+                <Button
+                  disabled={sendCode.isPending || !/^1[0-9]{10}$/.test(phone)}
+                  onClick={() => {
+                    if (!/^1[0-9]{10}$/.test(phone)) {
+                      setInputError('手机号必须是 11 位数字、以 1 开头');
+                      return;
+                    }
+                    setInputError(null);
+                    sendCode.mutate();
+                  }}
+                >
+                  {sendCode.isPending ? '发送中…' : '发送验证码'}
+                </Button>
               </div>
-            </Card>
+
+              {inputError && <Alert kind="warn">{inputError}</Alert>}
+              {notice && <Alert kind="ok">{notice}</Alert>}
+              {problem && (
+                <Alert kind="warn">
+                  <div>{problem.title}</div>
+                  <div className="muted">{problem.desc}</div>
+                </Alert>
+              )}
+
+              <div className="lg-dev-submit">
+                <Button
+                  variant="pri"
+                  disabled={login.isPending}
+                  onClick={() => {
+                    const message = validateDeveloperLoginInput({ phone, code });
+                    if (message !== null) {
+                      setInputError(message);
+                      return;
+                    }
+                    setInputError(null);
+                    login.mutate();
+                  }}
+                >
+                  {login.isPending ? '登录中…' : '登录并进入客户目录'}
+                </Button>
+              </div>
+
+              <DeveloperPasswordEntry
+                enabled={passwordEnabled}
+                onSwitch={() => setMode('password')}
+              />
+              <p className="lg-hint lg-hint--foot">仅限已授权开发者账号，使用独立 HttpOnly 会话。</p>
+            </div>
           )}
         </main>
       </div>
-    </div>
+    </LoginInteractiveStage>
   );
 }

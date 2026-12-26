@@ -25,7 +25,15 @@ const MODES: readonly ThemeMode[] = ['system', 'light', 'dark'];
 
 /** 只需要这两个字段，方便测试传一个普通对象。 */
 export interface ThemeRoot {
-  dataset: { mode?: string; accent?: string };
+  dataset: {
+    mode?: string;
+    accent?: string;
+    density?: string;
+    fontSize?: string;
+    radius?: string;
+    motion?: string;
+    modalBlur?: string;
+  };
   style: { colorScheme?: string };
 }
 
@@ -231,7 +239,150 @@ export function initTheme(options: ApplyThemeOptions = {}): ResolvedTheme {
   const env = { ...defaultEnv(), ...options.env };
   const mode = readStoredMode(env.storage);
   const resolved = applyTheme(mode, { ...options, persist: false, env });
-  // 强调色与主题一起在启动时落地，避免刷新后跳一次默认橙
+  // 强调色与排版偏好和主题一起在启动时落地，避免刷新后跳回默认样式
   applyAccent(readStoredAccent(env.storage), { ...options, persist: false, env });
+  initUiPrefs({ ...options, persist: false, env });
   return resolved;
+}
+
+/* --------------------- 界面与排版偏好（纯本机，不走后端） --------------------- */
+
+export type DensityKey = 'compact' | 'standard' | 'comfortable';
+export type FontSizeKey = 'sm' | 'md' | 'lg';
+export type RadiusKey = 'sharp' | 'default' | 'round';
+export type MotionKey = 'standard' | 'reduced';
+export type ModalBlurKey = 'off' | 'standard' | 'strong';
+
+export interface UiPrefs {
+  readonly density: DensityKey;
+  readonly fontSize: FontSizeKey;
+  readonly radius: RadiusKey;
+  readonly motion: MotionKey;
+  readonly modalBlur: ModalBlurKey;
+}
+
+export const UI_PREF_KEYS = {
+  density: 'qingdan.density',
+  fontSize: 'qingdan.fontSize',
+  radius: 'qingdan.radius',
+  motion: 'qingdan.motion',
+  modalBlur: 'qingdan.modalBlur',
+} as const;
+
+export const DEFAULT_UI_PREFS: UiPrefs = {
+  density: 'standard',
+  fontSize: 'md',
+  radius: 'default',
+  motion: 'standard',
+  modalBlur: 'standard',
+};
+
+const DENSITY_VALUES: readonly DensityKey[] = ['compact', 'standard', 'comfortable'];
+const FONT_SIZE_VALUES: readonly FontSizeKey[] = ['sm', 'md', 'lg'];
+const RADIUS_VALUES: readonly RadiusKey[] = ['sharp', 'default', 'round'];
+const MOTION_VALUES: readonly MotionKey[] = ['standard', 'reduced'];
+const MODAL_BLUR_VALUES: readonly ModalBlurKey[] = ['off', 'standard', 'strong'];
+
+function readEnumPref<T extends string>(
+  storage: ThemeStorage,
+  key: string,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  try {
+    const raw = storage.getItem(key);
+    return typeof raw === 'string' && (allowed as readonly string[]).includes(raw)
+      ? (raw as T)
+      : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writePref(storage: ThemeStorage, key: string, value: string): void {
+  try {
+    storage.setItem?.(key, value);
+  } catch {
+    /* 存不了就算了，本次会话仍然生效 */
+  }
+}
+
+function applyRootDataset(
+  root: ThemeEnv['root'],
+  attr: keyof ThemeEnv['root']['dataset'],
+  value: string,
+): void {
+  root.dataset[attr] = value;
+}
+
+export function readStoredUiPrefs(storage: ThemeStorage = defaultStorage()): UiPrefs {
+  return {
+    density: readEnumPref(storage, UI_PREF_KEYS.density, DENSITY_VALUES, DEFAULT_UI_PREFS.density),
+    fontSize: readEnumPref(storage, UI_PREF_KEYS.fontSize, FONT_SIZE_VALUES, DEFAULT_UI_PREFS.fontSize),
+    radius: readEnumPref(storage, UI_PREF_KEYS.radius, RADIUS_VALUES, DEFAULT_UI_PREFS.radius),
+    motion: readEnumPref(storage, UI_PREF_KEYS.motion, MOTION_VALUES, DEFAULT_UI_PREFS.motion),
+    modalBlur: readEnumPref(storage, UI_PREF_KEYS.modalBlur, MODAL_BLUR_VALUES, DEFAULT_UI_PREFS.modalBlur),
+  };
+}
+
+export function applyDensity(value: DensityKey, options: ApplyThemeOptions = {}): DensityKey {
+  const env = { ...defaultEnv(), ...options.env };
+  const next = (DENSITY_VALUES as readonly string[]).includes(value) ? value : DEFAULT_UI_PREFS.density;
+  applyRootDataset(env.root, 'density', next);
+  if (options.persist ?? true) writePref(env.storage, UI_PREF_KEYS.density, next);
+  return next;
+}
+
+export function applyFontSize(value: FontSizeKey, options: ApplyThemeOptions = {}): FontSizeKey {
+  const env = { ...defaultEnv(), ...options.env };
+  const next = (FONT_SIZE_VALUES as readonly string[]).includes(value) ? value : DEFAULT_UI_PREFS.fontSize;
+  applyRootDataset(env.root, 'fontSize', next);
+  if (options.persist ?? true) writePref(env.storage, UI_PREF_KEYS.fontSize, next);
+  return next;
+}
+
+export function applyRadius(value: RadiusKey, options: ApplyThemeOptions = {}): RadiusKey {
+  const env = { ...defaultEnv(), ...options.env };
+  const next = (RADIUS_VALUES as readonly string[]).includes(value) ? value : DEFAULT_UI_PREFS.radius;
+  applyRootDataset(env.root, 'radius', next);
+  if (options.persist ?? true) writePref(env.storage, UI_PREF_KEYS.radius, next);
+  return next;
+}
+
+export function applyMotion(value: MotionKey, options: ApplyThemeOptions = {}): MotionKey {
+  const env = { ...defaultEnv(), ...options.env };
+  const next = (MOTION_VALUES as readonly string[]).includes(value) ? value : DEFAULT_UI_PREFS.motion;
+  applyRootDataset(env.root, 'motion', next);
+  if (options.persist ?? true) writePref(env.storage, UI_PREF_KEYS.motion, next);
+  return next;
+}
+
+export function applyModalBlur(value: ModalBlurKey, options: ApplyThemeOptions = {}): ModalBlurKey {
+  const env = { ...defaultEnv(), ...options.env };
+  const next = (MODAL_BLUR_VALUES as readonly string[]).includes(value) ? value : DEFAULT_UI_PREFS.modalBlur;
+  applyRootDataset(env.root, 'modalBlur', next);
+  if (options.persist ?? true) writePref(env.storage, UI_PREF_KEYS.modalBlur, next);
+  return next;
+}
+
+export function applyUiPrefs(prefs: UiPrefs, options: ApplyThemeOptions = {}): UiPrefs {
+  return {
+    density: applyDensity(prefs.density, options),
+    fontSize: applyFontSize(prefs.fontSize, options),
+    radius: applyRadius(prefs.radius, options),
+    motion: applyMotion(prefs.motion, options),
+    modalBlur: applyModalBlur(prefs.modalBlur, options),
+  };
+}
+
+export function initUiPrefs(options: ApplyThemeOptions = {}): UiPrefs {
+  const env = { ...defaultEnv(), ...options.env };
+  return applyUiPrefs(readStoredUiPrefs(env.storage), { ...options, persist: false, env });
+}
+
+export function resetAllUiPreferences(options: ApplyThemeOptions = {}): UiPrefs {
+  const env = { ...defaultEnv(), ...options.env };
+  applyTheme(DEFAULT_THEME_MODE, { ...options, env });
+  applyAccent(DEFAULT_ACCENT, { ...options, env });
+  return applyUiPrefs(DEFAULT_UI_PREFS, { ...options, env });
 }
