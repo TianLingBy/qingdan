@@ -26,6 +26,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError } from '../../api/client';
+import { KpiStrip } from '../../components/KpiStrip';
 import { ListPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { PageAction, PageHeader } from '../../components/PageHeader';
@@ -1977,6 +1978,54 @@ export function SalesOrdersPage() {
           </>
         }
       />
+
+      {listState === 'filled' ? (
+        <KpiStrip
+          label="销售单摘要"
+          items={[
+            {
+              key: 'in-progress',
+              label: '进行中',
+              value: showCounts ? countOf('进行中') : rows.filter((r) => r.status === '进行中').length,
+              sub: showCounts ? '单' : '本页',
+              tone: 'now',
+              active: status === '进行中',
+              onClick: () => setStatus('进行中'),
+            },
+            {
+              key: 'shipped',
+              label: '已发货',
+              value: showCounts ? countOf('已发货') : rows.filter((r) => r.status === '已发货').length,
+              sub: showCounts ? '单' : '本页',
+              tone: 'transit',
+              active: status === '已发货',
+              onClick: () => setStatus('已发货'),
+            },
+            {
+              key: 'total',
+              label: salesSum !== null ? '单据总额' : '当前显示',
+              value:
+                salesSum !== null
+                  ? formatMoneyCompact(salesSum)
+                  : !canViewPrice
+                    ? MASKED_AMOUNT
+                    : `${total ?? rows.length} 单`,
+              sub: salesSum !== null ? `共 ${total ?? rows.length} 单` : undefined,
+              active: status === '',
+              onClick: () => setStatus(''),
+            },
+            {
+              key: 'done',
+              label: '已完成',
+              value: showCounts ? countOf('已完成') : rows.filter((r) => r.status === '已完成').length,
+              sub: showCounts ? '单' : '本页',
+              tone: 'ok',
+              active: status === '已完成',
+              onClick: () => setStatus('已完成'),
+            },
+          ]}
+        />
+      ) : null}
 
       {/*
         工具栏照稿子 `orderTools()`（`design/v3.0/index.html` L1608–1618）的顺序：

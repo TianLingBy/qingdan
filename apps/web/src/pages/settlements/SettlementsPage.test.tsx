@@ -147,6 +147,15 @@ describe('结算单 C 页面', () => {
     expect(html).not.toContain('>提成<');
   });
 
+  it('摘要先按精确小数合计待确认金额，再按列表金额格式展示', () => {
+    const html = renderPage(seedClient({ me: FULL, orders: [
+      { ...ORDER, totalSaleAmount: '100000000000.110000' },
+      { ...ORDER, id: SOURCE_ID, totalSaleAmount: '0.009999' },
+    ] }));
+    expect(html).toContain('¥100,000,000,000.11<');
+    expect(html).not.toContain('¥100,000,000,000.12<');
+  });
+
   it('对接单位与数量来自来源单：C 单自己不存客户名与数量', () => {
     const client = seedClient({ me: FULL, orders: [ORDER] });
     client.setQueryData(settlementQueryKeys.sourceDocMap('E'), new Map([

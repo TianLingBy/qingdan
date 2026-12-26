@@ -457,6 +457,10 @@ describe('库存数量页（#143）', () => {
     // 稿子 chips 带计数（`design/v3.0/index.html:1684-1687`）：`标签<b>计数</b>`。
     // 计数只挂在 chips 上；警报列本身不允许紧跟 `<b>`（下一行）。
     expect(html).toContain('全部<b>1</b>');
+    const summary = html.split('aria-label="库存摘要"')[1]?.split('<div id="dyn"')[0] ?? '';
+    expect(summary.match(/本页批次/g)).toHaveLength(4);
+    expect(summary).toContain('有占用');
+    expect(summary).not.toContain('本页可用量');
     expect(html).not.toContain('低库存预警</span><b>');
     expect(html).toContain('data-fkey="inv|low"');
     expect(html).toContain('data-fkey="inv|transit"');
@@ -662,6 +666,9 @@ describe('库存数量页（#143）', () => {
 
     expect(html).toContain('预警加载中…');
     expect(html).toContain('低库存预警（加载中…）');
+    const summary = html.split('aria-label="库存摘要"')[1]?.split('<div id="dyn"')[0] ?? '';
+    expect(summary).toMatch(/低库存预警[\s\S]*?<span>—<\/span>/);
+    expect(summary).not.toContain('需关注');
     expect(html).toContain('低库存预警<b title="预警未全部就绪，低库存计数未知">—</b>');
     expect(html).not.toContain('低库存预警<b>0</b>');
     expect(html).not.toContain('充足');

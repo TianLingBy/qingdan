@@ -3,6 +3,7 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { KpiStrip } from '../../components/KpiStrip';
 import { Icon } from '../../components/icons/Icon';
 import {
   COMPOSITION_SEGMENTS,
@@ -199,6 +200,27 @@ function InventoryPageView({
           </>
         }
       />
+
+      {state === 'filled' ? (
+        <KpiStrip
+          label="库存摘要"
+          items={QUICK_FILTERS.map(({ key, label }) => {
+            const count = filterCounts[key];
+            const totalBatches = filterCounts.all;
+            return {
+              key,
+              label,
+              value: count ?? '—',
+              sub: '本页批次',
+              tone: key === 'low' && count !== null ? (count > 0 ? 'bad' : 'ok')
+                : key === 'transit' ? 'transit' : 'default',
+              percent: count !== null && totalBatches ? (count / totalBatches) * 100 : undefined,
+              active: filter === key,
+              onClick: () => onFilterChange(key),
+            };
+          })}
+        />
+      ) : null}
 
       <div id="dyn" data-state={state}>
         <Toolbar>

@@ -1208,11 +1208,13 @@ export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
   return (
     <ListPage<MasterdataItem>
       title={copy.title}
+      className={detail ? 'md-page has-detail' : 'md-page'}
+      splitDetail={detail !== null}
       actions={[
         {
           label: `新建${copy.singular}`,
           variant: 'pri',
-          icon: 'check',
+          icon: 'plus',
           need: `${domain}.create`,
           onClick: beginCreate,
           // 无权限时不藏按钮：置灰 + title 写明缺哪个 scope（必做点 1）

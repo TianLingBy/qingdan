@@ -196,13 +196,19 @@ export function FlowView({ scope, loading, error, onRetry, onOpen }: FlowViewPro
         ))}
       </Card>
 
-      <Card>
-        <CardHeader title={`链路断点（${BROKEN_LINKS.length} 处）`} />
-        {BROKEN_LINKS.length === 0 ? (
-          <p className="card-b text-sm">
-            主链已打通。
-          </p>
-        ) : (
+      {BROKEN_LINKS.length === 0 ? (
+        <div className="flow-status-strip is-ok">
+          <span className="flow-status-main">
+            <Status kind="ok">主链已打通</Status>
+            <span>{`链路断点（${BROKEN_LINKS.length} 处）`}</span>
+          </span>
+          <span className="flow-status-meta">
+            {`主链 ${MAIN_FLOW.length} 单 · 辅助 ${SIDE_FLOW.length} 单 · 共 ${FLOW_DOCS.reduce((sum, node) => sum + node.done.length, 0)} 条接口`}
+          </span>
+        </div>
+      ) : (
+        <Card>
+          <CardHeader title={`链路断点（${BROKEN_LINKS.length} 处）`} />
           <ul className="card-b grid grid-cols-1 gap-3 sm:grid-cols-2">
             {BROKEN_LINKS.map(({ link, fromName, toName }) => (
               <li key={`${link.from}-${link.to}`} className="notice notice-warn">
@@ -213,12 +219,12 @@ export function FlowView({ scope, loading, error, onRetry, onOpen }: FlowViewPro
               </li>
             ))}
           </ul>
-        )}
-      </Card>
+        </Card>
+      )}
 
-      <Card>
+      <Card className="flow-aux-card">
         <CardHeader title="辅助与冲正" />
-        <div className="chain">
+        <div className="chain flow-aux-grid">
           {SIDE_FLOW.map((node) => {
             const can = openable(node);
             return (

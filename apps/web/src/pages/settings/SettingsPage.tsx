@@ -74,6 +74,17 @@ const THEME_OPTIONS: readonly { readonly value: string; readonly label: string }
   { value: 'dark', label: '暗色' },
 ];
 
+type SettingsSectionKey = 'all' | 'appearance' | 'profile' | 'rules' | 'permissions' | 'sessions';
+
+const SETTINGS_NAV_ITEMS: readonly { readonly key: SettingsSectionKey; readonly label: string }[] = [
+  { key: 'all', label: '全部设置' },
+  { key: 'appearance', label: '外观与数据' },
+  { key: 'profile', label: '个人与公司' },
+  { key: 'rules', label: '单号规则' },
+  { key: 'permissions', label: '我的权限' },
+  { key: 'sessions', label: '登录设备' },
+];
+
 export function SettingsPage() {
   const query = useQuery({
     queryKey: ['settings', 'overview'],
@@ -85,6 +96,7 @@ export function SettingsPage() {
   const state = query.isPending ? 'loading' : query.isError ? 'error' : 'filled';
   const [themeMode, setThemeMode] = useState<ThemeMode>(readStoredMode);
   const [accent, setAccent] = useState<AccentKey>(readStoredAccent);
+  const [section, setSection] = useState<SettingsSectionKey>('all');
 
   useEffect(() => subscribeTheme(() => setThemeMode(readStoredMode())), []);
 
@@ -96,32 +108,60 @@ export function SettingsPage() {
     setAccent(DEFAULT_ACCENT);
   };
 
+  const visible = (key: Exclude<SettingsSectionKey, 'all'>) => section === 'all' || section === key;
+
   return (
     <section className="page-body">
-      <PageHeader title="设置中心" />
+      <div className="sets-page-head">
+        <PageHeader title="设置中心" />
+      </div>
 
       <StateBlock
         state={state}
         filled={
-          <div className="sets-wrap">
+          <div className="sets-split">
+            <nav className="sets-nav" aria-label="设置目录">
+              {SETTINGS_NAV_ITEMS.map((item) => {
+                const count =
+                  item.key === 'rules' && query.data
+                    ? query.data.numbering.length
+                    : item.key === 'permissions' && query.data
+                      ? new Set(query.data.permissions.map((p) => p.domain)).size
+                      : null;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className={section === item.key ? 'sets-nav-item on' : 'sets-nav-item'}
+                    aria-current={section === item.key ? 'true' : undefined}
+                    onClick={() => setSection(item.key)}
+                  >
+                    <span>{item.label}</span>
+                    {count !== null ? <span className="sets-nav-count">{count}</span> : null}
+                  </button>
+                );
+              })}
+            </nav>
             <div className="sets">
-              <AppearanceCard
-                themeMode={themeMode}
-                accent={accent}
-                onTheme={(value) => {
-                  const mode = value as ThemeMode;
-                  setThemeMode(mode);
-                  applyTheme(mode);
-                }}
-                onAccent={(key) => {
-                  applyAccent(key);
-                  setAccent(key);
-                }}
-              />
-              {/* 「数据」跟外观一样是本机偏好，接在「外观」后面，不跟业务块混在一起
-                  （稿子的三张卡就是外观 / 列表与导航 / 数据 一组，`index.html:1844-1855`）。 */}
-              <DataCard onReset={resetAppearance} />
-              {query.data && <OverviewBlocks overview={query.data} />}
+              <div className="sets-slot" data-hidden={!visible('appearance')}>
+                <AppearanceCard
+                  themeMode={themeMode}
+                  accent={accent}
+                  onTheme={(value) => {
+                    const mode = value as ThemeMode;
+                    setThemeMode(mode);
+                    applyTheme(mode);
+                  }}
+                  onAccent={(key) => {
+                    applyAccent(key);
+                    setAccent(key);
+                  }}
+                />
+                {/* 「数据」跟外观一样是本机偏好，接在「外观」后面，不跟业务块混在一起
+                    （稿子的三张卡就是外观 / 列表与导航 / 数据 一组，`index.html:1844-1855`）。 */}
+                <DataCard onReset={resetAppearance} />
+              </div>
+              {query.data && <OverviewBlocks overview={query.data} activeSection={section} />}
             </div>
           </div>
         }
@@ -273,17 +313,29 @@ export function SettingsErrorBlock({
  */
 function OverviewBlocks({
   overview,
+  activeSection,
 }: {
   readonly overview: SettingsOverview;
+  readonly activeSection: SettingsSectionKey;
 }) {
+  const show = (key: Exclude<SettingsSectionKey, 'all'>) =>
+    activeSection === 'all' || activeSection === key;
   return (
     <>
-      <MyProfileBlock overview={overview} />
-      <MyCompaniesBlock overview={overview} />
-      <TenantBlock overview={overview} />
-      <NumberingBlock overview={overview} />
-      <PermissionsBlock overview={overview} />
-      <SessionsBlock />
+      <div className="sets-slot" data-hidden={!show('profile')}>
+        <MyProfileBlock overview={overview} />
+        <MyCompaniesBlock overview={overview} />
+        <TenantBlock overview={overview} />
+      </div>
+      <div className="sets-slot" data-hidden={!show('rules')}>
+        <NumberingBlock overview={overview} />
+      </div>
+      <div className="sets-slot" data-hidden={!show('permissions')}>
+        <PermissionsBlock overview={overview} />
+      </div>
+      <div className="sets-slot" data-hidden={!show('sessions')}>
+        <SessionsBlock />
+      </div>
     </>
   );
 }

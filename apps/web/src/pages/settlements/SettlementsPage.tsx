@@ -20,6 +20,7 @@ import type {
 } from '@qingdan/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { KpiStrip } from '../../components/KpiStrip';
 import { BatchPager } from '../../components/ListPager';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { Icon } from '../../components/icons/Icon';
@@ -28,7 +29,7 @@ import { DetailHead, DetailMetaDot, DetailTrack, DocMeta, DocPill } from '../../
 import { allows, type ScopeAction } from '../../lib/access';
 import { useOptionalActiveCompany } from '../../layouts/company-switcher';
 import { formatShanghaiDateTime } from '../../lib/date';
-import { MASKED_AMOUNT, formatMoney, formatMoneyCompact, formatQty } from '../../lib/decimal';
+import { MASKED_AMOUNT, formatMoney, formatMoneyCompact, formatQty, sumDecimal } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState, type ListState } from '../../lib/list-state';
 import { describeWriteError, recoverFromStaleVersion } from '../../lib/write-error';
@@ -656,6 +657,60 @@ export function SettlementsPage() {
         `div.tools` + `div#tbl` 两个孩子，多塞一个节点会让 `ui:dom` 的块序列整体错位。
         这一页尤其不能留在工具栏里 —— 稿子 C 页没有 `dual`，工具栏右侧本来就是空的。
       */}
+      {listState === 'filled' ? (() => {
+        const pendingRows = rows.filter((r) => r.status === '待确认');
+        const settledRows = rows.filter((r) => r.status === '已结算');
+        const pendingAmounts = pendingRows.map((r) => r.totalSaleAmount);
+        const pendingTotal = canViewPrice && pendingAmounts.every((amount) => amount !== null)
+          ? sumDecimal(pendingAmounts)
+          : null;
+        return (
+          <KpiStrip
+            label="结算单摘要"
+            items={[
+              {
+                key: 'pending',
+                label: '待确认',
+                value: showCounts ? countOf('待确认') : pendingRows.length,
+                sub: showCounts ? '笔' : '本批',
+                tone: 'bad',
+                active: status === '待确认',
+                onClick: () => {
+                  setStatus('待确认');
+                  setCursors([null]);
+                  setPageIndex(0);
+                },
+              },
+              {
+                key: 'amount',
+                label: '待确认总额',
+                value: formatMoneyCompact(pendingTotal),
+                sub: showCounts ? '全部待核销' : '本批小计',
+                active: status === '',
+                onClick: () => {
+                  setStatus('');
+                  setCursors([null]);
+                  setPageIndex(0);
+                },
+              },
+              {
+                key: 'settled',
+                label: '已结算',
+                value: showCounts ? countOf('已结算') : settledRows.length,
+                sub: showCounts ? '笔' : '本批',
+                tone: 'ok',
+                active: status === '已结算',
+                onClick: () => {
+                  setStatus('已结算');
+                  setCursors([null]);
+                  setPageIndex(0);
+                },
+              },
+            ]}
+          />
+        );
+      })() : null}
+
       {me.data && !canViewPrice ? (
         <p className="note">
           当前账号无看价权限，金额已隐藏
