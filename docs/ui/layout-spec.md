@@ -15,8 +15,8 @@
 | `--fs` | `14px` | 根字号 | `ui:dom` computed |
 | `--r` | `12px` | 卡片圆角 | `ui:dom` computed |
 | 顶栏高 | `60px` | 稿子 `.top`，实现须对齐 | `ui:dom` computed |
-| 内容区最大宽 | `1280px` | `.wrap { max-width:1280px; margin:0 auto }` | `ui:dom` computed |
-| 内容区左右内边距 | `28px` | `.wrap { padding:24px 28px 40px }` | `ui:dom` computed |
+| 内容区最大宽 | `1320px` | 稿子 `.page { max-width:1320px; margin:0 auto }`（`index.html:134`） | `ui:dom` computed |
+| 内容区左右内边距 | `32px` | 稿子 `.page { padding:32px 32px 64px }`（`≤860px` 为 `22px 16px 56px`） | `ui:dom` computed |
 | 卡片间距 | `16px` | `.kpis` / `.g2` 的 `gap` | `ui:dom` computed |
 
 ### 1.2 间距阶梯
@@ -25,11 +25,11 @@
 
 | 场景 | 值 |
 |---|---|
-| 页面内边距 | `24px 28px 40px` |
+| 页面内边距 | `32px 32px 64px`（`≤860px` 为 `22px 16px 56px`） |
 | 卡片内边距 | `16px 20px`（`card-h`）/ `20px`（`kpi`） |
 | 卡片间距 / 两栏 gap | `16px` |
-| 工具栏 gap | `8px`（按钮）/ `6px`（chips） |
-| 表格单元格 padding | `0 16px` |
+| 工具栏 gap | `10px`（`.tools`）/ `8px`（`.acts` 按钮）/ `6px`（`.chips`） |
+| 表格单元格 padding | `0 16px`（首/末列 `20px`） |
 | 页脚 padding | `12px 20px` |
 
 ### 1.3 栅格类（`ui:structure` 断言）
@@ -169,29 +169,29 @@
 
 ## 3. 对齐与尺寸（数值 + 变量名，ui:dom computed 快照）
 
-> 颜色已由 `ui:colors` 覆盖；本节只列**尺寸**。`.btn` 等类名来自 `app-v30.css`（稿子逐字副本），实现必须复用这些类，不许手写内联样式。
+> 颜色已由 `ui:colors` 覆盖；本节只列**尺寸**，逐项对照 `design/v3.0/index.html` 内联 `<style>`（行号见括号）。`.btn` 等类名来自 `app-v30.css`（稿子逐字副本），实现必须复用这些类，不许手写内联样式。稿子未定义 `--sp-*`，不虚造变量。
 
 | 元素 | 高 | padding | 圆角 | 字号 | 字重 |
 |---|---|---|---|---|---|
-| `h1`（ph 标题） | — | — | — | `26px` | `700` |
-| ph 副说明 `p` | — | — | — | `13px` | `400`，`--ink-2` |
-| `.btn` | `36px` | `0 14px` | `10px` | `13.5px` | `550` |
-| `.btn.pri` | 同上，底色 `--ink` | — | — | — | — |
-| `.btn.sm` | `28px` | `0 10px` | `8px` | `12.5px` | `550` |
-| `.chip` | `32px` | `0 12px` | `16px` | `12.5px` | `500` |
-| `.seg` | `32px` | `3px`（内） | `10px` | `12.5px` | `500` |
-| `.search` | `36px` | `0 10px 0 12px` | `10px` | `13.5px` | `400` |
-| `thead th` | `38px` | `0 16px` | — | `12px` | `600`，字距 `.04em` |
-| `tbody td` | `var(--row)=50px` | `0 16px` | — | `13.5px` | `400` |
-| `.st`（状态徽标） | `24px` | `0 10px 0 8px` | `12px` | `12px` | `600` |
-| `.card-h` | — | `16px 20px` | — | h3 `15px` | `650` |
-| `.tf`（页脚） | — | `12px 20px` | — | `12px` | `400`，`--ink-3` |
-| `.pager button` | `28px` | min-width `28px` | `8px` | `12.5px` | `500` |
-| `.modal` | — | `24px` | `16px` | `13.5px` | `400` |
-| `.fm` 字段输入框 | `38px` | `0 10px` | `8px` | `13.5px` | `400` |
-| `.lg-alert` | — | `10px 12px` | `8px` | `12.5px` | `500` |
+| `h1`（ph 标题，L141） | — | — | — | `26px` | `700`（`line-height: 1.25`，字距 `-.01em`） |
+| ph 副说明 `p`（L142） | — | — | — | `13.5px` | `400`，`--ink-2` |
+| `.btn`（L144） | `36px` | `0 14px` | `10px` | `13px` | `600` |
+| `.btn.pri`（L147） | 同上，底色 `--ink` | — | — | — | — |
+| `.btn.sm`（L151） | `28px` | `0 10px` | `8px` | `12px` | `600`（继承 `.btn`） |
+| `.chip`（L223） | `32px` | `0 12px` | `16px` | `12.5px` | `400`（`.on` 为 `600`） |
+| `.seg` / `.seg button`（L227–229） | 容器 `36px`（内按钮 `30px`） | 容器 `3px` / 按钮 `0 12px` | 容器 `10px` / 按钮 `8px` | `12.5px` | `400`（`.on` 为 `600`） |
+| `.search`（L126） | `36px` | `0 10px 0 12px` | `10px` | `13px` | `400` |
+| `thead th`（L235–236） | `42px` | `0 16px`（首/末列 `20px`） | — | `12px` | `600` |
+| `tbody td`（L234, L239–240） | `var(--row)=50px` | `0 16px`（首/末列 `20px`） | — | `13.5px` | `400` |
+| `.st`（状态徽标，L161） | `24px` | `0 10px 0 8px` | `12px` | `12px` | `600` |
+| `.card-h`（L156–157） | — | `16px 20px` | — | h3 `14px` | `650` |
+| `.tf`（页脚，L250） | — | `12px 20px` | — | `12px` | `400`，`--ink-3` |
+| `.pager button`（L451） | `28px` | `0 7px`（min-width `28px`） | `8px` | `12px` | `600`（`var(--mono)`） |
+| `.modal`（L350, L352） | — | `24px` | `16px` | 继承 `14px`（`h3` `17px`、`> p` `12.5px`） | `400` |
+| `.fm` 字段输入框（L355） | `38px` | `0 12px` | `9px` | `13.5px` | `400` |
+| `.lg-alert`（L488） | — | `12px 14px` | `10px` | `12.5px` | `400`（`line-height: 1.6`） |
 
-> `.kpi-v` 特殊：`30px / 700 / letter-spacing:-.02em / tabular-nums`（见稿子 `.kpi-v`）。
+> `.kpi-v` 特殊：`30px / 700 / letter-spacing:-.02em / line-height:1.1 / tabular-nums`（见稿子 L173 `.kpi-v`）。
 
 ---
 

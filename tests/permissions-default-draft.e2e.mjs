@@ -177,6 +177,8 @@ try {
   releaseHold();
   await refreshPromise;
   // 刷新后列表首行是岗位乙，但选中与草稿必须仍是岗位甲。
+  // 响应到达时 React 可能还未提交新排序；等待首行真正切换，再核对草稿归属。
+  await page.locator('.seg button').first().filter({ hasText: '岗位乙' }).waitFor({ timeout: 8000 });
   check('refresh-order-reordered-to-b', (await page.locator('.seg button').first().textContent())?.includes('岗位乙') === true);
   check('refresh-selected-remains-a', (await posTab(page, '岗位甲').getAttribute('class'))?.includes('on') === true && (await posTab(page, '岗位乙').getAttribute('class'))?.includes('on') !== true);
   await page.waitForFunction(() => document.querySelector('[data-cell="product|read"]')?.className.includes('yes'));
