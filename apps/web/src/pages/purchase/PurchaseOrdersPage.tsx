@@ -1535,17 +1535,81 @@ export function PurchaseOrdersPage() {
     productCatalogCompanyId !== '' &&
     productCatalogQuery.isSuccess &&
     !productCatalogQuery.isFetching;
-  const productCatalogItems = productCatalogQueryReady
-    ? (productCatalogQuery.data?.items ?? [])
-    : [];
+  const firstPageNextCursor =
+    formOpen &&
+    canReadProducts &&
+    productCatalogCompanyId !== '' &&
+    trimmedProductKeyword === '' &&
+    productCursor === null &&
+    productCatalogQueryReady
+      ? (productCatalogQuery.data?.nextCursor ?? null)
+      : null;
+  // 弹窗已移除手工翻页条，超过单页（50 条）时后台自动按游标续拉，避免第 51+ 个商品在下拉框不可选。
+  const extraProductPagesQuery = useQuery({
+    queryKey: [
+      ...purchaseQueryKeys.productCandidates(productCatalogCompanyId, {
+        keyword: '',
+        cursor: firstPageNextCursor,
+        limit: CANDIDATE_PAGE_SIZE,
+      }),
+      'auto-drain',
+    ],
+    queryFn: async () => {
+      const collected: Product[] = [];
+      const MAX_AUTO_PAGES = 20;
+      let cursor: string | null = firstPageNextCursor;
+      const seenCursors = new Set<string>();
+      for (let page = 0; page < MAX_AUTO_PAGES && cursor !== null; page += 1) {
+        if (seenCursors.has(cursor)) break;
+        seenCursors.add(cursor);
+        const res = await masterdataApi.listProducts({
+          companyId: productCatalogCompanyId,
+          cursor,
+          limit: CANDIDATE_PAGE_SIZE,
+        });
+        collected.push(...res.items);
+        cursor = res.nextCursor ?? null;
+      }
+      return collected;
+    },
+    enabled: firstPageNextCursor !== null,
+    staleTime: 30_000,
+    retry: false,
+    throwOnError: false,
+  });
+  useEffect(() => {
+    const items = extraProductPagesQuery.data;
+    if (!items || items.length === 0) return;
+    setLoadedProducts((current) => {
+      let changed = false;
+      const next = new Map(current);
+      for (const item of items) {
+        if (next.get(item.id) !== item) {
+          next.set(item.id, item);
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [extraProductPagesQuery.data]);
+  const productCatalogItems = useMemo(() => {
+    if (!productCatalogQueryReady) return [];
+    const byId = new Map<string, Product>();
+    for (const item of productCatalogQuery.data?.items ?? []) byId.set(item.id, item);
+    for (const item of extraProductPagesQuery.data ?? []) {
+      if (!byId.has(item.id)) byId.set(item.id, item);
+    }
+    return [...byId.values()];
+  }, [productCatalogQueryReady, productCatalogQuery.data, extraProductPagesQuery.data]);
   const knownProducts = useMemo(() => {
     // 独立查名缓存：用于历史/已选商品的名字与校验，不会整包倒进下拉选项。
     const map = new Map<string, Product>();
     for (const item of loadedProducts.values()) map.set(item.id, item);
     for (const item of createdProducts.values()) map.set(item.id, item);
+    for (const item of extraProductPagesQuery.data ?? []) map.set(item.id, item);
     for (const item of productCatalogQuery.data?.items ?? []) map.set(item.id, item);
     return map;
-  }, [loadedProducts, createdProducts, productCatalogQuery.data]);
+  }, [loadedProducts, createdProducts, extraProductPagesQuery.data, productCatalogQuery.data]);
   const products = useMemo(() => [...knownProducts.values()], [knownProducts]);
   const productCatalogIsLoading =
     canReadProducts &&

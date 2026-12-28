@@ -1889,6 +1889,14 @@ a.node,
   gap:12px;
   padding:14px 16px;
 }
+.line-card.line-card-error{
+  border-color:var(--v30-bad);
+  background:var(--v30-bad-10);
+}
+.form-sec.product-create{
+  padding:14px 16px;
+  background:var(--v30-surface-2);
+}
 .sheet.sheet-wide .fm.lines{
   grid-template-columns:minmax(0, 1.5fr) minmax(96px, .85fr) minmax(96px, .85fr) auto auto;
   gap:12px;
