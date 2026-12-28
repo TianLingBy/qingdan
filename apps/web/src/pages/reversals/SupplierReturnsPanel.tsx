@@ -19,7 +19,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../../api/client';
-import { useCompanyLabel } from '../../lib/company-directory';
+import { useCompanyName } from '../../lib/company-directory';
 import { formatMoney, formatQty, MASKED_AMOUNT, sumDecimal } from '../../lib/decimal';
 import {
   RETURN_STATUS_TONE,
@@ -46,7 +46,7 @@ import {
   ReturnLineBatchPicker,
   useCursorCandidates,
 } from './reversals-candidates';
-import { Toolbar } from '../../ui';
+import { Search, Toolbar } from '../../ui';
 import { BatchPager } from '../../components/ListPager';
 import {
   DetailHead,
@@ -83,7 +83,7 @@ export function SupplierReturnsPanel({
   initialDetailId = null,
 }: SupplierReturnsPanelProps) {
   const queryClient = useQueryClient();
-  const companyLabel = useCompanyLabel();
+  const companyLabel = useCompanyName();
   const [status, setStatus] = useState<'' | SupplierReturnStatus>('');
   const [keyword, setKeyword] = useState('');
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
@@ -327,12 +327,11 @@ export function SupplierReturnsPanel({
           <option value="已完成">已完成</option>
           <option value="已取消">已取消</option>
         </select>
-        <input
+        <Search
           value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
+          onChange={setKeyword}
           placeholder="搜索单号 S-0001-…"
-          aria-label="搜索单号"
-          className="search"
+          label="搜索单号"
         />
         <button
           type="button"

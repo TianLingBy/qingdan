@@ -21,7 +21,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../../api/client';
-import { useCompanyLabel } from '../../lib/company-directory';
+import { useCompanyName } from '../../lib/company-directory';
 import { formatQty } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import {
@@ -49,7 +49,7 @@ import {
   CandidateControls,
   useCursorCandidates,
 } from './reversals-candidates';
-import { Toolbar } from '../../ui';
+import { Search, Toolbar } from '../../ui';
 import { BatchPager } from '../../components/ListPager';
 import { DetailHead, DetailMetaDot, DocMeta, DocPill } from '../../components/OrderDetailUI';
 import { resolveListState } from '../../lib/list-state';
@@ -74,7 +74,7 @@ export function StocktakesPanel({
   onCompanyChange,
 }: StocktakesPanelProps) {
   const employeeLabel = useEmployeeLabel();
-  const companyLabel = useCompanyLabel();
+  const companyLabel = useCompanyName();
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<'' | StocktakeStatus>('');
   const [keyword, setKeyword] = useState('');
@@ -286,8 +286,8 @@ export function StocktakesPanel({
     if (rightMissing) {
       setClientErrors([
         direction === 'increase'
-          ? '当前身份没有盘盈权限（stocktake.create，D71）'
-          : '当前身份没有盘亏权限（stocktake.delete = 仅删减，D71）',
+          ? '当前身份没有盘盈权限（需要 stocktake.create）'
+          : '当前身份没有盘亏权限（需要 stocktake.delete）',
       ]);
       return;
     }
@@ -340,12 +340,11 @@ export function StocktakesPanel({
           <option value="已批准">已批准</option>
           <option value="已驳回">已驳回</option>
         </select>
-        <input
+        <Search
           value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
+          onChange={setKeyword}
           placeholder="搜索单号 I-0001-…"
-          aria-label="搜索单号"
-          className="search"
+          label="搜索单号"
         />
         <button
           type="button"

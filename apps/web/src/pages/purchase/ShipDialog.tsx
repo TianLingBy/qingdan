@@ -8,6 +8,8 @@
  * （`.mask-scroll` + `.sheet` 三段，表格换成 `.ln`）。
  */
 
+import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import type { Processor, PurchaseOrderDetail } from '@qingdan/contracts';
 import { formatQty } from '../../lib/decimal';
 import { TRANSIT_LABEL, type ShipDirection, type TransitTo } from './ship-flow';
@@ -41,20 +43,31 @@ export function ShipDialog({
 }: ShipDialogProps) {
   const processorLocked = processorsError !== null || processors.length === 0;
 
-  return (
-    <div className="mask-scroll">
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, onClose]);
+
+  const dialog = (
+    <div
+      className="mask-scroll mask-blur"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !busy) onClose();
+      }}
+    >
       <section
         role="dialog"
         aria-modal="true"
         aria-label={`采购发货 ${order.orderNo}`}
-        className="sheet"
+        className="sheet sheet-wide"
       >
         <div className="sheet-h">
           <div>
             <h2>发货 · {order.orderNo}</h2>
-            <small>
-              {order.supplierName} · 版本 {order.version}
-            </small>
+            <small>{order.supplierName}</small>
           </div>
           <button type="button" onClick={onClose} disabled={busy} className="sheet-close">
             关闭
@@ -155,4 +168,5 @@ export function ShipDialog({
       </section>
     </div>
   );
+  return typeof document === 'undefined' ? dialog : createPortal(dialog, document.body);
 }

@@ -5,6 +5,7 @@ import { ApiError } from '../../api/client';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { fetchEmployees } from '../../api/platform';
 import { buildEmployeeNameMap, shortIdLabel } from '../../lib/employee-directory';
+import { Alert, Button, Card, CardHeader } from '../../ui';
 import { useCompanyLabel } from '../../lib/company-directory';
 import {
   commissionRateQueryKeys,
@@ -171,79 +172,48 @@ export function CommissionRatesPanel({
   const noCompany = companyIds.length === 0;
 
   return (
-    <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
-      <header>
-        <h2 className="text-base font-semibold text-slate-900">提成比例配置</h2>
-      </header>
+    <Card className="commission-panel">
+      <CardHeader title="提成比例配置" />
+      <div className="commission-panel-body">
+        {noCompany ? (
+          <Alert kind="warn">
+            当前账号没有可用公司，无法查询或配置提成比例。
+          </Alert>
+        ) : null}
 
-      {noCompany ? (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          当前账号没有可用公司，无法查询或配置提成比例。
-        </p>
-      ) : null}
-
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="flex flex-col gap-1 text-xs text-slate-600">
-          公司
-          <select
-            value={companyId}
-            onChange={(event) => {
-              setCompanyId(event.target.value);
-              setEmployeeFilter('');
-              setFormEmployeeId('');
-              setNotice(null);
-              setPanelError(null);
-            }}
-            disabled={companyIds.length <= 1}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-50"
-          >
-            {noCompany ? <option value="">没有可用公司</option> : null}
-            {companyIds.map((id) => (
-              <option key={id} value={id}>
-                {companyLabel(id)}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="flex flex-col gap-1 text-xs text-slate-600">
-          归属人筛选
-          <select
-            value={employeeFilter}
-            onChange={(event) => setEmployeeFilter(event.target.value)}
-            disabled={employeesQuery.isError}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-50"
-          >
-            <option value="">全部归属人</option>
-            {companyEmployees.map((employee) => (
-              <option key={employee.id} value={employee.id}>
-                {employee.name}（{employee.employeeNo}）
-              </option>
-            ))}
-          </select>
-        </label>
-
-      </div>
-
-      {employeesQuery.isError ? (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          无法加载员工名册：当前身份没有 employee.read 权限。
-        </p>
-      ) : null}
-
-      {canCreate ? (
-        <div className="flex flex-wrap items-end gap-3 rounded-lg bg-slate-50 p-3">
-          <label className="flex flex-col gap-1 text-xs text-slate-600">
-            提成归属人
+        <div className="commission-row">
+          <label className="commission-field">
+            <span>公司</span>
             <select
-              value={formEmployeeId}
-              onChange={(event) => setFormEmployeeId(event.target.value)}
-              disabled={employeesQuery.isError || companyEmployees.length === 0}
-              className="min-w-56 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+              value={companyId}
+              onChange={(event) => {
+                setCompanyId(event.target.value);
+                setEmployeeFilter('');
+                setFormEmployeeId('');
+                setNotice(null);
+                setPanelError(null);
+              }}
+              disabled={companyIds.length <= 1}
+              className="commission-control"
             >
-              <option value="">
-                {companyEmployees.length === 0 ? '该公司下没有可配置的员工' : '请选择员工'}
-              </option>
+              {noCompany ? <option value="">没有可用公司</option> : null}
+              {companyIds.map((id) => (
+                <option key={id} value={id}>
+                  {companyLabel(id)}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="commission-field">
+            <span>归属人筛选</span>
+            <select
+              value={employeeFilter}
+              onChange={(event) => setEmployeeFilter(event.target.value)}
+              disabled={employeesQuery.isError}
+              className="commission-control"
+            >
+              <option value="">全部归属人</option>
               {companyEmployees.map((employee) => (
                 <option key={employee.id} value={employee.id}>
                   {employee.name}（{employee.employeeNo}）
@@ -251,118 +221,133 @@ export function CommissionRatesPanel({
               ))}
             </select>
           </label>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-600">
-            提成比例（%）
-            <span className="flex items-center gap-1">
-              <input
-                value={formPercent}
-                onChange={(event) => setFormPercent(event.target.value)}
-                inputMode="decimal"
-                placeholder="5"
-                className="w-28 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-              <span className="text-sm text-slate-500">%</span>
-            </span>
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-600">
-            生效日（含当日）
-            <input
-              type="date"
-              value={formEffectiveFrom}
-              onChange={(event) => setFormEffectiveFrom(event.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </label>
-
-          <button
-            type="button"
-            onClick={submit}
-            disabled={create.isPending || noCompany || companyEmployees.length === 0}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-          >
-            {create.isPending ? '提交中…' : '保存配置'}
-          </button>
-
         </div>
-      ) : (
-        <p className="text-xs text-slate-500">
-          需要 commission.create 权限；当前身份只能查看。
-        </p>
-      )}
 
-      {formError ? (
-        <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{formError}</p>
-      ) : null}
-      {panelError ? (
-        <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{panelError}</p>
-      ) : null}
-      {notice ? (
-        <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-          {notice}
-        </p>
-      ) : null}
+        {employeesQuery.isError ? (
+          <Alert kind="warn">
+            无法加载员工名册：当前身份没有 employee.read 权限。
+          </Alert>
+        ) : null}
 
-      <div className="overflow-x-auto rounded-lg border border-slate-200">
-        {companyId === '' ? (
-          <ListEmpty title="请先选择公司。" />
-        ) : list.isPending ? (
-          <ListLoading label="正在加载配置…" rows={2} />
-        ) : list.error ? (
-          <ListError
-            title="提成配置加载失败"
-            error={list.error}
-            message={describeCommissionRateError(list.error)}
-            onRetry={() => void list.refetch()}
-          />
-        ) : rows.length === 0 ? (
-          <ListEmpty title="该公司还没有提成配置。" />
+        {canCreate ? (
+          <div className="commission-create">
+            <label className="commission-field">
+              <span>提成归属人</span>
+              <select
+                value={formEmployeeId}
+                onChange={(event) => setFormEmployeeId(event.target.value)}
+                disabled={employeesQuery.isError || companyEmployees.length === 0}
+                className="commission-control commission-control-wide"
+              >
+                <option value="">
+                  {companyEmployees.length === 0 ? '该公司下没有可配置的员工' : '请选择员工'}
+                </option>
+                {companyEmployees.map((employee) => (
+                  <option key={employee.id} value={employee.id}>
+                    {employee.name}（{employee.employeeNo}）
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="commission-field">
+              <span>提成比例（%）</span>
+              <span className="commission-percent">
+                <input
+                  value={formPercent}
+                  onChange={(event) => setFormPercent(event.target.value)}
+                  inputMode="decimal"
+                  placeholder="5"
+                  className="commission-control commission-control-num"
+                />
+                <span className="commission-unit">%</span>
+              </span>
+            </label>
+
+            <label className="commission-field">
+              <span>生效日（含当日）</span>
+              <input
+                type="date"
+                value={formEffectiveFrom}
+                onChange={(event) => setFormEffectiveFrom(event.target.value)}
+                className="commission-control"
+              />
+            </label>
+
+            <Button
+              variant="pri"
+              onClick={submit}
+              disabled={create.isPending || noCompany || companyEmployees.length === 0}
+            >
+              {create.isPending ? '提交中…' : '保存配置'}
+            </Button>
+          </div>
         ) : (
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-left text-xs text-slate-500">
-              <tr>
-                <th className="px-3 py-2 font-medium">公司</th>
-                <th className="px-3 py-2 font-medium">提成归属人</th>
-                <th className="px-3 py-2 font-medium">提成比例</th>
-                <th className="px-3 py-2 font-medium">生效日</th>
-                <th className="px-3 py-2 font-medium">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((rate) => (
-                <tr key={rate.id} className="border-t border-slate-100">
-                  <td className="px-3 py-2 text-slate-700" title={rate.companyId}>
-                    {companyLabel(rate.companyId)}
-                  </td>
-                  <td className="px-3 py-2 text-slate-900" title={rate.employeeId}>
-                    {employeeLabel(rate.employeeId)}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-slate-900">
-                    {formatRatePercent(rate.rate)}
-                  </td>
-                  <td className="px-3 py-2 text-slate-700">{rate.effectiveFrom}</td>
-                  <td className="px-3 py-2">
-                    {canDelete ? (
-                      <button
-                        type="button"
-                        onClick={() => askRemove(rate)}
-                        disabled={remove.isPending}
-                        className="rounded border border-red-200 px-2 py-1 text-xs text-red-700 disabled:opacity-50"
-                      >
-                        删除
-                      </button>
-                    ) : (
-                      <span className="text-xs text-slate-400">无删除权限</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <p className="commission-hint">
+            需要 commission.create 权限；当前身份只能查看。
+          </p>
         )}
-      </div>
 
-    </section>
+        {formError ? <Alert kind="bad">{formError}</Alert> : null}
+        {panelError ? <Alert kind="bad">{panelError}</Alert> : null}
+        {notice ? <Alert kind="ok">{notice}</Alert> : null}
+
+        <div className="commission-table-wrap">
+          {companyId === '' ? (
+            <ListEmpty title="请先选择公司。" />
+          ) : list.isPending ? (
+            <ListLoading label="正在加载配置…" rows={2} />
+          ) : list.error ? (
+            <ListError
+              title="提成配置加载失败"
+              error={list.error}
+              message={describeCommissionRateError(list.error)}
+              onRetry={() => void list.refetch()}
+            />
+          ) : rows.length === 0 ? (
+            <ListEmpty title="该公司还没有提成配置。" />
+          ) : (
+            <table className="commission-table">
+              <thead>
+                <tr>
+                  <th>公司</th>
+                  <th>提成归属人</th>
+                  <th>提成比例</th>
+                  <th>生效日</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((rate) => (
+                  <tr key={rate.id}>
+                    <td title={rate.companyId}>{companyLabel(rate.companyId)}</td>
+                    <td className="commission-strong" title={rate.employeeId}>
+                      {employeeLabel(rate.employeeId)}
+                    </td>
+                    <td className="mono commission-strong">
+                      {formatRatePercent(rate.rate)}
+                    </td>
+                    <td>{rate.effectiveFrom}</td>
+                    <td>
+                      {canDelete ? (
+                        <Button
+                          variant="danger"
+                          onClick={() => askRemove(rate)}
+                          disabled={remove.isPending}
+                        >
+                          删除
+                        </Button>
+                      ) : (
+                        <span className="commission-hint">无删除权限</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </Card>
   );
 }

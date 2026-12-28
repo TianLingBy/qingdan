@@ -13,6 +13,8 @@
  * （`-h` 标题 / `-b` 正文 / `-f` 按钮），不引新 UI 库 —— 本仓没有 `components/` 级通用弹窗。
  */
 
+import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { formatQty } from '../../lib/decimal';
 import {
   STAGE_LABEL,
@@ -60,13 +62,26 @@ export function ProcessingShipDialog({
    */
   const finishedStage = draft.transitStage === 'finished';
 
-  return (
-    <div className="mask-scroll">
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, onClose]);
+
+  const dialog = (
+    <div
+      className="mask-scroll mask-blur"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !busy) onClose();
+      }}
+    >
       <section
         role="dialog"
         aria-modal="true"
         aria-label={`加工发货 ${orderNo}`}
-        className="sheet"
+        className="sheet sheet-wide"
       >
         <div className="sheet-h">
           <div>
@@ -198,4 +213,5 @@ export function ProcessingShipDialog({
       </section>
     </div>
   );
+  return typeof document === 'undefined' ? dialog : createPortal(dialog, document.body);
 }

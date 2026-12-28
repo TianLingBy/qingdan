@@ -2295,7 +2295,7 @@ export function PurchaseOrdersPage() {
               title={
                 !can('export')
                   ? '需要 purchase.export 权限'
-                  : '导出当前筛选下的全部单据（服务端按敏感读记审计，D54②）'
+                  : '导出当前筛选下的全部采购单（导出操作记入审计日志）'
               }
             />
             <PageAction
@@ -2353,7 +2353,7 @@ export function PurchaseOrdersPage() {
             title={
               showCounts
                 ? '状态统计：本页即全部单据'
-                : '条数未显示 —— 后端无分组计数，仅在「未按状态筛选且一页装下全部」时才画'
+                : '仅在未按状态筛选且单页显示全部时展示各状态数量'
             }
           >
             <button
@@ -2420,7 +2420,7 @@ export function PurchaseOrdersPage() {
               </div>
               <select
                 className="sel"
-                title="handlerId：经手人（本页内筛选，服务端暂无该参数）"
+                title="按经手人筛选（本页内筛选）"
                 aria-label="经手人"
                 value={handlerFilter}
                 /*

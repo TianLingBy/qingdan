@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ApiError } from '../../api/client';
+import { Button } from '../../ui';
 
 export function errorText(error: unknown, fallback = '操作失败'): string {
   if (error instanceof ApiError) {
@@ -80,26 +81,22 @@ export function Pagination({
   onNext: (cursor: string) => void;
 }) {
   return (
-    <div className="flex items-center justify-end gap-2">
-      <button
-        type="button"
+    <div className="inv-pager">
+      <Button
         disabled={pageIndex === 0}
         onClick={onPrevious}
-        className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50 disabled:opacity-40"
       >
         上一页
-      </button>
-      <span className="text-sm text-slate-500">第 {pageIndex + 1} 页</span>
-      <button
-        type="button"
+      </Button>
+      <span className="inv-pager-info">第 {pageIndex + 1} 页</span>
+      <Button
         disabled={!nextCursor}
         onClick={() => {
           if (nextCursor) onNext(nextCursor);
         }}
-        className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50 disabled:opacity-40"
       >
         下一页
-      </button>
+      </Button>
     </div>
   );
 }

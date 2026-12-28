@@ -228,7 +228,7 @@ export const SETTLEMENT_SOURCE_LABEL: Readonly<Record<SettlementSourceDocType, s
 
 /** 不可确认的原因（一期只有「已结算」一种，D19）。 */
 export const CONFIRM_BLOCK_TEXT: Readonly<Record<string, string>> = {
-  already_settled: '已结算，一期一单只结算一次（D19）',
+  already_settled: '已结算，一期一单只结算一次',
 };
 
 export function confirmBlockedText(reason: string | null): string | null {
@@ -294,5 +294,5 @@ export function commissionNote(rate: string | null, amount: string | null): stri
 export function lossNote(grossProfit: string | null, relatedLossAmount: string | null): string | null {
   if (grossProfit === null || relatedLossAmount === null) return null;
   if (Number(relatedLossAmount) === 0) return null;
-  return `净毛利已扣掉本单相关损失 ${formatQty(relatedLossAmount)}（D33 / D35）`;
+  return `净毛利已扣掉本单相关损失 ${formatQty(relatedLossAmount)}`;
 }

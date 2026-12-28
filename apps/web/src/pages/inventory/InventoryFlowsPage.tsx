@@ -583,7 +583,7 @@ export function InventoryFlowsPageView({
                 title={
                   item.key === 'all'
                     ? `显示当前批全部库存流水（本批 ${filterCounts.all} 条）`
-                    : `后端没有类型筛选参数，这里筛选当前批返回结果（本批 ${filterCounts[item.key]} 条）`
+                    : `筛选当前批流水（本批 ${filterCounts[item.key]} 条）`
                 }
                 onClick={() => onDirectionChange(item.key)}
               >

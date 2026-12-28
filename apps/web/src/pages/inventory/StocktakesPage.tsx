@@ -15,7 +15,7 @@ import {
 } from '../../components/stocktakes/StocktakesPageView';
 import { useActiveCompany } from '../../layouts/company-switcher';
 import { allows } from '../../lib/access';
-import { useCompanyLabel } from '../../lib/company-directory';
+import { useCompanyName } from '../../lib/company-directory';
 import { formatQty } from '../../lib/decimal';
 import { resolveListState } from '../../lib/list-state';
 import { authApi, authKeys } from '../auth/auth-api';
@@ -54,7 +54,7 @@ export function StocktakesPage() {
   const companyId = companyIds.includes(activeCompany.companyId)
     ? activeCompany.companyId
     : '';
-  const companyLabel = useCompanyLabel();
+  const companyLabel = useCompanyName();
 
   const [status, setStatus] = useState<StocktakeStatusFilter>('');
   const [keyword, setKeyword] = useState('');
@@ -239,8 +239,8 @@ export function StocktakesPage() {
     if (direction !== createKind) {
       nextErrors.push(
         createKind === 'increase'
-          ? '盘盈单要求实盘量大于账面量（D71）'
-          : '盘亏单要求实盘量小于账面量（D71）',
+          ? '盘盈单要求实盘量大于账面量'
+          : '盘亏单要求实盘量小于账面量',
       );
     }
     const allowed =

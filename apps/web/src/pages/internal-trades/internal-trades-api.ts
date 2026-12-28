@@ -231,9 +231,9 @@ export const INTERNAL_TRADE_STATE_TONE: Readonly<
 
 export const INTERNAL_TRADE_STATE_HINT: Readonly<Record<InternalTradeOrderStatus, string>> = {
   进行中: '开单后、发货前；只有这一步能改单',
-  在途: '已发货、收货方未确认到货；批次仍归发出公司（D22 / D31）',
+  在途: '已发货、收货方未确认到货；批次仍归发出公司',
   已完成: '收货方已确认到货，批次归属已转移',
-  已取消: '已作废；错账请另开一张，不物理删除（D47）',
+  已取消: '已作废；如需更正请重新开单',
 };
 
 /** 只有「进行中」能改单：`在途` 的货已经锁走，改了明细就对不上锁定（D68②）。 */
@@ -249,7 +249,7 @@ export function receiveDisabledReason(state: InternalTradeOrderStatus): string |
     case '进行中':
       return '还没发货，不能确认到货（到货确认仅在「在途」可用）';
     case '已完成':
-      return '已到货确认，批次归属已转移（D31）';
+      return '已到货确认，批次归属已转移';
     case '已取消':
       return '已作废，不能确认到货';
   }
@@ -265,7 +265,7 @@ export function dispatchDisabledReason(state: InternalTradeOrderStatus): string 
     case '在途':
       return null;
     case '已完成':
-      return '已到货确认，批次归属已转移，不能再发货或撤销发货（D31）';
+      return '已到货确认，批次归属已转移，不能再发货或撤销发货';
     case '已取消':
       return '已作废，不能发货或撤销发货';
   }
@@ -331,7 +331,7 @@ export function validateDraft(draft: {
 
   // 内部价是手填的（D68①）：允许 > 0，也允许 0（内部调拨不收钱），但不能空。
   if (draft.internalPrice.trim() === '') {
-    errors.push('内部价必须手工填写（D68①：系统不按成本价 / 加成自动算）');
+    errors.push('内部价必须手工填写');
   } else if (!isPositiveDecimal(draft.internalPrice)) {
     errors.push('内部价必须是非负数字（最多 6 位小数）');
   }
@@ -341,7 +341,7 @@ export function validateDraft(draft: {
     const label = `第 ${index + 1} 行商品`;
     if (!line.productId) errors.push(`${label}：请选择商品`);
     // 明细只能引发出公司批次（D22），所以先选公司再选批次。
-    if (line.batchIds.length === 0) errors.push(`${label}：至少引用 1 个发出公司批次（D22）`);
+    if (line.batchIds.length === 0) errors.push(`${label}：至少引用 1 个发出公司批次`);
     if (!isPositiveNonZeroDecimal(line.qty)) errors.push(`${label}：数量必须大于 0`);
     if (!isPositiveDecimal(line.unitPrice)) errors.push(`${label}：单价必须是非负数字`);
   });

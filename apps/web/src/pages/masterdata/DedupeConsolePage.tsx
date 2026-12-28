@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { allows } from '../../lib/access';
-import { useCompanyLabel } from '../../lib/company-directory';
+import { useCompanyName } from '../../lib/company-directory';
 import { formatShanghaiDateTime } from '../../lib/date';
 import { resolveListState } from '../../lib/list-state';
 import { describeWriteError } from '../../lib/write-error';
@@ -92,7 +92,7 @@ function ArchiveSide({ archive }: { readonly archive: DedupeArchive }) {
   return (
     <span className="dedupe-archive">
       {archive.name === null ? (
-        <span className="muted" title="这条档案已被物理删除（D93），队列行仍在">
+        <span className="muted" title="这条档案已被删除，队列行仍在">
           档案已删除
         </span>
       ) : (
@@ -109,7 +109,7 @@ export function DedupeConsolePage() {
   const me = useQuery({ queryKey: authKeys.me, queryFn: () => authApi.me(), retry: false });
   const scope = me.data?.scope;
 
-  const companyLabel = useCompanyLabel();
+  const companyLabel = useCompanyName();
 
   const [companyId, setCompanyId] = useState('');
   const [kind, setKind] = useState<'' | DedupeKind>('');
@@ -237,19 +237,14 @@ export function DedupeConsolePage() {
     // 用户在这儿唯一能核对的依据就是这两句名字。
     const confirmed = globalThis.confirm?.(
       `「${mergedName}」的单据明细、库存批次、报价等引用会改挂到「${keptName}」，` +
-        '被并的档案记为已合并。此操作不可撤销（D103③）。继续？',
+        '被并的档案记为已合并。此操作不可撤销，继续吗？',
     );
     if (confirmed === false) return;
     try {
       const result = await merge.mutateAsync({ id: pair.id, direction });
       const total = result.movedReferences.reduce((sum, item) => sum + item.rows, 0);
-      const touched = result.movedReferences
-        .filter((item) => item.rows > 0)
-        .map((item) => `${item.table}.${item.column}×${item.rows}`);
       setNotice(
-        `已合并：「${mergedName}」并入「${keptName}」，共改写 ${total} 处引用` +
-          (touched.length > 0 ? `（${touched.join('、')}）` : '') +
-          '。',
+        `已合并：「${mergedName}」并入「${keptName}」，共更新 ${total} 处关联单据与档案记录。`,
       );
       setDirections((prev) => {
         const next = { ...prev };
@@ -355,28 +350,28 @@ export function DedupeConsolePage() {
                 const direction = directions[pair.id];
                 return (
                   <tr key={pair.id} className="r-row">
-                    <td className="whitespace-nowrap text-slate-600">{KIND_LABEL[pair.kind]}</td>
+                    <td className="dedupe-cell-nowrap cell-muted">{KIND_LABEL[pair.kind]}</td>
                     <td>
                       <ArchiveSide archive={pair.left} />
                     </td>
                     <td>
-                      <span className="mr-1 text-slate-400">↔</span>
+                      <span className="dedupe-swap muted">↔</span>
                       <ArchiveSide archive={pair.right} />
                     </td>
                     <td className="num" title="越高越像同一家">
                       {formatScore(pair.score)}
                     </td>
-                    <td className="whitespace-nowrap text-slate-600">
+                    <td className="dedupe-cell-nowrap cell-muted">
                       {MATCHED_BY_LABEL[pair.matchedBy]}
                     </td>
-                    <td className="text-slate-600">{pair.note ?? '—'}</td>
-                    <td className="whitespace-nowrap text-slate-500">
+                    <td className="cell-muted">{pair.note ?? '—'}</td>
+                    <td className="dedupe-cell-nowrap cell-muted">
                       {formatDateTime(pair.createdAt)}
                     </td>
                     <td className="text-right">
                       {pair.state === 'merged' ? (
                         // 契约：merged 不能回退，合并已改写全库引用；这里连按钮都不画，避免给假希望。
-                        <span className="text-xs text-slate-400">已合并，不可回退</span>
+                        <span className="dedupe-hint muted">已合并，不可回退</span>
                       ) : (
                         <div className="flex flex-wrap items-center justify-end gap-2">
                           {pair.state === 'kept' ? (
@@ -451,7 +446,7 @@ export function DedupeConsolePage() {
                           )}
                           {mergeAllowed ? null : (
                             // 只说「无权限」等于让人去猜该找谁开：把缺的权限点写出来。
-                            <span className="text-xs text-slate-400">
+                            <span className="dedupe-hint muted">
                               需要 {pair.kind}.merge 权限
                             </span>
                           )}

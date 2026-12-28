@@ -530,20 +530,9 @@ export function StocktakeCreateDialog({
       >
         <h3>发起{increase ? '盘盈' : '盘亏'}单</h3>
         <p>
-          {increase ? (
-            <>
-              实盘量 &gt; 账面量：走{' '}
-              <span className="mono">/stocktakes/increases</span>
-              （stocktake.create）
-            </>
-          ) : (
-            <>
-              实盘量 &lt; 账面量：走{' '}
-              <span className="mono">/stocktakes/decreases</span>
-              （stocktake.delete，只追加冲正、不物理删除）
-            </>
-          )}
-          ，差异量由服务端算。
+          {increase
+            ? '请填写实盘数量（需大于账面量），系统将自动计算盘盈差异并提交审批。'
+            : '请填写实盘数量（需小于账面量），系统将自动计算盘亏差异并提交审批。'}
         </p>
         <div className="fm">
           <label className="w">
@@ -639,11 +628,7 @@ export function StocktakeRejectDialog({
       <div className="mask on" onClick={onClose} aria-hidden="true" />
       <div className="modal on" aria-label={`驳回 ${stocktake.stocktakeNo}`}>
         <h3>驳回 {stocktake.stocktakeNo}</h3>
-        <p>
-          驳回不动库存、不写流水；原因必填（后端{' '}
-          <span className="mono">{'/stocktakes/{id}/reject'}</span>{' '}
-          要求带原因，权限 <span className="mono">stocktake.approve</span>）。
-        </p>
+        <p>驳回后不影响库存数量与流水；请填写驳回原因（必填）。</p>
         <div className="fm">
           <label className="w">
             驳回原因

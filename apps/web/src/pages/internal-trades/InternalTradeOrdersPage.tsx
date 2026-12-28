@@ -216,7 +216,7 @@ function OrderForm({
       <div className="form-head">
         <h2>{editing ? `修改内部交易单 ${editing.orderNo}` : '新建内部交易单'}</h2>
         <span className="detail-why">
-          经手人 {handlerName}（{editing ? '原经手人不变' : '当前登录人'}）· 单号由服务端按 D16 生成
+          经手人 {handlerName}（{editing ? '原经手人不变' : '当前登录人'}）
         </span>
       </div>
 
@@ -233,7 +233,7 @@ function OrderForm({
               <option value="">请选择发出公司</option>
               {companies.map((company) => (
                 <option key={company.id} value={company.id}>
-                  {company.code ? `${company.name}（${company.code}）` : company.name}
+                  {company.name}
                 </option>
               ))}
             </select>
@@ -252,7 +252,7 @@ function OrderForm({
               <option value="">请选择接收公司</option>
               {toOptions.map((company) => (
                 <option key={company.id} value={company.id}>
-                  {company.code ? `${company.name}（${company.code}）` : company.name}
+                  {company.name}
                 </option>
               ))}
             </select>
@@ -566,7 +566,7 @@ export function DetailPanel({
           disabled={!canUpdateNow || !canEdit(order.status)}
           onClick={onEdit}
           className="btn btn-ghost"
-          title={canEdit(order.status) ? undefined : '只有「进行中」能改单（D68②）'}
+          title={canEdit(order.status) ? undefined : '只有「进行中」状态的单据可修改'}
         >
           修改
         </button>
@@ -1221,7 +1221,7 @@ export function InternalTradeOrdersPage() {
     setActionError(null);
     if (
       globalThis.confirm?.(
-        `确认取消内部交易单 ${order.orderNo} 吗？取消后不可恢复，错账请另开一张（D47）。`,
+        `确认取消内部交易单 ${order.orderNo} 吗？取消后不可恢复，如需更正请重新开单。`,
       ) === false
     ) {
       return;
@@ -1553,7 +1553,7 @@ export function InternalTradeOrdersPage() {
             title={
               showCounts
                 ? '状态统计：一次装下了全部单据'
-                : '条数未显示 —— 后端无分组计数，仅在「未按状态筛选且一页装下全部」时才画'
+                : '仅在未按状态筛选且单页显示全部时展示各状态数量'
             }
           >
             <button
@@ -1629,7 +1629,7 @@ export function InternalTradeOrdersPage() {
               value={handlerFilter}
               onChange={(event) => setHandlerFilter(event.target.value)}
               disabled={scopeFilter === 'mine'}
-              title="handlerId：经手人（本页内筛选，服务端暂无该参数）"
+              title="按经手人筛选（本页内筛选）"
               aria-label="经手人"
             >
               <option value="">全部经手人</option>

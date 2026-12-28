@@ -50,7 +50,7 @@ import {
 } from '../../components/OrderDetailUI';
 import { allows, type ScopeAction } from '../../lib/access';
 import { useOptionalActiveCompany } from '../../layouts/company-switcher';
-import { useCompanyLabel } from '../../lib/company-directory';
+import { useCompanyName } from '../../lib/company-directory';
 import { detailIdFromLocation } from '../../lib/detail-route';
 import { employeeDirectoryKey, useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState } from '../../lib/list-state';
@@ -442,7 +442,7 @@ function OrderForm({
   conflictNotice = null,
   submitDisabled = false,
 }: OrderFormProps) {
-  const companyLabel = useCompanyLabel();
+  const companyLabel = useCompanyName();
   const inputQty = materialTotal(materials);
   const feeTotal = sumDecimal(fees.map((fee) => feeAmountOf(fee)));
 
@@ -599,7 +599,7 @@ function OrderForm({
                           required
                           value={row.batchId}
                           onChange={(event) => onMaterialChange(index, { batchId: event.target.value })}
-                          placeholder="批次 id（无 inventory_qty.read 时手填）"
+                          placeholder="请输入批次 ID"
                           className="ipt mono"
                         />
                       )}
@@ -2076,7 +2076,7 @@ export function ProcessingOrdersPage() {
             title={
               showCounts
                 ? '状态统计：一次装下了全部单据'
-                : '条数未显示 —— 后端无分组计数，仅在「未按状态筛选且一页装下全部」时才画'
+                : '仅在未按状态筛选且单页显示全部时展示各状态数量'
             }
           >
             <button
@@ -2143,7 +2143,7 @@ export function ProcessingOrdersPage() {
                 value={handlerFilter}
                 onChange={(event) => setHandlerFilter(event.target.value)}
                 disabled={scopeFilter === 'mine'}
-                title="handlerId：经手人（本页内筛选，服务端暂无该参数）"
+                title="按经手人筛选（本页内筛选）"
                 aria-label="经手人"
               >
                 <option value="">全部经手人</option>

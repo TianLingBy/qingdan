@@ -46,7 +46,7 @@ import {
 import { allows, type ScopeAction } from '../../lib/access';
 import { useOptionalActiveCompany } from '../../layouts/company-switcher';
 import { resolveListState, type ListState } from '../../lib/list-state';
-import { useCompanyLabel } from '../../lib/company-directory';
+import { useCompanyName } from '../../lib/company-directory';
 import { detailIdFromLocation } from '../../lib/detail-route';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { orderEditBlockedText } from '../../lib/order-edit-guard';
@@ -411,7 +411,7 @@ export function OrderForm({
   conflictNotice = null,
   submitDisabled = false,
 }: OrderFormProps) {
-  const companyLabel = useCompanyLabel();
+  const companyLabel = useCompanyName();
   const lineTotal = sumDecimal(lines.map((line) => lineAmountOf(line)));
   const feeTotal = sumDecimal(fees.map((fee) => feeAmountOf(fee)));
   const total = orderTotalOf(lines, fees);
@@ -1329,7 +1329,7 @@ export function DetailPanel({
         <button
           type="button"
           onClick={onPrint}
-          title={canViewPrice ? undefined : '无看价权限：打印件上的金额是「—」（D79），不会印出具体金额'}
+          title={canViewPrice ? undefined : '无看价权限：打印件上的金额是「—」，不会印出具体金额'}
           className="btn"
         >
           打印客户联
@@ -1602,7 +1602,7 @@ export function SalesOrdersPage() {
     onSuccess: async (order) => {
       await queryClient.invalidateQueries({ queryKey: ['sales-orders'] });
       setNotice(
-        `销售单 ${order.orderNo} 已发货：批次可用量已扣减，等待客户签收后再确认收入（D94）。`,
+        `销售单 ${order.orderNo} 已发货：批次可用量已扣减，待客户签收后确认收入。`,
       );
     },
     /**
@@ -1632,7 +1632,7 @@ export function SalesOrdersPage() {
     onSuccess: async (order) => {
       await queryClient.invalidateQueries({ queryKey: ['sales-orders'] });
       setNotice(
-        `销售单 ${order.orderNo} 已完成签收：已生成结算单 C 草稿，待财务确认（D72 / D94）。`,
+        `销售单 ${order.orderNo} 已完成签收：已生成结算单草稿，待财务确认。`,
       );
     },
     /** 撞版本冲突时不自动重提：完成会生成 C 草稿，不可逆，要让用户看清当前状态再点（D60）。 */
@@ -1804,7 +1804,7 @@ export function SalesOrdersPage() {
       return;
     }
     setActionError(null);
-    const message = `确认发出销售单 ${order.orderNo} 吗？\n\n发货后会：\n· 按行内批次均分扣减库存可用量（D72）\n· 单据转为「已发货」，等客户签收\n\n这一步不可撤销，错发请走冲正。`;
+    const message = `确认发出销售单 ${order.orderNo} 吗？\n\n发货后会：\n· 按行内批次均分扣减库存可用量\n· 单据转为「已发货」，等客户签收\n\n这一步不可撤销，错发请走冲正。`;
     if (globalThis.confirm?.(message) === false) return;
     shipOrder.mutate(order);
   };
@@ -1825,7 +1825,7 @@ export function SalesOrdersPage() {
       return;
     }
     setActionError(null);
-    const message = `确认客户已签收销售单 ${order.orderNo} 吗？\n\n签收后会：\n· 单据转为「已完成」\n· 同事务生成结算单 C 草稿，财务确认后才算结算（D19）\n\n完成后不可取消，错账请走冲正。`;
+    const message = `确认客户已签收销售单 ${order.orderNo} 吗？\n\n签收后会：\n· 单据转为「已完成」\n· 自动生成结算单草稿，待财务确认结算\n\n完成后不可取消，错账请走冲正。`;
     if (globalThis.confirm?.(message) === false) return;
     completeOrder.mutate(order);
   };
@@ -1958,7 +1958,7 @@ export function SalesOrdersPage() {
               title={
                 !can('export')
                   ? '需要 sales.export 权限'
-                  : '导出当前筛选下的全部单据（服务端按敏感读记审计，D54②）'
+                  : '导出当前筛选下的全部单据（服务端按敏感读记审计）'
               }
             />
             <PageAction
@@ -2060,7 +2060,7 @@ export function SalesOrdersPage() {
           title={
             showCounts
               ? '状态统计：本页即全部单据'
-              : '条数未显示 —— 后端无分组计数，仅在「未按状态筛选且一页装下全部」时才画'
+              : '仅在未按状态筛选且单页显示全部时展示各状态数量'
           }
         >
           <button
@@ -2124,7 +2124,7 @@ export function SalesOrdersPage() {
             */}
             <select
               className="sel"
-              title="handlerId：经手人（本页内筛选，服务端暂无该参数）"
+              title="按经手人筛选（本页内筛选）"
               aria-label="经手人"
               value={handlerFilter}
               disabled={scopeFilter === 'mine'}

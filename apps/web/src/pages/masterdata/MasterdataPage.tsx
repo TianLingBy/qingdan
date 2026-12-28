@@ -18,7 +18,7 @@ import {
 } from '../../components/OrderDetailUI';
 import { Icon } from '../../components/icons/Icon';
 import { allows, type ScopeAction } from '../../lib/access';
-import { useCompanyLabel } from '../../lib/company-directory';
+import { useCompanyName } from '../../lib/company-directory';
 import { formatShanghaiDate, todayShanghaiDate } from '../../lib/date';
 import { resolveListState } from '../../lib/list-state';
 import { Alert, Button, ListPage, Select, Tag, type Column as UiColumn } from '../../ui';
@@ -119,15 +119,11 @@ const COLUMNS: Record<MasterdataKind, readonly ColumnSpec[]> = {
  * 只写事实 + 已提给负责人的单号，不替后端做决定。
  */
 const GAP_TITLE = {
-  priceList: '客户档案契约里没有价目字段（客户不带任何金额口径），后端未提供；口径待负责人定（#432）',
-  histSales:
-    '销售单数只有 GET /customers/{id}/summary，列表接口不返回；一页 20 行要逐行调 20 次，口径待负责人定（#432）。点开行可在详情里看',
-  histPurchase:
-    '采购单数只有 GET /suppliers/{id}/summary，列表接口不返回；逐行调用属 N+1，口径待负责人定（#432）。点开行可在详情里看',
-  histProcessing:
-    '加工单数只有 GET /processors/{id}/summary，列表接口不返回；逐行调用属 N+1，口径待负责人定（#432）。点开行可在详情里看',
-  quotes:
-    '报价条数只有 GET /processor-quotes?processorId=，列表接口不返回；口径待负责人定（#432）。点开行可在详情里看',
+  priceList: '客户档案契约里没有价目字段',
+  histSales: '点击该行可在右侧详情查看汇总信息',
+  histPurchase: '点击该行可在右侧详情查看汇总信息',
+  histProcessing: '点击该行可在右侧详情查看汇总信息',
+  quotes: '点击该行可在右侧详情查看汇总信息',
 } as const;
 
 interface FormState {
@@ -980,7 +976,7 @@ export function mergeUpdatedDetail(
 export function MasterdataPage({ kind }: { kind: MasterdataKind }) {
   const copy = PAGE_COPY[kind];
   const queryClient = useQueryClient();
-  const companyLabel = useCompanyLabel();
+  const companyLabel = useCompanyName();
   const [keyword, setKeyword] = useState('');
   const [companyId, setCompanyId] = useState('');
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
