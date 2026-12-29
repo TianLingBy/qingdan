@@ -48,66 +48,6 @@ jobs:
           hit=""
           for path in "${FROZEN[@]}"; do
             while IFS= read -r file; do
-              # #659：只对 #660 → main，按 54 个已审查冻结路径逐一比对候选内容。
-              if [[ "$PR_NUMBER" == 660 && "$BASE_REF" == main ]]; then
-                case "$file" in
-                  apps/api/migrations/20261229000100_developer_access_control.sql|\
-                  apps/api/migrations/20261230000100_developer_employee_login.sql|\
-                  apps/api/migrations/20261230000200_developer_employee_password.sql|\
-                  apps/api/migrations/20261230000300_developer_ops_workbench.sql|\
-                  apps/api/migrations/20261230000400_developer_business_identity.sql|\
-                  apps/api/src/modules/developer/access.ts|\
-                  apps/api/src/modules/developer/accounts-ops.test.ts|\
-                  apps/api/src/modules/developer/accounts-ops.ts|\
-                  apps/api/src/modules/developer/accounts.ts|\
-                  apps/api/src/modules/developer/audit.ts|\
-                  apps/api/src/modules/developer/auth.ts|\
-                  apps/api/src/modules/developer/developer-access.test.ts|\
-                  apps/api/src/modules/developer/developer-account-capabilities.test.ts|\
-                  apps/api/src/modules/developer/developer-audit.test.ts|\
-                  apps/api/src/modules/developer/developer-business-identity.test.ts|\
-                  apps/api/src/modules/developer/developer-employee-login.test.ts|\
-                  apps/api/src/modules/developer/developer-employee-password.test.ts|\
-                  apps/api/src/modules/developer/developer-overview.test.ts|\
-                  apps/api/src/modules/developer/dual-identity-ops.ts|\
-                  apps/api/src/modules/developer/employee-login.ts|\
-                  apps/api/src/modules/developer/employee-password.ts|\
-                  apps/api/src/modules/developer/identity-projection.ts|\
-                  apps/api/src/modules/developer/ops-summary.ts|\
-                  apps/api/src/modules/developer/overview.ts|\
-                  apps/api/src/modules/developer/password-auth.ts|\
-                  apps/api/src/modules/developer/provision-ops.test.ts|\
-                  apps/api/src/modules/developer/provision-ops.ts|\
-                  apps/api/src/modules/developer/routes.ts|\
-                  apps/api/src/platform/auth/plugin.test.ts|\
-                  apps/api/src/platform/auth/plugin.ts|\
-                  apps/api/src/platform/config.test.ts|\
-                  apps/api/src/platform/config.ts|\
-                  apps/api/src/platform/db/preset-coverage.test.ts|\
-                  apps/api/src/platform/db/schema-guard.test.ts|\
-                  apps/api/src/platform/db/schema-guard.ts|\
-                  docs/api/openapi.yaml|\
-                  packages/contracts/src/admin-accounts.test.ts|\
-                  packages/contracts/src/admin-accounts.ts|\
-                  packages/contracts/src/authz.ts|\
-                  packages/contracts/src/developer-access.test.ts|\
-                  packages/contracts/src/developer-access.ts|\
-                  packages/contracts/src/developer-audit.ts|\
-                  packages/contracts/src/developer-employee-login.test.ts|\
-                  packages/contracts/src/developer-employee-login.ts|\
-                  packages/contracts/src/developer-employee-password.test.ts|\
-                  packages/contracts/src/developer-employee-password.ts|\
-                  packages/contracts/src/developer-overview.test.ts|\
-                  packages/contracts/src/developer-overview.ts|\
-                  packages/contracts/src/developer-password.test.ts|\
-                  packages/contracts/src/domains.ts|\
-                  packages/contracts/src/index.ts|\
-                  packages/contracts/src/openapi.test.ts|\
-                  packages/contracts/src/routes.ts|\
-                  packages/contracts/src/todos.test.ts)
-                    if git diff --quiet 38a8e5a52665d7cffa6799db6d1fbd82ecfaea37 HEAD -- "$file"; then continue; fi ;;
-                esac
-              fi
               # #600 收尾：仅 #606 → main 的 12 个已批准文件，逐路径比对已审查版本。
               if [[ "$PR_NUMBER" == 606 && "$BASE_REF" == main ]]; then
                 case "$file" in
