@@ -82,4 +82,40 @@ describe('admin-accounts 真接口（独立开发者会话）', () => {
     expect(new Headers(calls[2]?.[1]?.headers).get('If-Match')).toBe('"3"');
     expect(JSON.parse(String(calls[2]?.[1]?.body))).toEqual({ status: 'disabled' });
   });
+
+  it('响应带上 capabilities 三个只读能力位，且新建严格只发 name/phone', async () => {
+    const account = {
+      id: 'a1',
+      name: '张三',
+      phone: '138****0002',
+      status: 'active',
+      createdAt: '2026-12-29T10:00:00.000Z',
+      version: 1,
+      capabilities: {
+        canViewPermissions: false,
+        canManageStatus: true,
+        canConfigureEmployeePasswordGrant: false,
+      },
+    };
+    const fetchImpl = vi.fn(async (_url?: unknown, _init?: RequestInit) =>
+      jsonResponse(account, 201),
+    );
+    const api = createAdminAccountsApi(
+      new ApiClient({
+        baseUrl: '/api/v1',
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        newRequestId: () => 'req-test',
+      }),
+    );
+    const input = { name: '张三', phone: '13800000002', canCreate: true, extra: 'ignored' };
+    const created = await api.create(input as never);
+    expect(created.capabilities).toEqual(account.capabilities);
+    const calls = fetchImpl.mock.calls as unknown as [string, RequestInit][];
+    expect(calls[0]?.[0]).toBe('/api/v1/admin-accounts');
+    expect(calls[0]?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0]?.[1]?.body))).toEqual({
+      name: '张三',
+      phone: '13800000002',
+    });
+  });
 });

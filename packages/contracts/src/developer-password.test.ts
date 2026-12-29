@@ -38,7 +38,9 @@ describe('开发者内测密码登录契约', () => {
       expect(route?.operationId).toMatch(/^qingdan_|^api_integration\./);
       expect(route?.ai?.policy).toBe('forbid');
     }
-    expect(JSON.stringify([options, login, change])).not.toContain('employee');
+    const serialized = JSON.stringify([options, login, change]);
+    expect(serialized).not.toContain('qingdan_session');
+    expect(serialized).not.toContain('/api/v1/auth/');
   });
 
   it('登录输出区分成功身份与必须改密；改密输出即开发者身份', () => {

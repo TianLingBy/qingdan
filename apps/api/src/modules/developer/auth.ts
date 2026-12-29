@@ -9,7 +9,8 @@ import type { Database } from '../../platform/db/client.js';
 import { requestIdFor } from '../../platform/http/request-id.js';
 import type { SmsSender } from '../../platform/sms/tencent.js';
 import { hashLoginCode } from '../platform/usecases/send-code.js';
-import { auditDeveloper, developerScopes } from './accounts.js';
+import { auditDeveloper } from './accounts.js';
+import { projectDeveloperIdentity } from './identity-projection.js';
 
 const AUTH = 'api_integration.admin_auth';
 export const ADMIN_SESSION_COOKIE_NAME = 'qingdan_admin_session';
@@ -22,7 +23,14 @@ type Scope =
   | 'developer_customer_accounts.create'
   | 'developer_customer_accounts.update'
   | 'developer_tenants.create'
-  | 'developer_tenants.update';
+  | 'developer_tenants.update'
+  | 'developer_access.read'
+  | 'developer_access.update'
+  | 'developer_employee_login.read'
+  | 'developer_employee_password.update'
+  | 'developer_overview.read'
+  | 'developer_audit.read'
+  | 'developer_business.read';
 interface Context {
   database: Database | null;
   request: FastifyRequest;
@@ -41,12 +49,12 @@ interface Account {
   can_update_customer_accounts: boolean;
   can_create_tenants: boolean;
   can_update_tenants: boolean;
-}
-function identity(row: Account) {
-  const scopes = developerScopes(row).flatMap(({ domain, actions }) =>
-    actions.map((action) => `${domain}.${action}`),
-  );
-  return { id: row.id, name: row.name, scopes };
+  can_read_developer_access: boolean;
+  can_update_developer_access: boolean;
+  can_read_employee_login: boolean;
+  can_issue_employee_password: boolean;
+  can_read_developer_overview: boolean;
+  can_read_developer_audit: boolean;
 }
 function requiredDb(database: Database | null) {
   if (!database) throw new AppError('NOT_IMPLEMENTED', '数据库未配置');
@@ -170,7 +178,11 @@ export async function loginAdmin(ctx: CookieContext) {
     const {
       rows: [account],
     } = await tx.query<Account>(
-      "SELECT id,name,can_create,can_update FROM admin_account WHERE phone=$1 AND status='active' FOR UPDATE",
+      `SELECT id,name,can_create,can_update,can_read_customer_accounts,can_create_customer_accounts,
+              can_update_customer_accounts,can_create_tenants,can_update_tenants,
+              can_read_developer_access,can_update_developer_access,can_read_employee_login,
+              can_issue_employee_password,can_read_developer_overview,can_read_developer_audit
+         FROM admin_account WHERE phone=$1 AND status='active' FOR UPDATE`,
       [phone],
     );
     const {
@@ -204,14 +216,15 @@ export async function loginAdmin(ctx: CookieContext) {
       [sessionId, account.id, hashSessionToken(token), ctx.config.sessionTtlDays],
     );
     await auditDeveloper(tx, { ...audit, sessionId, objectId: sessionId });
-    return { token, account };
+    const projected = await projectDeveloperIdentity(tx, account, sessionId);
+    return { token, identity: projected };
   });
   if (!session) {
     markFailureAuditRecorded(ctx.request);
     throw unauthenticated();
   }
   setCookie(ctx, session.token);
-  return identity(session.account);
+  return session.identity;
 }
 
 export async function resolveAdminSession(database: Database | null, request: FastifyRequest) {
@@ -221,13 +234,14 @@ export async function resolveAdminSession(database: Database | null, request: Fa
   const {
     rows: [row],
   } = await db.query<Account & { session_id: string }>(
-    `SELECT a.id,a.name,a.can_create,a.can_update,a.can_read_customer_accounts,a.can_create_customer_accounts,a.can_update_customer_accounts,a.can_create_tenants,a.can_update_tenants,s.id AS session_id FROM admin_session s
+    `SELECT a.id,a.name,a.can_create,a.can_update,a.can_read_customer_accounts,a.can_create_customer_accounts,a.can_update_customer_accounts,a.can_create_tenants,a.can_update_tenants,a.can_read_developer_access,a.can_update_developer_access,a.can_read_employee_login,a.can_issue_employee_password,a.can_read_developer_overview,a.can_read_developer_audit,s.id AS session_id FROM admin_session s
      JOIN admin_account a ON a.id=s.account_id WHERE s.token_hash=$1 AND a.status='active'
      AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()`,
     [hashSessionToken(token)],
   );
   if (!row) throw unauthenticated();
-  return { ...identity(row), sessionId: row.session_id };
+  const projected = await projectDeveloperIdentity(db, row, row.session_id);
+  return { ...projected, sessionId: row.session_id };
 }
 
 export async function requireAdminScope(database: Database | null, request: FastifyRequest, scope: Scope) {

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { ROUTES } from './routes.js';
 import { buildOpenApiDocument } from './openapi.js';
+import {
+  AdminIdentitySchema,
+  DeveloperPasswordLoginOutputSchema,
+} from './admin-accounts.js';
 
 describe('开发者后台凭证与权限契约 #597', () => {
   const directory = '/api/v1/admin-accounts';
@@ -22,6 +26,33 @@ describe('开发者后台凭证与权限契约 #597', () => {
       const path = '/api/v1/developer/auth/' + name;
       const op = doc.paths[path]?.[method];
       expect(op).toMatchObject({security: name === 'code' || name === 'login' ? [] : [{adminCookieAuth: []}]});
+    }
+  });
+
+  it('身份契约允许 D111 业务只读投影 scope，但不新增员工/未知/越权 scope', () => {
+    const identity = {
+      id: '11111111-1111-4111-8111-111111111111',
+      name: '合成预置主账号',
+      scopes: ['api_integration.read', 'developer_business.read'],
+    };
+    expect(AdminIdentitySchema.parse(identity)).toEqual(identity);
+    expect(DeveloperPasswordLoginOutputSchema.parse({ ...identity, status: 'ok' })).toEqual({
+      ...identity,
+      status: 'ok',
+    });
+    expect(DeveloperPasswordLoginOutputSchema.parse({ status: 'password_change_required' })).toEqual({
+      status: 'password_change_required',
+    });
+    for (const scope of [
+      'employee.read',
+      'developer_business.write',
+      'developer_business.delete',
+      'developer_purchase.read',
+    ]) {
+      expect(
+        AdminIdentitySchema.safeParse({ ...identity, scopes: [scope] }).success,
+        scope,
+      ).toBe(false);
     }
   });
 });

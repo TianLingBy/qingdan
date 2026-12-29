@@ -8,14 +8,22 @@ export const AdminSendCodeInputSchema = z.object({ phone }).strict();
 export const AdminLoginInputSchema = z.object({ phone, code: z.string().regex(/^\d{6}$/) }).strict();
 export const AdminAccountCreateInputSchema = z.object({ name: z.string().trim().min(1).max(20), phone }).strict();
 export const AdminAccountStatusInputSchema = z.object({ status }).strict();
+export const AdminAccountCapabilitiesSchema = z
+  .object({
+    canViewPermissions: z.boolean(),
+    canManageStatus: z.boolean(),
+    canConfigureEmployeePasswordGrant: z.boolean(),
+  })
+  .strict();
 export const AdminAccountSchema = z.object({
   id: z.string().uuid(), name: z.string(), phone: z.string().regex(/^\d{3}\*{4}\d{4}$/),
   status, createdAt: z.string().datetime(), version: z.number().int().positive(),
-});
+  capabilities: AdminAccountCapabilitiesSchema,
+}).strict();
 export const AdminAccountPageSchema = pageSchema(AdminAccountSchema);
 export const AdminIdentitySchema = z.object({
   id: z.string().uuid(), name: z.string(),
-  scopes: z.array(z.enum(['api_integration.read', 'api_integration.create', 'api_integration.update', 'developer_customer_accounts.read', 'developer_customer_accounts.create', 'developer_customer_accounts.update', 'developer_tenants.create', 'developer_tenants.update'])),
+  scopes: z.array(z.enum(['api_integration.read', 'api_integration.create', 'api_integration.update', 'developer_customer_accounts.read', 'developer_customer_accounts.create', 'developer_customer_accounts.update', 'developer_tenants.create', 'developer_tenants.update', 'developer_access.read', 'developer_access.update', 'developer_employee_login.read', 'developer_employee_password.update', 'developer_overview.read', 'developer_audit.read', 'developer_business.read'])),
 });
 export const DeveloperPasswordLoginOptionsSchema = z.object({ passwordLoginEnabled: z.boolean() });
 export const DeveloperPasswordLoginInputSchema = z

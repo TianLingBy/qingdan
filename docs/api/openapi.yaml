@@ -63,6 +63,16 @@ tags:
     description: 轻单客户租户（开户/整户状态）
   - name: developer_business
     description: 开发者业务只读（唯一主账号按已选公司读销售 / 采购 / 库存批次）
+  - name: developer_access
+    description: 开发者运维授权（预置子账号可委派权限管理）
+  - name: developer_employee_login
+    description: 开发者员工登录状态与记录只读（员工登录与密码状态、最近成功登录）
+  - name: developer_employee_password
+    description: 开发者员工临时密码签发与逐人开关（普通员工 24 小时首登强改）
+  - name: developer_overview
+    description: 开发者运维工作台只读聚合（总量、服务状态与受限部署摘要）
+  - name: developer_audit
+    description: 开发者运维审计只读（平台运维事件脱敏投影列表）
 paths:
   /api/v1/health:
     get:
@@ -340,6 +350,11 @@ paths:
                             - developer_customer_accounts
                             - developer_tenants
                             - developer_business
+                            - developer_access
+                            - developer_employee_login
+                            - developer_employee_password
+                            - developer_overview
+                            - developer_audit
                         actions:
                           type: array
                           items:
@@ -1470,6 +1485,11 @@ paths:
                           - developer_customer_accounts
                           - developer_tenants
                           - developer_business
+                          - developer_access
+                          - developer_employee_login
+                          - developer_employee_password
+                          - developer_overview
+                          - developer_audit
                       actions:
                         type: array
                         items:
@@ -1656,6 +1676,11 @@ paths:
                             - developer_customer_accounts
                             - developer_tenants
                             - developer_business
+                            - developer_access
+                            - developer_employee_login
+                            - developer_employee_password
+                            - developer_overview
+                            - developer_audit
                         action:
                           type: string
                           enum:
@@ -1777,6 +1802,11 @@ paths:
                           - developer_customer_accounts
                           - developer_tenants
                           - developer_business
+                          - developer_access
+                          - developer_employee_login
+                          - developer_employee_password
+                          - developer_overview
+                          - developer_audit
                       action:
                         type: string
                         enum:
@@ -9961,6 +9991,11 @@ paths:
                             - developer_customer_accounts
                             - developer_tenants
                             - developer_business
+                            - developer_access
+                            - developer_employee_login
+                            - developer_employee_password
+                            - developer_overview
+                            - developer_audit
                         action:
                           type: string
                           enum:
@@ -10519,6 +10554,13 @@ paths:
                         - developer_customer_accounts.update
                         - developer_tenants.create
                         - developer_tenants.update
+                        - developer_access.read
+                        - developer_access.update
+                        - developer_employee_login.read
+                        - developer_employee_password.update
+                        - developer_overview.read
+                        - developer_audit.read
+                        - developer_business.read
                 required:
                   - id
                   - name
@@ -10628,6 +10670,13 @@ paths:
                             - developer_customer_accounts.update
                             - developer_tenants.create
                             - developer_tenants.update
+                            - developer_access.read
+                            - developer_access.update
+                            - developer_employee_login.read
+                            - developer_employee_password.update
+                            - developer_overview.read
+                            - developer_audit.read
+                            - developer_business.read
                       status:
                         type: string
                         const: ok
@@ -10713,6 +10762,13 @@ paths:
                         - developer_customer_accounts.update
                         - developer_tenants.create
                         - developer_tenants.update
+                        - developer_access.read
+                        - developer_access.update
+                        - developer_employee_login.read
+                        - developer_employee_password.update
+                        - developer_overview.read
+                        - developer_audit.read
+                        - developer_business.read
                 required:
                   - id
                   - name
@@ -10792,6 +10848,13 @@ paths:
                         - developer_customer_accounts.update
                         - developer_tenants.create
                         - developer_tenants.update
+                        - developer_access.read
+                        - developer_access.update
+                        - developer_employee_login.read
+                        - developer_employee_password.update
+                        - developer_overview.read
+                        - developer_audit.read
+                        - developer_business.read
                 required:
                   - id
                   - name
@@ -10907,6 +10970,20 @@ paths:
                           type: integer
                           exclusiveMinimum: 0
                           maximum: 9007199254740991
+                        capabilities:
+                          type: object
+                          properties:
+                            canViewPermissions:
+                              type: boolean
+                            canManageStatus:
+                              type: boolean
+                            canConfigureEmployeePasswordGrant:
+                              type: boolean
+                          required:
+                            - canViewPermissions
+                            - canManageStatus
+                            - canConfigureEmployeePasswordGrant
+                          additionalProperties: false
                       required:
                         - id
                         - name
@@ -10914,6 +10991,7 @@ paths:
                         - status
                         - createdAt
                         - version
+                        - capabilities
                       additionalProperties: false
                   nextCursor:
                     anyOf:
@@ -10977,6 +11055,20 @@ paths:
                     type: integer
                     exclusiveMinimum: 0
                     maximum: 9007199254740991
+                  capabilities:
+                    type: object
+                    properties:
+                      canViewPermissions:
+                        type: boolean
+                      canManageStatus:
+                        type: boolean
+                      canConfigureEmployeePasswordGrant:
+                        type: boolean
+                    required:
+                      - canViewPermissions
+                      - canManageStatus
+                      - canConfigureEmployeePasswordGrant
+                    additionalProperties: false
                 required:
                   - id
                   - name
@@ -10984,6 +11076,7 @@ paths:
                   - status
                   - createdAt
                   - version
+                  - capabilities
                 additionalProperties: false
         default:
           description: 错误（统一错误体）
@@ -11062,6 +11155,20 @@ paths:
                     type: integer
                     exclusiveMinimum: 0
                     maximum: 9007199254740991
+                  capabilities:
+                    type: object
+                    properties:
+                      canViewPermissions:
+                        type: boolean
+                      canManageStatus:
+                        type: boolean
+                      canConfigureEmployeePasswordGrant:
+                        type: boolean
+                    required:
+                      - canViewPermissions
+                      - canManageStatus
+                      - canConfigureEmployeePasswordGrant
+                    additionalProperties: false
                 required:
                   - id
                   - name
@@ -11069,6 +11176,7 @@ paths:
                   - status
                   - createdAt
                   - version
+                  - capabilities
                 additionalProperties: false
         default:
           description: 错误（统一错误体）
@@ -12902,6 +13010,1032 @@ paths:
         policy: forbid
         reasonRequired: false
       x-mcp-tool: qingdan_developer_business_batches_detail
+  /api/v1/admin-accounts/{id}/permissions:
+    get:
+      operationId: developer_access.account.permissions.read
+      summary: 读取预置停用运维子账号的可委派权限集（最小字段、不含姓名手机号）
+      tags:
+        - developer_access
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accountId:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  status:
+                    type: string
+                    enum:
+                      - active
+                      - disabled
+                  version:
+                    type: integer
+                    exclusiveMinimum: 0
+                    maximum: 9007199254740991
+                  permissions:
+                    maxItems: 7
+                    type: array
+                    items:
+                      type: string
+                      enum:
+                        - api_integration.create
+                        - api_integration.update
+                        - developer_customer_accounts.read
+                        - developer_customer_accounts.create
+                        - developer_customer_accounts.update
+                        - developer_tenants.create
+                        - developer_tenants.update
+                  canIssueEmployeePassword:
+                    type: boolean
+                required:
+                  - accountId
+                  - status
+                  - version
+                  - permissions
+                  - canIssueEmployeePassword
+                additionalProperties: false
+          headers:
+            ETag:
+              description: ETag 响应头
+              schema:
+                type: string
+                pattern: ^"\d+"$
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_access.read
+      x-module: developer
+      x-audit:
+        kind: sensitive-read
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_access_account_permissions_read
+    patch:
+      operationId: developer_access.account.permissions.update
+      summary: 按完整权限集修改预置停用运维子账号的可委派权限（强 If-Match；逐项审计；不自动启用）
+      tags:
+        - developer_access
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accountId:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  status:
+                    type: string
+                    enum:
+                      - active
+                      - disabled
+                  version:
+                    type: integer
+                    exclusiveMinimum: 0
+                    maximum: 9007199254740991
+                  permissions:
+                    maxItems: 7
+                    type: array
+                    items:
+                      type: string
+                      enum:
+                        - api_integration.create
+                        - api_integration.update
+                        - developer_customer_accounts.read
+                        - developer_customer_accounts.create
+                        - developer_customer_accounts.update
+                        - developer_tenants.create
+                        - developer_tenants.update
+                  canIssueEmployeePassword:
+                    type: boolean
+                required:
+                  - accountId
+                  - status
+                  - version
+                  - permissions
+                  - canIssueEmployeePassword
+                additionalProperties: false
+          headers:
+            ETag:
+              description: ETag 响应头
+              schema:
+                type: string
+                pattern: ^"\d+"$
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_access.update
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_access_account_permissions_update
+      x-requires-if-match: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                permissions:
+                  maxItems: 7
+                  type: array
+                  items:
+                    type: string
+                    enum:
+                      - api_integration.create
+                      - api_integration.update
+                      - developer_customer_accounts.read
+                      - developer_customer_accounts.create
+                      - developer_customer_accounts.update
+                      - developer_tenants.create
+                      - developer_tenants.update
+              required:
+                - permissions
+              additionalProperties: false
+  /api/v1/developer/customers/{tenantId}/employee-login-statuses:
+    get:
+      operationId: developer_employee_login.status.list
+      summary: 按指定客户分页列出员工登录与密码状态（双授权：developer_employee_login.read + developer_customer_accounts.read；最小脱敏字段）
+      tags:
+        - developer_employee_login
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            exclusiveMinimum: 0
+            maximum: 200
+        - name: keyword
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                        tenantId:
+                          type: string
+                          format: uuid
+                          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                        name:
+                          type: string
+                          minLength: 1
+                          maxLength: 64
+                        phoneMasked:
+                          type: string
+                          pattern: ^1\d{2}\*{4}\d{4}$
+                        status:
+                          type: string
+                          enum:
+                            - 在职
+                            - 停用
+                        isOwner:
+                          type: boolean
+                        version:
+                          type: integer
+                          exclusiveMinimum: 0
+                          maximum: 9007199254740991
+                        passwordState:
+                          type: string
+                          enum:
+                            - not_set
+                            - temporary_pending_change
+                            - temporary_expired
+                            - changed
+                        passwordExpiresAt:
+                          anyOf:
+                            - type: string
+                              format: date-time
+                              pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            - type: "null"
+                        hasSuccessfulLogin:
+                          type: boolean
+                        lastSuccessfulLoginAt:
+                          anyOf:
+                            - type: string
+                              format: date-time
+                              pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            - type: "null"
+                        lastSeenAt:
+                          anyOf:
+                            - type: string
+                              format: date-time
+                              pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            - type: "null"
+                      required:
+                        - id
+                        - tenantId
+                        - name
+                        - phoneMasked
+                        - status
+                        - isOwner
+                        - version
+                        - passwordState
+                        - passwordExpiresAt
+                        - hasSuccessfulLogin
+                        - lastSuccessfulLoginAt
+                        - lastSeenAt
+                      additionalProperties: false
+                  nextCursor:
+                    anyOf:
+                      - type: string
+                        minLength: 1
+                      - type: "null"
+                required:
+                  - items
+                  - nextCursor
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_employee_login.read
+      x-module: developer
+      x-audit:
+        kind: sensitive-read
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_employee_login_status_list
+  /api/v1/developer/customers/{tenantId}/employees/{employeeId}/login-records:
+    get:
+      operationId: developer_employee_login.record.list
+      summary: 按单一员工查看最近实际成功登录记录（只回签发时间与会话状态；不含会话标识、IP、UA、密码或哈希）
+      tags:
+        - developer_employee_login
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: employeeId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            exclusiveMinimum: 0
+            maximum: 200
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        issuedAt:
+                          type: string
+                          format: date-time
+                          pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        status:
+                          type: string
+                          enum:
+                            - active
+                            - revoked
+                            - expired
+                      required:
+                        - issuedAt
+                        - status
+                      additionalProperties: false
+                required:
+                  - items
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_employee_login.read
+      x-module: developer
+      x-audit:
+        kind: sensitive-read
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_employee_login_record_list
+  /api/v1/admin-accounts/{id}/employee-password-grant:
+    patch:
+      operationId: developer_employee_password.grant.update
+      summary: 唯一预置主账号本人对单个已停用预置子账号设置临时密码签发开关（独立布尔；强 If-Match；不改七项权限）
+      tags:
+        - developer_employee_password
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accountId:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  status:
+                    type: string
+                    enum:
+                      - active
+                      - disabled
+                  version:
+                    type: integer
+                    exclusiveMinimum: 0
+                    maximum: 9007199254740991
+                  permissions:
+                    maxItems: 7
+                    type: array
+                    items:
+                      type: string
+                      enum:
+                        - api_integration.create
+                        - api_integration.update
+                        - developer_customer_accounts.read
+                        - developer_customer_accounts.create
+                        - developer_customer_accounts.update
+                        - developer_tenants.create
+                        - developer_tenants.update
+                  canIssueEmployeePassword:
+                    type: boolean
+                required:
+                  - accountId
+                  - status
+                  - version
+                  - permissions
+                  - canIssueEmployeePassword
+                additionalProperties: false
+          headers:
+            ETag:
+              description: ETag 响应头
+              schema:
+                type: string
+                pattern: ^"\d+"$
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_employee_password.update
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_employee_password_grant_update
+      x-requires-if-match: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                granted:
+                  type: boolean
+              required:
+                - granted
+              additionalProperties: false
+  /api/v1/developer/customers/{tenantId}/employees/{employeeId}/temporary-password:
+    post:
+      operationId: developer_employee_password.employee.issue
+      summary: 对指定客户内单个普通在职员工签发 24 小时临时密码（仅确认标志 + 强 If-Match；首登强改；仅本次响应交付）
+      tags:
+        - developer_employee_password
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: employeeId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenantId:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  employeeId:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  version:
+                    type: integer
+                    exclusiveMinimum: 0
+                    maximum: 9007199254740991
+                  temporaryPassword:
+                    type: string
+                    minLength: 8
+                    maxLength: 128
+                  expiresAt:
+                    type: string
+                    format: date-time
+                    pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                required:
+                  - tenantId
+                  - employeeId
+                  - version
+                  - temporaryPassword
+                  - expiresAt
+                additionalProperties: false
+          headers:
+            ETag:
+              description: ETag 响应头
+              schema:
+                type: string
+                pattern: ^"\d+"$
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_employee_password.update
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_employee_password_employee_issue
+      x-requires-if-match: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirm:
+                  type: boolean
+                  const: true
+              required:
+                - confirm
+              additionalProperties: false
+  /api/v1/developer/overview:
+    get:
+      operationId: developer_overview.workbench.read
+      summary: 运维工作台只读聚合：客户/员工总量、最近 24h 真实访问在职员工数、服务状态与受限部署摘要
+      tags:
+        - developer_overview
+      security:
+        - adminCookieAuth: []
+      parameters: []
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  generatedAt:
+                    type: string
+                    format: date-time
+                    pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  statistics:
+                    type: object
+                    properties:
+                      customersTotal:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                      customersEnabled:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                      employeesTotal:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                      employeesActive:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                      recentlyActiveEmployees24h:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                      sampledAt:
+                        type: string
+                        format: date-time
+                        pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    required:
+                      - customersTotal
+                      - customersEnabled
+                      - employeesTotal
+                      - employeesActive
+                      - recentlyActiveEmployees24h
+                      - sampledAt
+                    additionalProperties: false
+                  service:
+                    type: object
+                    properties:
+                      application:
+                        type: object
+                        properties:
+                          status:
+                            type: string
+                            const: reachable
+                          observedAt:
+                            type: string
+                            format: date-time
+                            pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        required:
+                          - status
+                          - observedAt
+                        additionalProperties: false
+                      database:
+                        type: object
+                        properties:
+                          status:
+                            type: string
+                            enum:
+                              - ok
+                              - unknown
+                          sampledAt:
+                            anyOf:
+                              - type: string
+                                format: date-time
+                                pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                              - type: "null"
+                        required:
+                          - status
+                          - sampledAt
+                        additionalProperties: false
+                      status:
+                        type: string
+                        enum:
+                          - ok
+                          - degraded
+                          - unknown
+                      notices:
+                        type: array
+                        items:
+                          type: string
+                          enum:
+                            - DEPLOYMENT_SUMMARY_MISSING
+                            - DEPLOYMENT_SUMMARY_INVALID
+                            - DEPLOYMENT_SUMMARY_OVERSIZED
+                            - DEPLOYMENT_SUMMARY_UNREADABLE
+                            - DEPLOYMENT_SUMMARY_STALE
+                            - DEPLOYMENT_SUMMARY_FUTURE
+                            - DEPLOYMENT_ALERT_WARNING
+                            - DEPLOYMENT_ALERT_CRITICAL
+                            - DEPLOYMENT_LATEST_BACKUP_FAILED
+                            - DEPLOYMENT_BACKUP_UNKNOWN
+                    required:
+                      - application
+                      - database
+                      - status
+                      - notices
+                    additionalProperties: false
+                  deployment:
+                    type: object
+                    properties:
+                      status:
+                        type: string
+                        enum:
+                          - ok
+                          - stale
+                          - missing
+                          - invalid
+                          - oversized
+                          - unreadable
+                      capturedAt:
+                        anyOf:
+                          - type: string
+                            format: date-time
+                            pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          - type: "null"
+                      releases:
+                        anyOf:
+                          - maxItems: 10
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                version:
+                                  type: string
+                                  pattern: ^[0-9A-Za-z][0-9A-Za-z._-]{0,39}$
+                                releasedAt:
+                                  type: string
+                                  format: date-time
+                                  pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                commit:
+                                  type: string
+                                  pattern: ^[0-9a-f]{7,12}$
+                              required:
+                                - version
+                                - releasedAt
+                                - commit
+                              additionalProperties: false
+                          - type: "null"
+                      backups:
+                        anyOf:
+                          - maxItems: 10
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                at:
+                                  type: string
+                                  format: date-time
+                                  pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                result:
+                                  type: string
+                                  enum:
+                                    - success
+                                    - failed
+                              required:
+                                - at
+                                - result
+                              additionalProperties: false
+                          - type: "null"
+                      alerts:
+                        anyOf:
+                          - maxItems: 10
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                code:
+                                  type: string
+                                  enum:
+                                    - backup_failed
+                                    - backup_stale
+                                    - deployment_unhealthy
+                                    - certificate_expiring
+                                    - disk_pressure
+                                level:
+                                  type: string
+                                  enum:
+                                    - info
+                                    - warning
+                                    - critical
+                              required:
+                                - code
+                                - level
+                              additionalProperties: false
+                          - type: "null"
+                      notices:
+                        type: array
+                        items:
+                          type: string
+                          enum:
+                            - DEPLOYMENT_SUMMARY_MISSING
+                            - DEPLOYMENT_SUMMARY_INVALID
+                            - DEPLOYMENT_SUMMARY_OVERSIZED
+                            - DEPLOYMENT_SUMMARY_UNREADABLE
+                            - DEPLOYMENT_SUMMARY_STALE
+                            - DEPLOYMENT_SUMMARY_FUTURE
+                            - DEPLOYMENT_ALERT_WARNING
+                            - DEPLOYMENT_ALERT_CRITICAL
+                            - DEPLOYMENT_LATEST_BACKUP_FAILED
+                            - DEPLOYMENT_BACKUP_UNKNOWN
+                    required:
+                      - status
+                      - capturedAt
+                      - releases
+                      - backups
+                      - alerts
+                      - notices
+                    additionalProperties: false
+                required:
+                  - generatedAt
+                  - statistics
+                  - service
+                  - deployment
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_overview.read
+      x-module: developer
+      x-audit:
+        kind: sensitive-read
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_overview_workbench_read
+  /api/v1/developer/audit-logs:
+    get:
+      operationId: developer_audit.event.list
+      summary: 平台运维审计列表（时间倒序有界游标分页、result 筛选、白名单动作、脱敏投影、访问亦审计）
+      tags:
+        - developer_audit
+      security:
+        - adminCookieAuth: []
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            exclusiveMinimum: 0
+            maximum: 200
+        - name: result
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - success
+              - fail
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        occurredAt:
+                          type: string
+                          format: date-time
+                          pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        action:
+                          type: string
+                          enum:
+                            - api_integration.admin_auth.code
+                            - api_integration.admin_auth.delivery
+                            - api_integration.admin_auth.login
+                            - api_integration.admin_auth.logout
+                            - api_integration.admin_auth.me
+                            - api_integration.admin_auth.password_options
+                            - api_integration.admin_auth.password_login
+                            - api_integration.admin_auth.password_change
+                            - api_integration.admin_account.list
+                            - api_integration.admin_account.create
+                            - api_integration.admin_account.update
+                            - api_integration.admin_account.bootstrap
+                            - api_integration.admin_account.grant
+                            - api_integration.admin_account.grant_scope
+                            - api_integration.admin_account.designate_read_primary
+                            - api_integration.admin_account.grant_business_company
+                            - api_integration.admin_account.grant_dual_identity
+                            - api_integration.admin_account.password_reset
+                            - api_integration.admin_account.provision_disabled
+                            - api_integration.admin_account.provision_ops
+                            - developer_access.account.permissions.read
+                            - developer_access.account.permissions.update
+                            - developer_customer_accounts.directory.read
+                            - developer_customer_accounts.employee.list
+                            - developer_customer_accounts.employee.create
+                            - developer_customer_accounts.employee.status
+                            - developer_customer_accounts.employee.options
+                            - developer_customer_accounts.employee.rename
+                            - developer_customer_accounts.tenant.summary
+                            - developer_customer_accounts.customer.create
+                            - developer_tenants.customer.create
+                            - developer_tenants.customer.status
+                            - developer_tenants.customer.rename
+                            - developer_tenants.customer.suspend
+                            - developer_tenants.customer.resume
+                            - developer_business.tenants
+                            - developer_business.tenant
+                            - developer_business.companies
+                            - developer_business.company
+                            - developer_business.clear
+                            - developer_business.sales.list
+                            - developer_business.sales.detail
+                            - developer_business.purchase.list
+                            - developer_business.purchase.detail
+                            - developer_business.batches.list
+                            - developer_business.batches.detail
+                            - developer_employee_login.status.list
+                            - developer_employee_login.record.list
+                            - developer_employee_password.employee.issue
+                            - developer_employee_password.grant.update
+                            - developer_overview.workbench.read
+                            - developer_audit.event.list
+                        result:
+                          type: string
+                          enum:
+                            - success
+                            - fail
+                        operator:
+                          type: object
+                          properties:
+                            kind:
+                              type: string
+                              enum:
+                                - admin
+                                - ops_cli
+                                - unknown
+                            displayName:
+                              type: string
+                              minLength: 1
+                              maxLength: 64
+                          required:
+                            - kind
+                            - displayName
+                          additionalProperties: false
+                        targetType:
+                          type: string
+                          enum:
+                            - admin_account
+                            - admin_session
+                            - admin_login_code
+                            - tenant
+                            - employee
+                            - company
+                            - position
+                            - developer_read_grant
+                            - developer_dual_identity_grant
+                            - developer_business
+                            - overview
+                            - audit_log
+                            - http_request
+                            - session
+                            - other
+                        summaryCode:
+                          type: string
+                          enum:
+                            - account_bootstrapped
+                            - account_created
+                            - account_updated
+                            - account_listed
+                            - grant_changed
+                            - scope_grant_changed
+                            - primary_designated
+                            - company_grant_changed
+                            - dual_identity_granted
+                            - password_reset
+                            - accounts_provisioned
+                            - auth_event
+                            - permission_snapshot_read
+                            - permission_snapshot_updated
+                            - customer_directory_read
+                            - customer_employee_read
+                            - customer_employee_created
+                            - customer_employee_status_changed
+                            - customer_employee_renamed
+                            - customer_employee_options_read
+                            - tenant_created
+                            - tenant_status_changed
+                            - tenant_renamed
+                            - employee_login_status_read
+                            - employee_login_records_read
+                            - employee_password_issued
+                            - employee_password_grant_updated
+                            - business_read
+                            - overview_read
+                            - audit_read
+                            - other_operation
+                      required:
+                        - occurredAt
+                        - action
+                        - result
+                        - operator
+                        - targetType
+                        - summaryCode
+                      additionalProperties: false
+                  nextCursor:
+                    anyOf:
+                      - type: string
+                        minLength: 1
+                      - type: "null"
+                required:
+                  - items
+                  - nextCursor
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: developer_audit.read
+      x-module: developer
+      x-audit:
+        kind: sensitive-read
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_developer_audit_event_list
 components:
   schemas:
     AuditLog:
@@ -13055,6 +14189,11 @@ components:
                   - developer_customer_accounts
                   - developer_tenants
                   - developer_business
+                  - developer_access
+                  - developer_employee_login
+                  - developer_employee_password
+                  - developer_overview
+                  - developer_audit
               actions:
                 type: array
                 items:
@@ -13175,6 +14314,11 @@ components:
                   - developer_customer_accounts
                   - developer_tenants
                   - developer_business
+                  - developer_access
+                  - developer_employee_login
+                  - developer_employee_password
+                  - developer_overview
+                  - developer_audit
               actions:
                 type: array
                 items:

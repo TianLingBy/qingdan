@@ -14,7 +14,8 @@ import {
 } from './accounts-ops.js';
 
 /**
- * #600 收尾：运维 CLI 的五项独立域授权。
+ * 运维 CLI 的独立域授权白名单（既有五项 + developer_access.read/update +
+ * developer_employee_login.read + developer_employee_password.update）。
  *
  * 固定白名单：developer_customer_accounts.read/create/update + developer_tenants.create/update。
  * 旧 `grant`（api_integration.create/update）保持兼容；不提供在线自助授权、不默认升级。
@@ -105,7 +106,7 @@ afterAll(async () => {
 describe('运维命令解析（固定 schema，不做任意字段拼接）', () => {
   const id = randomUUID();
 
-  it('接受 bootstrap / 旧 grant / 五项 grant-scope', () => {
+  it('接受 bootstrap / 旧 grant / 全部白名单 grant-scope', () => {
     expect(parseOperatorCommand(JSON.stringify({ op: 'bootstrap', name: '某人', phone: '13900000702' })).op).toBe('bootstrap');
     expect(
       parseOperatorCommand(JSON.stringify({ op: 'grant', id, action: 'update', granted: true })).op,
@@ -157,7 +158,7 @@ describe('运维命令解析（固定 schema，不做任意字段拼接）', () 
   });
 });
 
-describe('五项授权的授予/撤销与真实会话', () => {
+describe('独立域白名单授权的授予/撤销与真实会话', () => {
   it('授权后当前会话下一次请求可用；撤销后下一次请求 403；其他四项保持', async () => {
     const id = await accountWithScopes(['developer_customer_accounts.read']);
     const request = await adminSession(id);
@@ -195,7 +196,7 @@ describe('五项授权的授予/撤销与真实会话', () => {
     ).resolves.toMatchObject({ id: otherId });
   });
 
-  it('五项逐项授予/撤销生效，未知 id 404', async () => {
+  it('白名单逐项授予/撤销生效，未知 id 404', async () => {
     const id = await accountWithScopes([]);
     for (const scope of ALL_SCOPES) {
       await changeScopeGrant(test.database, id, scope, true);
@@ -225,7 +226,7 @@ describe('五项授权的授予/撤销与真实会话', () => {
 });
 
 describe('兼容与保护', () => {
-  it('旧 grant=create/update 仍然可用，且不改五项独立域', async () => {
+  it('旧 grant=create/update 仍然可用，且不改独立域授权', async () => {
     const first = await accountWithScopes(['developer_tenants.update']);
     await changeAdminGrant(test.database, first, 'create', true);
     await changeAdminGrant(test.database, first, 'update', true);

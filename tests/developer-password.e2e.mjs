@@ -12,7 +12,12 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = join(ROOT, 'apps/web/dist');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 const PHONE = '18900000001';
-const IDENTITY = { id: '11111111-1111-4111-8111-111111111111', name: '合成开发甲', scopes: ['api_integration.read'] };
+// 落点按实际授权选择：保留目录读 scope 时，密码登录成功仍进入客户目录（目录优先于仅名册入口）。
+const IDENTITY = {
+  id: '11111111-1111-4111-8111-111111111111',
+  name: '合成开发甲',
+  scopes: ['api_integration.read', 'developer_customer_accounts.read'],
+};
 const TENANT_ID = '22222222-2222-4222-8222-222222222222';
 
 const server = createServer(async (req, res) => {

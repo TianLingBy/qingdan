@@ -85,6 +85,8 @@ export const EnvSchema = z.object({
   APP_TIMEZONE: z.string().trim().min(1).default('Asia/Shanghai'),
   /** 对外基址；空 = 按请求 Host 推断同源（D59⑧ 同源校验）。 */
   PUBLIC_BASE_URL: optionalString,
+  /** 开发者后台独立私有 Origin；空 = 未设置，保持回退 PUBLIC_BASE_URL 的原行为。 */
+  DEVELOPER_BASE_URL: optionalString,
   /** 反向代理信任策略；默认 false，避免 `X-Forwarded-For` 伪造 `request.ip`。 */
   TRUST_PROXY,
 });
@@ -155,6 +157,8 @@ export interface AppConfig {
   readonly appTimezone: string;
   /** 空串 = 未配置，按请求 Host 推断同源。 */
   readonly publicBaseUrl: string;
+  /** 开发者后台唯一可信私有 Origin；空串 = 未设置（保持原行为）。 */
+  readonly developerBaseUrl: string;
   /**
    * Fastify `trustProxy`：`false` 不信任代理头；`true` 信任全部；
    * 数组 = 只信任列出的地址 / 网段。
@@ -201,6 +205,49 @@ function assertPublicBaseUrl(publicBaseUrl: string, nodeEnv: Env['NODE_ENV']): v
 }
 
 /**
+ * 校验开发者后台私有 `DEVELOPER_BASE_URL`（#659 第二阶段）。
+ *
+ * - 只接受纯 origin：不带用户信息、路径、查询、片段、通配符；原始路径最多一个末尾 `/`；
+ * - 生产环境只接受 HTTPS；
+ * - 未配置保持空串，回退到原 `PUBLIC_BASE_URL`/请求 Host 行为。
+ */
+function normalizeDeveloperBaseUrl(raw: string, nodeEnv: Env['NODE_ENV']): string {
+  if (raw === '') return '';
+  const fail = (reason: string): never => {
+    throw new ConfigError(
+      `DEVELOPER_BASE_URL 不合法（${reason}）：只接受有效纯 origin，` +
+        '不允许用户信息、路径、查询、片段或通配符；生产环境只接受 HTTPS。',
+    );
+  };
+  if (/[\s\\*]/.test(raw)) fail('包含空白、反斜杠或通配符');
+  if (raw.includes('?') || raw.includes('#')) fail('不允许查询或片段');
+  // 先对原始字符串做结构校验：非空 authority + 路径最多一个末尾 /；
+  // 否则 `https://host/work/..`、`https://host///` 会被 URL 归一化绕过。
+  const schemeAt = raw.indexOf('://');
+  if (schemeAt <= 0) fail('不是合法 URL');
+  const rest = raw.slice(schemeAt + 3);
+  const slashAt = rest.indexOf('/');
+  const authority = slashAt === -1 ? rest : rest.slice(0, slashAt);
+  const pathPart = slashAt === -1 ? '' : rest.slice(slashAt);
+  if (authority.length === 0) fail('缺少有效主机');
+  if (authority.includes('@')) fail('不允许用户信息');
+  if (pathPart !== '' && pathPart !== '/') fail('不允许路径，最多允许一个末尾斜杠');
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return fail('不是合法 URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') fail('只支持 http / https');
+  if (nodeEnv === 'production' && parsed.protocol !== 'https:') fail('生产环境只支持 HTTPS');
+  if (parsed.username !== '' || parsed.password !== '') fail('不允许用户信息');
+  if (parsed.search !== '' || parsed.hash !== '') fail('不允许查询或片段');
+  if (parsed.pathname !== '/' && parsed.pathname !== '') fail('不允许路径');
+  if (parsed.hostname === '' || parsed.origin === 'null') fail('缺少有效主机');
+  return parsed.origin;
+}
+
+/**
  * 读取并校验配置；校验失败时抛 `ConfigError`（main 里捕获后 `process.exit(1)`）。
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -214,6 +261,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const value = parsed.data;
   const publicBaseUrl = (value.PUBLIC_BASE_URL ?? '').replace(/\/+$/, '');
   assertPublicBaseUrl(publicBaseUrl, value.NODE_ENV);
+  const developerBaseUrl = normalizeDeveloperBaseUrl(value.DEVELOPER_BASE_URL ?? '', value.NODE_ENV);
   return Object.freeze({
     nodeEnv: value.NODE_ENV,
     port: value.PORT,
@@ -230,6 +278,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     sessionTtlDays: value.SESSION_TTL_DAYS,
     appTimezone: value.APP_TIMEZONE,
     publicBaseUrl,
+    developerBaseUrl,
     trustProxy: Array.isArray(value.TRUST_PROXY)
       ? Object.freeze([...value.TRUST_PROXY])
       : value.TRUST_PROXY,
@@ -261,6 +310,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     sessionTtlDays: 7,
     appTimezone: 'Asia/Shanghai',
     publicBaseUrl: '',
+    developerBaseUrl: '',
     trustProxy: false,
     ...overrides,
   });

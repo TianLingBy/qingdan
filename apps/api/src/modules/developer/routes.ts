@@ -4,6 +4,13 @@ import {
   DeveloperCustomerDirectoryQuerySchema, DeveloperCustomerEmployeeListQuerySchema,
   DeveloperCustomerEmployeeStatusInputSchema, DeveloperTenantStatusInputSchema,
   DeveloperCustomerNameInputSchema,
+  DeveloperAccountPermissionsUpdateInputSchema,
+  DeveloperEmployeeLoginRecordsQuerySchema,
+  DeveloperEmployeeLoginStatusQuerySchema,
+  DeveloperEmployeePasswordGrantInputSchema,
+  DeveloperEmployeePasswordIssueInputSchema,
+  DeveloperOverviewEmptyQuerySchema,
+  DeveloperAuditQuerySchema,
   PageQuerySchema, ROUTES, etagOf, routesOfModule,
 } from '@qingdan/contracts';
 import type { FastifyInstance } from 'fastify';
@@ -27,6 +34,14 @@ import { CustomerEmployeeCreateInputSchema, createCustomerEmployee } from './cus
 import { listCustomerEmployeeOptions } from './customer-employee-options.js';
 import { listTenantDirectory, listTenantEmployees } from './customer-directory.js';
 import { setTenantStatus, summarizeTenant } from './tenant-status.js';
+import { readAccountPermissions, updateAccountPermissions } from './access.js';
+import { listEmployeeLoginRecords, listEmployeeLoginStatuses } from './employee-login.js';
+import {
+  issueTemporaryEmployeePassword,
+  setEmployeePasswordIssueGrant,
+} from './employee-password.js';
+import { getDeveloperOverview } from './overview.js';
+import { listDeveloperAuditEvents } from './audit.js';
 
 function validate<T>(schema: z.ZodType<T>, raw: unknown): T {
   const result = schema.safeParse(raw);
@@ -89,9 +104,29 @@ function auditCustomerRead(
   );
 }
 
+const NO_STORE_DEVELOPER_OPERATIONS = new Set([
+  'developer_employee_login.status.list',
+  'developer_employee_login.record.list',
+  'developer_employee_password.grant.update',
+  'developer_employee_password.employee.issue',
+  'developer_overview.workbench.read',
+  'developer_audit.event.list',
+]);
+
 export function registerDeveloperRoutes(app: FastifyInstance, options: {config: AppConfig; smsSender: SmsSender}): void {
   const database = app.database;
   const { config, smsSender } = options;
+  // 敏感读响应统一禁缓存（含同请求的 4xx/5xx 错误响应）；只作用于本阶段新增两条只读端点。
+  app.addHook('onSend', async (request, reply, payload) => {
+    const operationId = (
+      request.routeOptions?.config as { operationId?: string } | undefined
+    )?.operationId;
+    if (operationId && NO_STORE_DEVELOPER_OPERATIONS.has(operationId)) {
+      reply.header('Cache-Control', 'no-store');
+      reply.header('Vary', 'Cookie');
+    }
+    return payload;
+  });
   mountRoutes(app, {
     routes: routesOfModule(ROUTES, 'developer'),
     failureObjectTypes: {
@@ -112,6 +147,14 @@ export function registerDeveloperRoutes(app: FastifyInstance, options: {config: 
       'developer_tenants.customer.status': 'tenant',
       'developer_tenants.customer.rename': 'tenant',
       'developer_customer_accounts.employee.rename': 'employee',
+      'developer_access.account.permissions.read': 'admin_account',
+      'developer_access.account.permissions.update': 'admin_account',
+      'developer_employee_login.status.list': 'tenant',
+      'developer_employee_login.record.list': 'employee',
+      'developer_employee_password.grant.update': 'admin_account',
+      'developer_employee_password.employee.issue': 'employee',
+      'developer_overview.workbench.read': 'overview',
+      'developer_audit.event.list': 'audit_log',
     },
     handlers: {
       // #605 / #612：11 条业务只读 / 选户端点共用一个入口，避免逐条复制权限与校验。
@@ -147,6 +190,126 @@ export function registerDeveloperRoutes(app: FastifyInstance, options: {config: 
         const row = await setAdminAccountStatus(db, actor, id, status, version);
         ctx.reply.header('ETag', etagOf(row.version));
         return dto(row);
+      },
+      'developer_access.account.permissions.read': async (ctx) => {
+        const db = ctx.app.database;
+        if (!db) throw new AppError('NOT_IMPLEMENTED', '开发者名册数据库未配置');
+        const session = await requireAdminScope(db, ctx.request, 'developer_access.read');
+        const { id } = validate(z.object({ id: z.string().uuid() }), ctx.request.params);
+        const row = await readAccountPermissions(db, ctx.request, session, id);
+        ctx.reply.header('ETag', etagOf(row.version));
+        return row;
+      },
+      'developer_access.account.permissions.update': async (ctx) => {
+        const db = ctx.app.database;
+        if (!db) throw new AppError('NOT_IMPLEMENTED', '开发者名册数据库未配置');
+        const session = await requireAdminScope(db, ctx.request, 'developer_access.update');
+        const { id } = validate(z.object({ id: z.string().uuid() }), ctx.request.params);
+        const version = expectedVersion(ctx.request.headers['if-match']);
+        const body = validate(DeveloperAccountPermissionsUpdateInputSchema, ctx.request.body);
+        const row = await updateAccountPermissions(
+          ctx.app.tenantWriteDatabase,
+          ctx.request,
+          session,
+          id,
+          version,
+          body,
+        );
+        ctx.reply.header('ETag', etagOf(row.version));
+        return row;
+      },
+      'developer_employee_login.status.list': async (ctx) => {
+        ctx.reply.header('Cache-Control', 'no-store');
+        ctx.reply.header('Vary', 'Cookie');
+        const db = ctx.app.database;
+        if (!db) throw new AppError('NOT_IMPLEMENTED', '开发者客户账号数据库未配置');
+        const { tenantId } = validate(
+          z.object({ tenantId: z.string().uuid() }),
+          ctx.request.params,
+        );
+        const query = validate(
+          DeveloperEmployeeLoginStatusQuerySchema,
+          ctx.request.query,
+        );
+        return listEmployeeLoginStatuses(db, ctx.request, tenantId, query);
+      },
+      'developer_employee_login.record.list': async (ctx) => {
+        ctx.reply.header('Cache-Control', 'no-store');
+        ctx.reply.header('Vary', 'Cookie');
+        const db = ctx.app.database;
+        if (!db) throw new AppError('NOT_IMPLEMENTED', '开发者客户账号数据库未配置');
+        const { tenantId, employeeId } = validate(
+          z.object({ tenantId: z.string().uuid(), employeeId: z.string().uuid() }),
+          ctx.request.params,
+        );
+        const query = validate(
+          DeveloperEmployeeLoginRecordsQuerySchema,
+          ctx.request.query,
+        );
+        return listEmployeeLoginRecords(db, ctx.request, tenantId, employeeId, query);
+      },
+      'developer_employee_password.grant.update': async (ctx) => {
+        ctx.reply.header('Cache-Control', 'no-store');
+        ctx.reply.header('Vary', 'Cookie');
+        const db = ctx.app.database;
+        if (!db) throw new AppError('NOT_IMPLEMENTED', '开发者名册数据库未配置');
+        const session = await requireAdminScope(db, ctx.request, 'developer_employee_password.update');
+        await requireAdminScope(db, ctx.request, 'developer_access.update');
+        const { id } = validate(z.object({ id: z.string().uuid() }), ctx.request.params);
+        const version = expectedVersion(ctx.request.headers['if-match']);
+        const body = validate(DeveloperEmployeePasswordGrantInputSchema, ctx.request.body);
+        const row = await setEmployeePasswordIssueGrant(
+          ctx.app.tenantWriteDatabase,
+          ctx.request,
+          session,
+          id,
+          version,
+          body.granted,
+        );
+        ctx.reply.header('ETag', etagOf(row.version));
+        return row;
+      },
+      'developer_employee_password.employee.issue': async (ctx) => {
+        ctx.reply.header('Cache-Control', 'no-store');
+        ctx.reply.header('Vary', 'Cookie');
+        const db = ctx.app.database;
+        if (!db) throw new AppError('NOT_IMPLEMENTED', '开发者客户账号数据库未配置');
+        const session = await requireAdminScope(db, ctx.request, 'developer_employee_password.update');
+        await requireAdminScope(db, ctx.request, 'developer_customer_accounts.read');
+        const { tenantId, employeeId } = validate(
+          z.object({ tenantId: z.string().uuid(), employeeId: z.string().uuid() }),
+          ctx.request.params,
+        );
+        const version = expectedVersion(ctx.request.headers['if-match']);
+        const body = validate(DeveloperEmployeePasswordIssueInputSchema, ctx.request.body);
+        const row = await issueTemporaryEmployeePassword(db, ctx.request, {
+          session,
+          passwordLoginEnabled: config.employeePasswordLoginEnabled,
+          tenantId,
+          employeeId,
+          expectedVersion: version,
+          body: { confirm: body.confirm },
+        });
+        ctx.reply.header('ETag', etagOf(row.version));
+        return row;
+      },
+      'developer_overview.workbench.read': async (ctx) => {
+        ctx.reply.header('Cache-Control', 'no-store');
+        ctx.reply.header('Vary', 'Cookie');
+        const db = ctx.app.database;
+        if (!db) throw new AppError('NOT_IMPLEMENTED', '开发者名册数据库未配置');
+        const session = await requireAdminScope(db, ctx.request, 'developer_overview.read');
+        validate(DeveloperOverviewEmptyQuerySchema, ctx.request.query);
+        return getDeveloperOverview(db, ctx.request, session);
+      },
+      'developer_audit.event.list': async (ctx) => {
+        ctx.reply.header('Cache-Control', 'no-store');
+        ctx.reply.header('Vary', 'Cookie');
+        const db = ctx.app.database;
+        if (!db) throw new AppError('NOT_IMPLEMENTED', '开发者名册数据库未配置');
+        const session = await requireAdminScope(db, ctx.request, 'developer_audit.read');
+        const query = validate(DeveloperAuditQuerySchema, ctx.request.query);
+        return listDeveloperAuditEvents(db, ctx.request, session, query);
       },
       'developer_customer_accounts.directory.read': async (ctx) => {
         const { db, session } = await customerDirectory(ctx);

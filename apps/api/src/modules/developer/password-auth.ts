@@ -16,8 +16,9 @@ import { hashSessionToken } from '../../platform/auth/session-store.js';
 import type { AppConfig } from '../../platform/config.js';
 import type { Database, SqlClient } from '../../platform/db/client.js';
 import { requestIdFor } from '../../platform/http/request-id.js';
-import { auditDeveloper, developerScopes } from './accounts.js';
+import { auditDeveloper } from './accounts.js';
 import { ADMIN_SESSION_COOKIE_NAME } from './auth.js';
+import { projectDeveloperIdentity } from './identity-projection.js';
 
 const AUTH = 'api_integration.admin_auth';
 const PASSWORD_LOGIN_ACTION = AUTH + '.password_login';
@@ -45,6 +46,12 @@ interface AccountRow {
   can_update_customer_accounts: boolean;
   can_create_tenants: boolean;
   can_update_tenants: boolean;
+  can_read_developer_access: boolean;
+  can_update_developer_access: boolean;
+  can_read_employee_login: boolean;
+  can_issue_employee_password: boolean;
+  can_read_developer_overview: boolean;
+  can_read_developer_audit: boolean;
 }
 
 interface PasswordRow {
@@ -65,14 +72,9 @@ export type DeveloperPasswordLoginResponse =
 
 const ACCOUNT_FIELDS =
   'id,name,phone,status,can_create,can_update,can_read_customer_accounts,' +
-  'can_create_customer_accounts,can_update_customer_accounts,can_create_tenants,can_update_tenants';
-
-function identity(row: AccountRow): DeveloperPasswordIdentity {
-  const scopes = developerScopes(row).flatMap(({ domain, actions }) =>
-    actions.map((action) => `${domain}.${action}`),
-  );
-  return { id: row.id, name: row.name, scopes };
-}
+  'can_create_customer_accounts,can_update_customer_accounts,can_create_tenants,can_update_tenants,' +
+  'can_read_developer_access,can_update_developer_access,can_read_employee_login,' +
+  'can_issue_employee_password,can_read_developer_overview,can_read_developer_audit';
 
 function requireDb(database: Database | null): Database {
   if (!database) throw new AppError('NOT_IMPLEMENTED', '数据库未配置');
@@ -220,7 +222,7 @@ export async function developerPasswordLogin(
     | {
         readonly kind: 'ok';
         readonly token: string;
-        readonly account: AccountRow;
+        readonly identity: DeveloperPasswordIdentity;
       }
     | { readonly kind: 'must_change' }
     | { readonly kind: 'invalid' };
@@ -280,7 +282,8 @@ export async function developerPasswordLogin(
     );
     await insertAttempt(tx, { phone, ip: ctx.request.ip, succeeded: true });
     await auditSuccess(tx, ctx, PASSWORD_LOGIN_ACTION, account.id, sessionId);
-    return { kind: 'ok', token, account };
+    const projected = await projectDeveloperIdentity(tx, account, sessionId);
+    return { kind: 'ok', token, identity: projected };
   });
 
   if (result.kind === 'invalid') {
@@ -290,7 +293,7 @@ export async function developerPasswordLogin(
   if (result.kind === 'must_change') return { status: 'password_change_required' };
 
   setAdminCookie(ctx, result.token);
-  return { status: 'ok', ...identity(result.account) };
+  return { status: 'ok', ...result.identity };
 }
 
 export async function changeDeveloperPassword(
@@ -305,7 +308,7 @@ export async function changeDeveloperPassword(
     | {
         readonly kind: 'ok';
         readonly token: string;
-        readonly account: AccountRow;
+        readonly identity: DeveloperPasswordIdentity;
       }
     | { readonly kind: 'invalid' }
     | { readonly kind: 'same_password' };
@@ -381,7 +384,8 @@ export async function changeDeveloperPassword(
     );
     await insertAttempt(tx, { phone: input.phone, ip: ctx.request.ip, succeeded: true });
     await auditSuccess(tx, ctx, PASSWORD_CHANGE_ACTION, account.id, sessionId);
-    return { kind: 'ok', token, account };
+    const projected = await projectDeveloperIdentity(tx, account, sessionId);
+    return { kind: 'ok', token, identity: projected };
   });
 
   if (result.kind === 'invalid') {
@@ -395,5 +399,5 @@ export async function changeDeveloperPassword(
   }
 
   setAdminCookie(ctx, result.token);
-  return identity(result.account);
+  return result.identity;
 }

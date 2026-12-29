@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { v7 as uuidv7 } from 'uuid';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -314,5 +314,149 @@ describe('trustProxy 配置（X-Forwarded-For 不得伪造 request.ip）', () =>
       '10.0.0.0/8',
       '127.0.0.1',
     ]);
+  });
+});
+
+describe('开发者私有 Origin 与员工 Origin 隔离（#659 第二阶段）', () => {
+  const PRIVATE_ORIGIN = 'https://admin.example';
+  const EMPLOYEE_ORIGIN = 'https://app.example';
+  let test: TestDatabase;
+  let app: FastifyInstance;
+  let adminId: string;
+
+  async function adminCookie(): Promise<string> {
+    const token = randomBytes(32).toString('hex');
+    await test.database.query(
+      "INSERT INTO admin_session(id,account_id,token_hash,expires_at) VALUES ($1,$2,$3,now()+interval '1 day')",
+      [randomUUID(), adminId, hashSessionToken(token)],
+    );
+    return 'qingdan_admin_session=' + token;
+  }
+
+  async function employeeCookie(): Promise<string> {
+    const session = await createSession(test.database, {
+      tenantId: DEMO_IDS.tenantId,
+      employeeId: DEMO_IDS.salesEmployeeId,
+      ttlDays: 1,
+    });
+    return 'qingdan_session=' + session.token;
+  }
+
+  beforeAll(async () => {
+    test = await createTestDatabase();
+    await seed(test.database);
+    adminId = randomUUID();
+    await test.database.query(
+      "INSERT INTO admin_account(id,name,phone,status) VALUES ($1,'合成运维','13900001001','active')",
+      [adminId],
+    );
+    app = buildApp({
+      config: testConfig({
+        nodeEnv: 'production',
+        publicBaseUrl: EMPLOYEE_ORIGIN,
+        developerBaseUrl: PRIVATE_ORIGIN,
+      }),
+      database: test.database,
+    });
+    await app.ready();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await test?.database.close();
+  });
+
+  it('开发者写操作只认私有 Origin；员工 PUBLIC_BASE_URL 与缺失/非法来源均拒绝', async () => {
+    const devCookie = await adminCookie();
+    const allowed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/developer/auth/logout',
+      headers: { origin: PRIVATE_ORIGIN, cookie: devCookie },
+      payload: {},
+    });
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.json()).toEqual({ ok: true });
+
+    for (const headers of [
+      { origin: EMPLOYEE_ORIGIN },
+      {},
+      { origin: 'https://evil.example', referer: 'https://evil.example/x' },
+      { origin: 'https://evil.example', host: PRIVATE_ORIGIN.replace('https://', '') },
+      { origin: 'https://evil.example', 'x-forwarded-host': PRIVATE_ORIGIN.replace('https://', '') },
+    ]) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/developer/auth/logout',
+        headers: { ...headers, cookie: await adminCookie() },
+        payload: {},
+      });
+      expect(response.statusCode, JSON.stringify(headers)).toBe(403);
+      expect((response.json() as { code: string }).code).toBe('FORBIDDEN');
+    }
+  });
+
+  it('员工写操作仍只认 PUBLIC_BASE_URL；私有 Origin 与控制台 Cookie 都不生效', async () => {
+    const allowed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/logout',
+      headers: { origin: EMPLOYEE_ORIGIN, cookie: await employeeCookie() },
+      payload: {},
+    });
+    expect([200, 204]).toContain(allowed.statusCode);
+
+    const wrongOrigin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/logout',
+      headers: { origin: PRIVATE_ORIGIN, cookie: await employeeCookie() },
+      payload: {},
+    });
+    expect(wrongOrigin.statusCode).toBe(403);
+    expect((wrongOrigin.json() as { code: string }).code).toBe('FORBIDDEN');
+
+    const devCookieOnEmployee = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      headers: { cookie: await adminCookie() },
+    });
+    expect(devCookieOnEmployee.statusCode).toBe(401);
+
+    const employeeCookieOnDeveloper = await app.inject({
+      method: 'POST',
+      url: '/api/v1/developer/auth/logout',
+      headers: { origin: PRIVATE_ORIGIN, cookie: await employeeCookie() },
+      payload: {},
+    });
+    expect(employeeCookieOnDeveloper.statusCode).toBe(401);
+  });
+
+  it('未配置 DEVELOPER_BASE_URL 时保持原行为：开发者写操作回退到 PUBLIC_BASE_URL', async () => {
+    const fallback = buildApp({
+      config: testConfig({
+        nodeEnv: 'production',
+        publicBaseUrl: EMPLOYEE_ORIGIN,
+        developerBaseUrl: '',
+      }),
+      database: test.database,
+    });
+    await fallback.ready();
+    try {
+      const ok = await fallback.inject({
+        method: 'POST',
+        url: '/api/v1/developer/auth/logout',
+        headers: { origin: EMPLOYEE_ORIGIN, cookie: await adminCookie() },
+        payload: {},
+      });
+      expect(ok.statusCode).toBe(200);
+
+      const wrong = await fallback.inject({
+        method: 'POST',
+        url: '/api/v1/developer/auth/logout',
+        headers: { origin: PRIVATE_ORIGIN, cookie: await adminCookie() },
+        payload: {},
+      });
+      expect(wrong.statusCode).toBe(403);
+    } finally {
+      await fallback.close();
+    }
   });
 });

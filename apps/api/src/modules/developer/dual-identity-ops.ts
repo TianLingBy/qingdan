@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { AppError } from '@qingdan/contracts';
-import { createPgDatabase, type Database } from '../../platform/db/client.js';
+import { createPgDatabase, type Database, type SqlClient } from '../../platform/db/client.js';
 import { auditDeveloper } from './accounts.js';
 
 const MAX_COMMAND_BYTES = 4096;
@@ -51,89 +51,99 @@ export interface GrantDualIdentityResult {
   readonly adminAccountId: string | null;
 }
 
-/** 受控运维显式开通双身份授权；不修改任何密码/权限/会话。 */
-export async function grantDualIdentity(
-  db: Database,
-  input: GrantDualIdentityInput,
-): Promise<GrantDualIdentityResult> {
+function validateGrantInput(input: GrantDualIdentityInput): void {
   if (!/^1[0-9]{10}$/.test(input.phone)) {
     throw new AppError('VALIDATION_FAILED', '手机号格式不合法');
   }
   if (!input.employeeId && !input.adminAccountId) {
     throw new AppError('VALIDATION_FAILED', '至少提供一个已有账号 id');
   }
+}
 
-  return db.transaction(async (tx) => {
-    await tx.query(
-      `SELECT pg_advisory_xact_lock(hashtextextended('developer.dual_identity:' || $1, 0))`,
-      [input.phone],
-    );
+/** 事务内显式开通双身份授权；不修改任何密码/权限/会话。 */
+export async function grantDualIdentityInTx(
+  tx: SqlClient,
+  input: GrantDualIdentityInput,
+): Promise<GrantDualIdentityResult> {
+  validateGrantInput(input);
+  await tx.query(
+    `SELECT pg_advisory_xact_lock(hashtextextended('developer.dual_identity:' || $1, 0))`,
+    [input.phone],
+  );
 
-    let employeeId: string | null = null;
-    let adminAccountId: string | null = null;
+  let employeeId: string | null = null;
+  let adminAccountId: string | null = null;
 
-    if (input.employeeId) {
-      const {
-        rows: [row],
-      } = await tx.query<{ id: string; phone: string; status: string }>(
-        'SELECT id, phone, status FROM employee WHERE id = $1 FOR UPDATE',
-        [input.employeeId],
-      );
-      if (!row) throw new AppError('NOT_FOUND', '员工账号不存在');
-      if (row.phone !== input.phone) {
-        throw new AppError('VALIDATION_FAILED', '手机号与员工账号不匹配');
-      }
-      if (row.status !== '在职') {
-        throw new AppError('STATE_CONFLICT', '仅可为在职员工开通双身份');
-      }
-      employeeId = row.id;
-    }
-
-    if (input.adminAccountId) {
-      const {
-        rows: [row],
-      } = await tx.query<{ id: string; phone: string; status: string }>(
-        'SELECT id, phone, status FROM admin_account WHERE id = $1 FOR UPDATE',
-        [input.adminAccountId],
-      );
-      if (!row) throw new AppError('NOT_FOUND', '开发者账号不存在');
-      if (row.phone !== input.phone) {
-        throw new AppError('VALIDATION_FAILED', '手机号与开发者账号不匹配');
-      }
-      if (row.status !== 'active') {
-        throw new AppError('STATE_CONFLICT', '仅可为启用中的开发者账号开通双身份');
-      }
-      adminAccountId = row.id;
-    }
-
-    const existing = await tx.query(
-      'SELECT 1 FROM developer_dual_identity_grant WHERE phone = $1 FOR UPDATE',
-      [input.phone],
-    );
-    if (existing.rows.length > 0) {
-      throw new AppError('STATE_CONFLICT', '该手机号已开通双身份授权');
-    }
-
+  if (input.employeeId) {
     const {
-      rows: [operator],
-    } = await tx.query<{ operator: string }>('SELECT session_user AS operator');
-    await tx.query(
-      `INSERT INTO developer_dual_identity_grant
-         (phone, employee_id, admin_account_id, granted_by)
-       VALUES ($1, $2, $3, $4)`,
-      [input.phone, employeeId, adminAccountId, operator!.operator],
+      rows: [row],
+    } = await tx.query<{ id: string; phone: string; status: string }>(
+      'SELECT id, phone, status FROM employee WHERE id = $1 FOR UPDATE',
+      [input.employeeId],
     );
-    await auditDeveloper(tx, {
-      actorId: 'ops:' + operator!.operator,
-      requestId: randomUUID(),
-      action: 'api_integration.admin_account.grant_dual_identity',
-      objectType: 'developer_dual_identity_grant',
-      objectId: employeeId ?? adminAccountId ?? undefined,
-      source: 'cli',
-      changes: { employeeId, adminAccountId },
-    });
-    return { employeeId, adminAccountId };
+    if (!row) throw new AppError('NOT_FOUND', '员工账号不存在');
+    if (row.phone !== input.phone) {
+      throw new AppError('VALIDATION_FAILED', '手机号与员工账号不匹配');
+    }
+    if (row.status !== '在职') {
+      throw new AppError('STATE_CONFLICT', '仅可为在职员工开通双身份');
+    }
+    employeeId = row.id;
+  }
+
+  if (input.adminAccountId) {
+    const {
+      rows: [row],
+    } = await tx.query<{ id: string; phone: string; status: string }>(
+      'SELECT id, phone, status FROM admin_account WHERE id = $1 FOR UPDATE',
+      [input.adminAccountId],
+    );
+    if (!row) throw new AppError('NOT_FOUND', '开发者账号不存在');
+    if (row.phone !== input.phone) {
+      throw new AppError('VALIDATION_FAILED', '手机号与开发者账号不匹配');
+    }
+    if (row.status !== 'active') {
+      throw new AppError('STATE_CONFLICT', '仅可为启用中的开发者账号开通双身份');
+    }
+    adminAccountId = row.id;
+  }
+
+  const existing = await tx.query(
+    'SELECT 1 FROM developer_dual_identity_grant WHERE phone = $1 FOR UPDATE',
+    [input.phone],
+  );
+  if (existing.rows.length > 0) {
+    throw new AppError('STATE_CONFLICT', '该手机号已开通双身份授权');
+  }
+
+  const {
+    rows: [operator],
+  } = await tx.query<{ operator: string }>('SELECT session_user AS operator');
+  await tx.query(
+    `INSERT INTO developer_dual_identity_grant
+       (phone, employee_id, admin_account_id, granted_by)
+     VALUES ($1, $2, $3, $4)`,
+    [input.phone, employeeId, adminAccountId, operator!.operator],
+  );
+  await auditDeveloper(tx, {
+    actorId: 'ops:' + operator!.operator,
+    requestId: randomUUID(),
+    action: 'api_integration.admin_account.grant_dual_identity',
+    objectType: 'developer_dual_identity_grant',
+    objectId: employeeId ?? adminAccountId ?? undefined,
+    source: 'cli',
+    changes: { employeeId, adminAccountId },
   });
+  return { employeeId, adminAccountId };
+}
+
+/** 受控运维显式开通双身份授权；不修改任何密码/权限/会话。 */
+export async function grantDualIdentity(
+  db: Database,
+  input: GrantDualIdentityInput,
+): Promise<GrantDualIdentityResult> {
+  validateGrantInput(input);
+  return db.transaction((tx) => grantDualIdentityInTx(tx, input));
 }
 
 async function run(): Promise<void> {

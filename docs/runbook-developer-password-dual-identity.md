@@ -50,3 +50,18 @@ pnpm -C apps/web exec vitest run src/pages/developer
 ```
 
 真实 PostgreSQL 18 并发检查见 `apps/api/src/platform/db/db-concurrency.integration.ts`（`QINGDAN_TEST_DB` 指向可清空测试库，新增第 6 项双身份并发/授权/换号检查）。浏览器验收只使用合成数据，不写真实账号。
+
+## 受控运维：一次性预置独立运维主账号与停用子账号（#659，仅本地候选）
+
+本 CLI 只处理首次显式预置固定 1+7：一个启用中的独立运维主账号（对应租户唯一 owner）和七个从 INSERT 起即停用的子账号（对应七个非 owner 在职员工）。不签发密码、不生成会话、不修改任何员工数据、不复制员工密码；只使用专用 `ADMIN_OPS_DATABASE_URL`，命令只从标准输入传入，不接受命令行参数。
+
+```sh
+# stdin JSON 不超过 4096 字节；subAccounts 必须恰好 7 项
+echo '{"op":"provision-ops","tenantId":"<租户 id>","companyId":"<同户公司 id>","owner":{"employeeId":"<唯一 owner 员工 id>","phone":"<该员工当前 11 位手机号>"},"subAccounts":[{"employeeId":"<员工 id 1>","phone":"<手机号 1>"},{"employeeId":"<员工 id 2>","phone":"<手机号 2>"},{"employeeId":"<员工 id 3>","phone":"<手机号 3>"},{"employeeId":"<员工 id 4>","phone":"<手机号 4>"},{"employeeId":"<员工 id 5>","phone":"<手机号 5>"},{"employeeId":"<员工 id 6>","phone":"<手机号 6>"},{"employeeId":"<员工 id 7>","phone":"<手机号 7>"}]}' \
+  | ADMIN_OPS_DATABASE_URL=... node apps/api/dist/modules/developer/provision-ops.js
+```
+
+- 输入严格固定字段：`op`、`tenantId`、`companyId`、`owner`、`subAccounts`（恰好 7 项）；拒绝权限、状态、密码、会话或多余字段，拒绝重复员工/重复手机号。
+- 仅当运维名册为空、未指定主账号且目标无既有双身份授权时执行；逐一核对同租户、在职、手机号未变、唯一 owner 与指定主账号对应、子账号非 owner、租户与公司同户启用。
+- 单事务执行：正常运维锁与固定顺序行锁、本事务 `set_config('app.tenant_id', ...)` 租户上下文（不改 DB 角色）、双身份绑定、首个 bootstrap、主账号显式授予现有名册与客户/租户管理权限、指定唯一主账号并仅授权该单一公司只读；任一失败（含中途失败、重复或并发冲突）整笔回滚并逐项写脱敏平台审计。
+- 成功只输出汇总计数 `{"mainAccounts":1,"disabledAccounts":7}`；失败只输出固定错误码，不回显身份、手机号、连接或原始错误。

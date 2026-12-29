@@ -1,10 +1,16 @@
 import { QueryClientProvider } from '@tanstack/react-query';
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import type { DeveloperCustomerEmployee, DeveloperEmployeeLoginStatus } from '@qingdan/contracts';
 import { ApiError } from '../../api/client';
 import { createQueryClient } from '../../api/query';
 import type { DeveloperCustomersApi } from '../../api/developer-customers';
+import {
+  EmployeePasswordDeliveryDialog,
+  EmployeePasswordIssueConfirmDialog,
+} from './EmployeeOpsDialogs';
 import {
   CustomerDirectoryPage,
   CustomerDirectoryStandalonePage,
@@ -212,12 +218,12 @@ describe('轻单客户账号目录页面', () => {
     expect(html).not.toContain('去开发者登录');
   });
 
-  it('公共页头：业务只读只是站内链接，无名册 read 与 403 安全态都可见且不显示业务数据', () => {
+  it('公共页头：业务只读按真实 business.read 显示；无名册 read 与 403 安全态不显示业务数据', () => {
     // 独立登录成功后的落点固定，不改；业务只读是页头里的另一个站内入口。
     expect(DEVELOPER_CUSTOMERS_PAGE_PATH).toBe('/developer/customers');
     expect(DEVELOPER_BUSINESS_PAGE_PATH).toBe('/developer/business');
 
-    // 只被指定为业务只读、没有名册 read：页头照给入口，链接本身不推断授权。
+    // 具备 business.read、没有名册 read：业务只读入口可见且不请求业务数据。
     const noDirectoryRead = { id: 'a9', name: '开发乙', scopes: ['developer_business.read'] };
     const link = /<a [^>]*href="\/developer\/business"[^>]*>业务只读<\/a>/;
     const html = render(T1, noDirectoryRead);
@@ -228,9 +234,14 @@ describe('轻单客户账号目录页面', () => {
     expect(html).not.toContain('库存批次');
     expect(html).not.toContain('/api/v1/developer/business');
 
-    // 名册 403 安全态：旧语义不变（仍是“未获查看权限”），页头入口仍可见。
+    // 只有目录读、没有 business.read：不显示业务只读入口。
+    const noBusinessHtml = render(T1, READ_IDENTITY);
+    expect(noBusinessHtml).not.toMatch(link);
+
+    // 名册 403 安全态：旧语义不变（仍是“未获查看权限”）；business.read 时入口仍可见。
     const client = createQueryClient();
     const key = customerDirectoryKeys.customers('');
+    client.setQueryData(customerDirectoryKeys.identity, noDirectoryRead);
     client.setQueryData(key, { pages: [DIRECTORY], pageParams: [undefined] });
     const query = client.getQueryCache().find({ queryKey: key })!;
     (query as unknown as { setState: (state: unknown) => void }).setState({
@@ -619,5 +630,266 @@ describe('整户开户与整户状态（前端规则）', () => {
     expect(
       describeRenameError(new ApiError({ status: 409, code: 'VERSION_CONFLICT', message: 'x' })).kind,
     ).toBe('conflict');
+  });
+});
+
+describe('员工登录状态与单人临时密码签发（页面渲染门禁）', () => {
+  const OPS_TENANT = T1;
+  const DISABLED_TENANT = T2;
+  const LOGIN_IDENTITY = {
+    id: 'a-ops-login',
+    name: '合成登录读者',
+    scopes: ['developer_customer_accounts.read', 'developer_employee_login.read'],
+  };
+  const ISSUE_IDENTITY = {
+    id: 'a-ops-issue',
+    name: '合成签发者',
+    scopes: ['developer_customer_accounts.read', 'developer_employee_password.update'],
+  };
+  const NORMAL = {
+    id: 'eo1',
+    tenantId: OPS_TENANT,
+    name: '合成可签员工',
+    phoneMasked: '189****2001',
+    status: '在职' as const,
+    isOwner: false,
+    version: 7,
+  };
+  const OWNER = {
+    id: 'eo2',
+    tenantId: OPS_TENANT,
+    name: '合成主账号',
+    phoneMasked: '189****2002',
+    status: '在职' as const,
+    isOwner: true,
+    version: 2,
+  };
+  const DISABLED = {
+    id: 'eo3',
+    tenantId: OPS_TENANT,
+    name: '合成停用员工',
+    phoneMasked: '189****2003',
+    status: '停用' as const,
+    isOwner: false,
+    version: 3,
+  };
+  const MISSING_OWNER = {
+    id: 'eo4',
+    tenantId: OPS_TENANT,
+    name: '合成缺归属员工',
+    phoneMasked: '189****2004',
+    status: '在职' as const,
+    version: 4,
+  } as unknown as DeveloperCustomerEmployee;
+  const NONBOOL_OWNER = {
+    id: 'eo5',
+    tenantId: OPS_TENANT,
+    name: '合成非布尔归属员工',
+    phoneMasked: '189****2005',
+    status: '在职' as const,
+    isOwner: 'false' as unknown as boolean,
+    version: 5,
+  };
+  const OPS_EMPLOYEES: readonly DeveloperCustomerEmployee[] = [
+    NORMAL,
+    OWNER,
+    DISABLED,
+    MISSING_OWNER,
+    NONBOOL_OWNER,
+  ];
+  const STATUS_ROWS: readonly DeveloperEmployeeLoginStatus[] = [
+    {
+      id: NORMAL.id,
+      tenantId: OPS_TENANT,
+      name: NORMAL.name,
+      phoneMasked: NORMAL.phoneMasked,
+      status: '在职',
+      isOwner: false,
+      version: 7,
+      passwordState: 'temporary_pending_change',
+      passwordExpiresAt: '2026-12-31T04:00:00.000Z',
+      hasSuccessfulLogin: true,
+      lastSuccessfulLoginAt: '2026-12-29T01:02:03.000Z',
+      lastSeenAt: '2026-12-29T02:03:04.000Z',
+    },
+    {
+      id: OWNER.id,
+      tenantId: OPS_TENANT,
+      name: OWNER.name,
+      phoneMasked: OWNER.phoneMasked,
+      status: '在职',
+      isOwner: true,
+      version: 2,
+      passwordState: 'changed',
+      passwordExpiresAt: null,
+      hasSuccessfulLogin: false,
+      lastSuccessfulLoginAt: null,
+      lastSeenAt: null,
+    },
+    {
+      id: DISABLED.id,
+      tenantId: OPS_TENANT,
+      name: DISABLED.name,
+      phoneMasked: DISABLED.phoneMasked,
+      status: '停用',
+      isOwner: false,
+      version: 3,
+      passwordState: 'temporary_expired',
+      passwordExpiresAt: '2026-12-28T16:00:00.000Z',
+      hasSuccessfulLogin: true,
+      lastSuccessfulLoginAt: '2026-12-27T01:02:03.000Z',
+      lastSeenAt: null,
+    },
+    {
+      id: MISSING_OWNER.id,
+      tenantId: OPS_TENANT,
+      name: MISSING_OWNER.name,
+      phoneMasked: MISSING_OWNER.phoneMasked,
+      status: '在职',
+      isOwner: false,
+      version: 4,
+      passwordState: 'not_set',
+      passwordExpiresAt: null,
+      hasSuccessfulLogin: false,
+      lastSuccessfulLoginAt: null,
+      lastSeenAt: null,
+    },
+  ];
+
+  function rowMarkup(html: string, name: string): string {
+    return html.split('<tr').find((part) => part.includes(`>${name}<`)) ?? '';
+  }
+
+  function renderOps(
+    identity: typeof LOGIN_IDENTITY | typeof ISSUE_IDENTITY,
+    employees: readonly DeveloperCustomerEmployee[],
+    statuses: readonly DeveloperEmployeeLoginStatus[],
+    tenantId: string = OPS_TENANT,
+  ): string {
+    const client = createQueryClient();
+    client.setQueryData(customerDirectoryKeys.identity, identity);
+    client.setQueryData(customerDirectoryKeys.customers(''), {
+      pages: [DIRECTORY],
+      pageParams: [undefined],
+    });
+    client.setQueryData(customerDirectoryKeys.employees(tenantId, ''), {
+      pages: [{ items: employees, nextCursor: null }],
+      pageParams: [undefined],
+    });
+    if (statuses.length > 0) {
+      client.setQueryData(customerDirectoryKeys.employeeLoginStatuses(identity.id, tenantId, ''), {
+        pages: [{ items: statuses, nextCursor: null }],
+        pageParams: [undefined],
+      });
+    }
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <CustomerDirectoryPage api={neverCalled} initialTenantId={tenantId} />
+      </QueryClientProvider>,
+    );
+  }
+
+  it('仅登录读：展示密码状态/到期/成功登录/上海时间与历史入口，不出现签发按钮', () => {
+    const html = renderOps(LOGIN_IDENTITY, OPS_EMPLOYEES, STATUS_ROWS);
+    for (const header of ['密码状态', '到期时间', '成功登录', '最近成功登录', '最近实际访问']) {
+      expect(html.includes(`>${header}</th>`)).toBe(true);
+    }
+    expect(html.includes('最近实际访问不是实时在线')).toBe(true);
+    const normalRow = rowMarkup(html, NORMAL.name);
+    expect(normalRow.includes('临时待改')).toBe(true);
+    expect(normalRow.includes('2026-12-31 12:00:00')).toBe(true);
+    expect(normalRow.includes('2026-12-29 09:02:03')).toBe(true);
+    expect(normalRow.includes('2026-12-29 10:03:04')).toBe(true);
+    expect(normalRow.includes('登录记录')).toBe(true);
+    expect(normalRow.includes('签发临时密码')).toBe(false);
+    const ownerRow = rowMarkup(html, OWNER.name);
+    expect(ownerRow.includes('已改密')).toBe(true);
+    expect(ownerRow.includes('无成功登录')).toBe(true);
+    expect(ownerRow.includes('无成功登录记录')).toBe(true);
+    expect(ownerRow.includes('无访问记录')).toBe(true);
+    const disabledRow = rowMarkup(html, DISABLED.name);
+    expect(disabledRow.includes('临时已过期')).toBe(true);
+    expect(disabledRow.includes('2026-12-29 00:00:00')).toBe(true);
+    const missingRow = rowMarkup(html, MISSING_OWNER.name);
+    expect(missingRow.includes('未知')).toBe(true);
+    expect(missingRow.includes('未设置')).toBe(false);
+    expect(html.includes('签发临时密码')).toBe(false);
+  });
+
+  it('仅签发无登录读：不显示登录列与历史入口，仅在职普通员工且明确 isOwner=false 有签发入口', () => {
+    const html = renderOps(ISSUE_IDENTITY, OPS_EMPLOYEES, []);
+    expect(html.includes('>密码状态</th>')).toBe(false);
+    expect(html.includes('登录记录')).toBe(false);
+    expect(rowMarkup(html, NORMAL.name).includes('签发临时密码')).toBe(true);
+    expect(rowMarkup(html, OWNER.name).includes('签发临时密码')).toBe(false);
+    expect(rowMarkup(html, DISABLED.name).includes('签发临时密码')).toBe(false);
+    expect(rowMarkup(html, MISSING_OWNER.name).includes('签发临时密码')).toBe(false);
+    expect(rowMarkup(html, NONBOOL_OWNER.name).includes('签发临时密码')).toBe(false);
+  });
+
+  it('停用租户的在职普通员工也不出现签发入口', () => {
+    const employee = {
+      id: 'eo-disabled-tenant',
+      tenantId: DISABLED_TENANT,
+      name: '停用户可签员工',
+      phoneMasked: '189****2101',
+      status: '在职' as const,
+      isOwner: false,
+      version: 1,
+    };
+    const html = renderOps(ISSUE_IDENTITY, [employee], [], DISABLED_TENANT);
+    expect(html.includes('停用户可签员工')).toBe(true);
+    expect(html.includes('签发临时密码')).toBe(false);
+  });
+
+  it('确认与交付弹窗：纯说明无输入控件，动态合成明文只在交付组件展示', () => {
+    const secret = `合成临时-${randomBytes(9).toString('base64url')}`;
+    const target = {
+      identityId: ISSUE_IDENTITY.id,
+      tenantId: OPS_TENANT,
+      tenantName: '合成客户甲',
+      employeeId: NORMAL.id,
+      employeeName: NORMAL.name,
+      phoneMasked: NORMAL.phoneMasked,
+      version: 7,
+    };
+    const confirm = renderToStaticMarkup(
+      <EmployeePasswordIssueConfirmDialog
+        target={target}
+        pending={false}
+        onCancel={() => undefined}
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(confirm.includes('<input') || confirm.includes('<textarea') || confirm.includes('<select')).toBe(false);
+    for (const text of [
+      '合成客户甲',
+      NORMAL.name,
+      NORMAL.phoneMasked,
+      '旧密码',
+      '旧业务会话',
+      '24 小时',
+      '首次登录',
+      '强制修改密码',
+      '本次交付弹窗展示一次',
+    ]) {
+      expect(confirm.includes(text)).toBe(true);
+    }
+    const delivery = renderToStaticMarkup(
+      <EmployeePasswordDeliveryDialog
+        delivery={{
+          ...target,
+          version: 8,
+          temporaryPassword: secret,
+          expiresAt: '2026-12-31T04:00:00.000Z',
+        }}
+        onClose={() => undefined}
+      />,
+    );
+    expect(delivery.includes('<input') || delivery.includes('<textarea') || delivery.includes('<select')).toBe(false);
+    expect(delivery.includes(secret)).toBe(true);
+    expect(delivery.includes('2026-12-31 12:00:00')).toBe(true);
+    expect(delivery.includes('仅本次展示一次')).toBe(true);
+    expect(delivery.includes('v8')).toBe(true);
   });
 });

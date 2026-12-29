@@ -52,8 +52,8 @@ describe('OpenAPI 3.1 发射', () => {
     expect(doc.components.securitySchemes.bearerAuth).toMatchObject({ type: 'http', scheme: 'bearer' });
     const tags = (doc.tags as Array<{ name: string }>).map((t) => t.name);
     expect(tags).toEqual(DOMAIN_KEYS);
-    // #605 追加开发者业务只读域 developer_business（含 #600 两个开发者专属域，共 28 个）。
-    expect(tags).toHaveLength(28);
+    // #605 追加 developer_business；#659 追加 developer_access / developer_employee_login / developer_employee_password / developer_overview / developer_audit（共 33 个）。
+    expect(tags).toHaveLength(33);
   });
 
   it('公开端点不要求认证', () => {

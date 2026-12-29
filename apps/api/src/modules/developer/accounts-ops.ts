@@ -2,7 +2,9 @@
 // 单条 JSON 从标准输入传入，所有字段都走固定 schema，不做任意字段/SQL 拼接：
 //   首次开通：{"op":"bootstrap","name":"…","phone":"…"}
 //   旧名册授权（api_integration，兼容保留）：{"op":"grant","id":"…","action":"create|update","granted":true}
-//   #600 独立域授权（推荐）：{"op":"grant-scope","id":"…","scope":"developer_customer_accounts.read","granted":true}
+//   独立域授权（推荐，白名单含既有五项 + developer_access + developer_employee_login +
+//   developer_employee_password + developer_overview + developer_audit）：
+//     {"op":"grant-scope","id":"…","scope":"developer_customer_accounts.read","granted":true}
 //   #612 指定唯一主账号（只允许首次）：{"op":"designate-read-primary","id":"…"}
 //   #612 主账号逐公司授权：{"op":"business-company-grant","id":"…","tenantId":"…","companyId":"…","granted":true}
 // 运行：node apps/api/dist/modules/developer/accounts-ops.js
@@ -11,12 +13,21 @@ import { z } from 'zod';
 import { v7 as uuidv7 } from 'uuid';
 import { AdminAccountCreateInputSchema, AppError } from '@qingdan/contracts';
 import { createPgDatabase, type Database, type SqlClient } from '../../platform/db/client.js';
-import { auditDeveloper, lockAdminMaintenance, protectLastMaintainer } from './accounts.js';
+import {
+  auditDeveloper,
+  lockAdminMaintenance,
+  protectLastAccessMaintainer,
+  protectLastMaintainer,
+} from './accounts.js';
 
 /**
  * #600：可运维授予/撤销的独立域白名单。
  *
- * 只允许这五项；每项映射到 `admin_account` 的一个固定列。列名来自本表常量，
+ * 只允许白名单列出的独立域（既有五项、developer_access.read/update、
+ * developer_employee_login.read、developer_employee_password.update、
+ * developer_overview.read、developer_audit.read）；
+ * 每项映射到 `admin_account` 的一个固定列。
+ * 列名来自本表常量，
  * 不接受调用方传入的列名或 SQL 片段（禁止任意字段/SQL 拼接）。
  */
 export const OPERATOR_SCOPE_COLUMNS = {
@@ -25,6 +36,12 @@ export const OPERATOR_SCOPE_COLUMNS = {
   'developer_customer_accounts.update': 'can_update_customer_accounts',
   'developer_tenants.create': 'can_create_tenants',
   'developer_tenants.update': 'can_update_tenants',
+  'developer_access.read': 'can_read_developer_access',
+  'developer_access.update': 'can_update_developer_access',
+  'developer_employee_login.read': 'can_read_employee_login',
+  'developer_employee_password.update': 'can_issue_employee_password',
+  'developer_overview.read': 'can_read_developer_overview',
+  'developer_audit.read': 'can_read_developer_audit',
 } as const;
 export type OperatorScope = keyof typeof OPERATOR_SCOPE_COLUMNS;
 
@@ -103,7 +120,7 @@ function scopeColumn(scope: string): OperatorScope {
   return scope as OperatorScope;
 }
 
-async function operatorAudit(
+export async function operatorAudit(
   tx: SqlClient,
   action: string,
   id: string,
@@ -124,21 +141,29 @@ async function operatorAudit(
   });
 }
 
+export async function bootstrapAdminInTx(
+  tx: SqlClient,
+  name: string,
+  phone: string,
+  options?: { readonly provisionedKind?: 'main' | 'sub' },
+): Promise<string> {
+  await lockAdminMaintenance(tx);
+  if ((await tx.query('SELECT id FROM admin_account LIMIT 1')).rows.length) {
+    throw new AppError('STATE_CONFLICT', '已有管理员账号，首次开通不可重复');
+  }
+  const id = uuidv7();
+  // 应用 DB 用户没有 INSERT(can_create,can_update)，不能调用该入口创建高权限账号。
+  await tx.query(
+    `INSERT INTO admin_account(id,name,phone,can_create,can_update,provisioned_kind)
+     VALUES ($1,$2,$3,true,true,$4)`,
+    [id, name, phone, options?.provisionedKind ?? null],
+  );
+  await operatorAudit(tx, 'bootstrap', id);
+  return id;
+}
+
 export async function bootstrapAdmin(db: Database, name: string, phone: string): Promise<string> {
-  return db.transaction(async (tx) => {
-    await lockAdminMaintenance(tx);
-    if ((await tx.query('SELECT id FROM admin_account LIMIT 1')).rows.length) {
-      throw new AppError('STATE_CONFLICT', '已有管理员账号，首次开通不可重复');
-    }
-    const id = uuidv7();
-    // 应用 DB 用户没有 INSERT(can_create,can_update)，不能调用该入口创建高权限账号。
-    await tx.query(
-      'INSERT INTO admin_account(id,name,phone,can_create,can_update) VALUES ($1,$2,$3,true,true)',
-      [id, name, phone],
-    );
-    await operatorAudit(tx, 'bootstrap', id);
-    return id;
-  });
+  return db.transaction((tx) => bootstrapAdminInTx(tx, name, phone));
 }
 
 /** 旧版名册授权（api_integration.create / update），保持兼容。 */
@@ -164,9 +189,38 @@ export async function changeAdminGrant(
 
 /**
  * #600 独立域授权：只改白名单里的固定列，授予与撤销同一入口。
- * 与旧 `grant` 分离：撤/授这五项不会隐式改动 api_integration 的 can_create/can_update，
+ * 与旧 `grant` 分离：撤/授白名单独立域不会隐式改动 api_integration 的 can_create/can_update，
  * 也不改变「至少保留一名可启停账号的维护者」的既有保护。
  */
+async function applyScopeGrant(
+  tx: SqlClient,
+  id: string,
+  safeScope: OperatorScope,
+  granted: boolean,
+) {
+  const col = OPERATOR_SCOPE_COLUMNS[safeScope];
+  await lockAdminMaintenance(tx);
+  const result = await tx.query('SELECT 1 FROM admin_account WHERE id=$1 FOR UPDATE', [id]);
+  if (!result.rows.length) throw new AppError('NOT_FOUND');
+  if (safeScope === 'developer_access.update' && !granted) {
+    await protectLastAccessMaintainer(tx, id);
+  }
+  await tx.query(`UPDATE admin_account SET ${col}=$2,version=version+1 WHERE id=$1 AND ${col}<>$2`, [
+    id,
+    granted,
+  ]);
+  await operatorAudit(tx, 'grant_scope', id, { scope: safeScope, granted });
+}
+
+export async function changeScopeGrantInTx(
+  tx: SqlClient,
+  id: string,
+  scope: string,
+  granted: boolean,
+) {
+  return applyScopeGrant(tx, id, scopeColumn(scope), granted);
+}
+
 export async function changeScopeGrant(
   db: Database,
   id: string,
@@ -174,17 +228,7 @@ export async function changeScopeGrant(
   granted: boolean,
 ) {
   const safeScope = scopeColumn(scope);
-  const col = OPERATOR_SCOPE_COLUMNS[safeScope];
-  return db.transaction(async (tx) => {
-    await lockAdminMaintenance(tx);
-    const result = await tx.query('SELECT 1 FROM admin_account WHERE id=$1 FOR UPDATE', [id]);
-    if (!result.rows.length) throw new AppError('NOT_FOUND');
-    await tx.query(`UPDATE admin_account SET ${col}=$2,version=version+1 WHERE id=$1 AND ${col}<>$2`, [
-      id,
-      granted,
-    ]);
-    await operatorAudit(tx, 'grant_scope', id, { scope: safeScope, granted });
-  });
+  return db.transaction((tx) => applyScopeGrant(tx, id, safeScope, granted));
 }
 
 /**
@@ -194,40 +238,42 @@ export async function changeScopeGrant(
  * - 已有主账号时绝不覆盖/转移：同一 id 重复指定按幂等处理，另一个 id 一律 STATE_CONFLICT；
  * - 不存在自助或自动指定入口，也不从既有授权/会话推导。
  */
-export async function designateReadPrimary(db: Database, id: string): Promise<string> {
-  return db.transaction(async (tx) => {
-    await lockAdminMaintenance(tx);
-    const account = await tx.query<{ status: string }>('SELECT status FROM admin_account WHERE id=$1 FOR UPDATE', [
-      id,
-    ]);
-    if (!account.rows.length) throw new AppError('NOT_FOUND');
-    if (account.rows[0]!.status !== 'active') {
-      throw new AppError('STATE_CONFLICT', '只能指定启用中的账号为主账号');
-    }
-    const { rows } = await tx.query<{ account_id: string }>(
-      'SELECT account_id FROM developer_read_primary FOR UPDATE',
-    );
-    const current = rows[0]?.account_id;
-    if (current === id) {
-      // 同一人重复指定不改行、不产生第二条主账号记录；这不是转移。
-      await operatorAudit(tx, 'designate_read_primary', id, { accountId: id, unchanged: true });
-      return id;
-    }
-    if (current) {
+export async function designateReadPrimaryInTx(tx: SqlClient, id: string): Promise<string> {
+  await lockAdminMaintenance(tx);
+  const account = await tx.query<{ status: string }>('SELECT status FROM admin_account WHERE id=$1 FOR UPDATE', [
+    id,
+  ]);
+  if (!account.rows.length) throw new AppError('NOT_FOUND');
+  if (account.rows[0]!.status !== 'active') {
+    throw new AppError('STATE_CONFLICT', '只能指定启用中的账号为主账号');
+  }
+  const { rows } = await tx.query<{ account_id: string }>(
+    'SELECT account_id FROM developer_read_primary FOR UPDATE',
+  );
+  const current = rows[0]?.account_id;
+  if (current === id) {
+    // 同一人重复指定不改行、不产生第二条主账号记录；这不是转移。
+    await operatorAudit(tx, 'designate_read_primary', id, { accountId: id, unchanged: true });
+    return id;
+  }
+  if (current) {
+    throw new AppError('STATE_CONFLICT', '已指定其他开发者主账号，不可覆盖或转移');
+  }
+  try {
+    await tx.query('INSERT INTO developer_read_primary(account_id) VALUES ($1)', [id]);
+  } catch (error) {
+    // 绕过运维锁的并发写入由 singleton 唯一约束兜底，仍按“已有他人”拒绝。
+    if ((error as { code?: string }).code === '23505') {
       throw new AppError('STATE_CONFLICT', '已指定其他开发者主账号，不可覆盖或转移');
     }
-    try {
-      await tx.query('INSERT INTO developer_read_primary(account_id) VALUES ($1)', [id]);
-    } catch (error) {
-      // 绕过运维锁的并发写入由 singleton 唯一约束兜底，仍按“已有他人”拒绝。
-      if ((error as { code?: string }).code === '23505') {
-        throw new AppError('STATE_CONFLICT', '已指定其他开发者主账号，不可覆盖或转移');
-      }
-      throw error;
-    }
-    await operatorAudit(tx, 'designate_read_primary', id, { accountId: id });
-    return id;
-  });
+    throw error;
+  }
+  await operatorAudit(tx, 'designate_read_primary', id, { accountId: id });
+  return id;
+}
+
+export async function designateReadPrimary(db: Database, id: string): Promise<string> {
+  return db.transaction((tx) => designateReadPrimaryInTx(tx, id));
 }
 
 /**
@@ -238,6 +284,52 @@ export async function designateReadPrimary(db: Database, id: string): Promise<st
  * - 同一公司重复授予是幂等 no-op：ON CONFLICT DO NOTHING，不换 generation、不令当前选择失效；
  *   只有撤销删行后重新授予才产生新 generation。
  */
+export async function changeBusinessCompanyGrantInTx(
+  tx: SqlClient,
+  id: string,
+  tenantId: string,
+  companyId: string,
+  granted: boolean,
+) {
+  await lockAdminMaintenance(tx);
+  const account = await tx.query('SELECT 1 FROM admin_account WHERE id=$1 FOR SHARE', [id]);
+  if (!account.rows.length) throw new AppError('NOT_FOUND');
+  const primary = await tx.query('SELECT 1 FROM developer_read_primary WHERE account_id=$1 FOR SHARE', [id]);
+  if (!primary.rows.length) throw new AppError('FORBIDDEN', '仅可为已指定的开发者主账号授权');
+  const company = await tx.query('SELECT 1 FROM company WHERE id=$1 AND tenant_id=$2', [companyId, tenantId]);
+  if (!company.rows.length) throw new AppError('NOT_FOUND', '同户公司不存在');
+
+  if (granted) {
+    // 已授权行不做 UPDATE（触发器会在任何 UPDATE 上轮换 generation），重复授予保持幂等。
+    await tx.query(
+      `INSERT INTO developer_read_grant(account_id,tenant_id,company_id)
+       VALUES ($1,$2,$3)
+       ON CONFLICT (account_id,tenant_id,company_id) DO NOTHING`,
+      [id, tenantId, companyId],
+    );
+    await operatorAudit(
+      tx,
+      'grant_business_company',
+      id,
+      { accountId: id, tenantId, companyId, granted: true },
+      'developer_read_grant',
+    );
+    return;
+  }
+
+  const { rows } = await tx.query<{ removed: number }>(
+    'DELETE FROM developer_read_grant WHERE account_id=$1 AND tenant_id=$2 AND company_id=$3 RETURNING 1 AS removed',
+    [id, tenantId, companyId],
+  );
+  await operatorAudit(
+    tx,
+    'grant_business_company',
+    id,
+    { accountId: id, tenantId, companyId, granted: false, removed: rows.length > 0 },
+    'developer_read_grant',
+  );
+}
+
 export async function changeBusinessCompanyGrant(
   db: Database,
   id: string,
@@ -245,45 +337,7 @@ export async function changeBusinessCompanyGrant(
   companyId: string,
   granted: boolean,
 ) {
-  return db.transaction(async (tx) => {
-    await lockAdminMaintenance(tx);
-    const account = await tx.query('SELECT 1 FROM admin_account WHERE id=$1 FOR SHARE', [id]);
-    if (!account.rows.length) throw new AppError('NOT_FOUND');
-    const primary = await tx.query('SELECT 1 FROM developer_read_primary WHERE account_id=$1 FOR SHARE', [id]);
-    if (!primary.rows.length) throw new AppError('FORBIDDEN', '仅可为已指定的开发者主账号授权');
-    const company = await tx.query('SELECT 1 FROM company WHERE id=$1 AND tenant_id=$2', [companyId, tenantId]);
-    if (!company.rows.length) throw new AppError('NOT_FOUND', '同户公司不存在');
-
-    if (granted) {
-      // 已授权行不做 UPDATE（触发器会在任何 UPDATE 上轮换 generation），重复授予保持幂等。
-      await tx.query(
-        `INSERT INTO developer_read_grant(account_id,tenant_id,company_id)
-         VALUES ($1,$2,$3)
-         ON CONFLICT (account_id,tenant_id,company_id) DO NOTHING`,
-        [id, tenantId, companyId],
-      );
-      await operatorAudit(
-        tx,
-        'grant_business_company',
-        id,
-        { accountId: id, tenantId, companyId, granted: true },
-        'developer_read_grant',
-      );
-      return;
-    }
-
-    const { rows } = await tx.query<{ removed: number }>(
-      'DELETE FROM developer_read_grant WHERE account_id=$1 AND tenant_id=$2 AND company_id=$3 RETURNING 1 AS removed',
-      [id, tenantId, companyId],
-    );
-    await operatorAudit(
-      tx,
-      'grant_business_company',
-      id,
-      { accountId: id, tenantId, companyId, granted: false, removed: rows.length > 0 },
-      'developer_read_grant',
-    );
-  });
+  return db.transaction((tx) => changeBusinessCompanyGrantInTx(tx, id, tenantId, companyId, granted));
 }
 
 async function run() {

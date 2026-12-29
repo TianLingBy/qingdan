@@ -11,13 +11,17 @@ import {
 import { Alert, Button, Card, CardHeader, Field, FormGrid, Input } from '../../ui';
 import { LoginInteractiveStage } from '../../components/LoginInteractiveStage';
 import type { MeteorBackdropTone } from '../../components/MeteorBackdrop';
+import { clearDeveloperCaches } from './developer-cache';
+import { developerLandingPath } from './developer-ops-rules';
+import { useDeveloperLogout } from './developer-session';
 import './CustomerDirectoryPage.css';
 
 /**
  * 开发者后台独立登录（/developer/login）。
  *
  * - 只用开发者 auth 契约（独立 HttpOnly Cookie），不发员工会话或 bearer；
- * - 成功后直接进入真实客户目录 /developer/customers，不做可控外站 returnTo；
+ * - 成功后按实际授权选择私有落点（可读工作台优先；仅目录读者仍进客户目录；
+ *   无可访问项停留在登录页提示并给退出按钮），不做可控外站 returnTo；
  * - 内测密码登录默认关闭：开关加载中 / 失败 / 关闭都隐藏入口；
  * - 不在页面输出验证码/密码/凭据；401 与 403 文案分开。
  */
@@ -331,7 +335,7 @@ export function DeveloperPasswordLoginForm({
         )}
         <div className="dev-cust__section-h">
           <Button type="submit" variant="pri" disabled={pending}>
-            {pending ? '登录中…' : '登录并进入客户目录'}
+            {pending ? '登录中…' : '登录并进入后台'}
           </Button>
           {onSwitchToSms && (
             <Button variant="sm" onClick={onSwitchToSms}>
@@ -466,6 +470,23 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
   const [pendingCredentials, setPendingCredentials] = useState<PendingDeveloperCredentials | null>(
     null,
   );
+  const [noAccess, setNoAccess] = useState<{ readonly name: string } | null>(null);
+  const {
+    status: logoutStatus,
+    errorMessage: logoutError,
+    logout: logoutNoAccessAccount,
+    retryLogout: retryLogoutNoAccess,
+  } = useDeveloperLogout({
+    logoutFn: () => api.logout(),
+    onConfirmed: () => {
+      clearDeveloperCaches(queryClient);
+      setNoAccess(null);
+      setMode('sms');
+      setPendingCredentials(null);
+      setProblem(null);
+      setNotice('已退出开发者登录，请使用有权限的账号重新登录。');
+    },
+  });
 
   useEffect(() => {
     let active = true;
@@ -482,11 +503,32 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
     };
   }, []);
 
-  const completeLogin = async () => {
+  const completeLogin = async (identity: { readonly name: string; readonly scopes: readonly string[] }) => {
     setProblem(null);
-    // 登录身份变了：清掉旧开发者数据缓存再进真实客户目录。
-    queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
-    await navigate({ to: '/developer/customers', replace: true });
+    setNotice(null);
+    // 登录身份变了：清掉所有开发者查询缓存（保留员工会话缓存）。
+    clearDeveloperCaches(queryClient);
+    const landing = developerLandingPath(identity.scopes);
+    if (landing === null) {
+      setNoAccess({ name: identity.name });
+      return;
+    }
+    setNoAccess(null);
+    await navigate({ to: landing, replace: true });
+  };
+
+  const beginNoAccessLogout = () => {
+    if (logoutStatus === 'pending') return;
+    setNotice(null);
+    setProblem(null);
+    logoutNoAccessAccount();
+  };
+
+  const retryNoAccessLogout = () => {
+    if (logoutStatus === 'pending') return;
+    setNotice(null);
+    setProblem(null);
+    retryLogoutNoAccess();
   };
 
   const sendCode = useMutation({
@@ -503,7 +545,7 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
 
   const login = useMutation({
     mutationFn: () => api.login({ phone, code }),
-    onSuccess: completeLogin,
+    onSuccess: (identity) => completeLogin(identity),
     onError: (error) => {
       setNotice(null);
       setProblem(describeDeveloperAuthError(error));
@@ -513,18 +555,18 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
   const handlePasswordLogin = async (input: DeveloperPasswordLoginInput) => {
     const result = await api.passwordLogin(input);
     if (result.status === 'password_change_required') return result.status;
-    await completeLogin();
+    await completeLogin(result);
     return result.status;
   };
 
   const handlePasswordChange = async (newPassword: string) => {
     if (pendingCredentials === null) throw new Error('缺少当前登录信息，请重新登录');
-    await api.passwordChange({
+    const identity = await api.passwordChange({
       phone: pendingCredentials.phone,
       currentPassword: pendingCredentials.currentPassword,
       newPassword,
     });
-    await completeLogin();
+    await completeLogin(identity);
   };
 
   const bgTone: MeteorBackdropTone = login.isSuccess
@@ -553,7 +595,52 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
         </aside>
 
         <main className="lg-formpane" data-lg-card>
-          {mode === 'password' ? (
+          {noAccess ? (
+            <div className="lg-dev-form">
+              {logoutStatus === 'pending' ? (
+                <>
+                  <h2>正在退出开发者登录…</h2>
+                  <p className="lg-lead">正在等待服务端确认退出，确认前请勿离开设备。</p>
+                </>
+              ) : logoutStatus === 'failed' ? (
+                <>
+                  <h2>退出未确认</h2>
+                  <Alert kind="bad">
+                    {logoutError ?? '未确认退出，请勿离开设备。请检查网络后重试退出。'}
+                  </Alert>
+                  <p className="lg-lead">
+                    当前账号仍可能处于登录状态；请确认网络或服务状态后手动重试退出，退出请求不会自动重试。
+                  </p>
+                  <div className="lg-dev-submit">
+                    <Button
+                      variant="pri"
+                      disabled={false}
+                      onClick={retryNoAccessLogout}
+                    >
+                      重试退出
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h2>无可访问功能</h2>
+                  <p className="lg-lead">当前开发者账号没有可访问的运维功能，请联系平台负责人授予相应权限后重新登录。</p>
+                  <Alert kind="warn">
+                    已登录账号：{noAccess.name}。该账号的授权不包含任何可进入的开发者后台页面。
+                  </Alert>
+                  <div className="lg-dev-submit">
+                    <Button
+                      variant="pri"
+                      disabled={false}
+                      onClick={beginNoAccessLogout}
+                    >
+                      退出开发者登录
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : mode === 'password' ? (
             <DeveloperPasswordLoginForm
               onLogin={handlePasswordLogin}
               onChangeRequired={(credentials) => {
@@ -629,7 +716,7 @@ export function DeveloperLoginPage({ api = createDeveloperAuthApi() }: { readonl
                     login.mutate();
                   }}
                 >
-                  {login.isPending ? '登录中…' : '登录并进入客户目录'}
+                  {login.isPending ? '登录中…' : '登录并进入后台'}
                 </Button>
               </div>
 

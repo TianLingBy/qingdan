@@ -129,6 +129,21 @@ export const REQUIRED_MIGRATIONS: readonly string[] = [
   // #645 补修：加工厂持有来源明细表支撑按单实际持有/扣减/恢复；缺表会让库存
   // 持有与加工单发货路径直接 500，必须启动期拦住。
   '20261225000200_processor_holding_sources.sql',
+  // #659 第二阶段：developer_access 授权列、预置账号标记与固定权限写入函数；
+  // 缺列/函数会让运维授权读写与预置子账号启停规则直接失败。
+  '20261229000100_developer_access_control.sql',
+  // #659 第三阶段：员工登录状态读取授权列与 session 按户/员工/签发时间索引；
+  // 缺列会让员工登录状态与成功登录记录读取直接失败。
+  '20261230000100_developer_employee_login.sql',
+  // #659 第三阶段 B：普通员工临时密码签发独立开关列与固定受控变更函数；
+  // 缺列/函数会让签发开关、权限快照与临时密码签发直接失败。
+  '20261230000200_developer_employee_password.sql',
+  // #659 第四阶段：运维工作台/审计授权列、账号可操作性函数与脱敏审计投影函数；
+  // 缺列/函数会让工作台、审计列表与名册可操作性元数据直接失败。
+  '20261230000300_developer_ops_workbench.sql',
+  // #659 第五阶段 B 二次退回：D111 业务只读身份投影布尔函数；
+  // 缺函数会让开发者身份解析（/me 与各登录入口）失败。
+  '20261230000400_developer_business_identity.sql',
 ];
 
 export class SchemaOutOfDateError extends Error {
