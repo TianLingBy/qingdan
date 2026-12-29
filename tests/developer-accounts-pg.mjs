@@ -4,7 +4,10 @@ import { randomUUID, randomInt } from "node:crypto";
 import { createRequire } from "node:module";
 import { createPgDatabase } from "../apps/api/dist/platform/db/client.js";
 import { buildApp } from "../apps/api/dist/app.js";
-import { setAdminAccountStatus } from "../apps/api/dist/modules/developer/accounts.js";
+import {
+  protectLastMaintainer,
+  setAdminAccountStatus,
+} from "../apps/api/dist/modules/developer/accounts.js";
 import { testConfig } from "../apps/api/dist/platform/config.js";
 import { purgeAdminLoginCodes } from "../apps/api/dist/modules/developer/retention.js";
 const { Client } = createRequire(
@@ -70,35 +73,106 @@ try {
     can_seed_update: false,
     can_remove_claim: false,
   });
-  // 两名维护者同时停用自己；名册上必须恰好留下一个可恢复账号的人。
+  const runtimeUrl = new URL(conn);
+  runtimeUrl.searchParams.set("options", "-c role=qingdan_app");
+  // 真实低权 PG 直接调用已有 protectLastMaintainer：唯一启用维护者必须被拒绝
+  // STATE_CONFLICT，且保护函数只读不改账号；验证后清理夹具以免干扰后续并发场景。
+  const soleMaintainerId = randomUUID();
+  await b.query(
+    "INSERT INTO admin_account(id,name,phone,can_update) VALUES($1,'合成唯一维护者',$2,true)",
+    [soleMaintainerId, "19" + String(randomInt(100000000, 1000000000))],
+  );
+  assert.equal(
+    (
+      await b.query(
+        "SELECT count(*)::int AS n FROM admin_account WHERE id<>$1 AND status='active' AND can_update",
+        [soleMaintainerId],
+      )
+    ).rows[0].n,
+    0,
+    "合成库此时应只有这一名启用维护者",
+  );
+  const { database: soleDatabase } = createPgDatabase(runtimeUrl.toString());
+  try {
+    assert.equal(
+      (await soleDatabase.query("SELECT current_user AS u")).rows[0].u,
+      "qingdan_app",
+    );
+    await assert.rejects(
+      soleDatabase.transaction((tx) => protectLastMaintainer(tx, soleMaintainerId)),
+      (e) => e?.code === "STATE_CONFLICT" && e?.message?.includes("至少一名"),
+    );
+  } finally {
+    await soleDatabase.close();
+  }
+  const {
+    rows: [soleAfter],
+  } = await b.query("SELECT status, version FROM admin_account WHERE id=$1", [
+    soleMaintainerId,
+  ]);
+  assert.deepEqual(soleAfter, { status: "active", version: 1 });
+  await b.query("UPDATE admin_account SET status='disabled' WHERE id=$1", [
+    soleMaintainerId,
+  ]);
+
+  // 两名维护者同时停用自己：D113 一律拒绝 STATE_CONFLICT，账号、版本、会话与审计零副作用。
   const actors = [];
   for (let i = 0; i < 2; i++) {
     const accountId = randomUUID(),
       sessionId = randomUUID(),
-      requestId = randomUUID();
+      requestId = randomUUID(),
+      phone = "19" + String(randomInt(100000000, 1000000000));
     await b.query(
       "INSERT INTO admin_account(id,name,phone,can_update) VALUES($1,'测试维护者',$2,true)",
-      [accountId, "19" + String(randomInt(100000000, 1000000000))],
+      [accountId, phone],
     );
     await b.query(
       "INSERT INTO admin_session(id,account_id,token_hash,expires_at) VALUES ($1,$2,$3,now()+interval '1 hour')",
       [sessionId, accountId, randomUUID()],
     );
-    actors.push({ accountId, sessionId, requestId });
+    await b.query(
+      `INSERT INTO admin_login_code(id,phone,code_hash,expires_at,created_at,request_ip)
+       VALUES ($1,$2,'合成摘要',now()+interval '5 minutes',now(),'198.51.100.30')`,
+      [randomUUID(), phone],
+    );
+    actors.push({ accountId, sessionId, requestId, phone });
   }
-  const runtimeUrl = new URL(conn);
-  runtimeUrl.searchParams.set("options", "-c role=qingdan_app");
+  const actorIds = actors.map((actor) => actor.accountId);
+  const snapshotActors = () =>
+    b.query(
+      `SELECT a.id, a.status, a.version, s.revoked_at,
+              (s.revoked_at IS NULL AND s.expires_at > now()) AS session_valid
+         FROM admin_account a JOIN admin_session s ON s.account_id=a.id
+        WHERE a.id=ANY($1::uuid[]) ORDER BY a.id`,
+      [actorIds],
+    );
+  const beforeSelfDisable = await snapshotActors();
   const { database } = createPgDatabase(runtimeUrl.toString());
   try {
-    const results = await Promise.allSettled(
+    const selfResults = await Promise.allSettled(
       actors.map((actor) =>
         setAdminAccountStatus(database, actor, actor.accountId, "disabled", 1),
       ),
     );
-    assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+    assert.equal(selfResults.length, 2);
+    assert.deepEqual(
+      selfResults.map((result) => result.status),
+      ["rejected", "rejected"],
+    );
+    for (const result of selfResults) {
+      assert.equal(result.reason?.code, "STATE_CONFLICT");
+    }
+    const afterSelfDisable = await snapshotActors();
+    assert.deepEqual(afterSelfDisable.rows, beforeSelfDisable.rows);
     assert.equal(
-      results.find((r) => r.status === "rejected")?.reason?.code,
-      "STATE_CONFLICT",
+      afterSelfDisable.rows.every(
+        (row) =>
+          row.status === "active" &&
+          row.version === 1 &&
+          row.revoked_at === null &&
+          row.session_valid === true,
+      ),
+      true,
     );
     const {
       rows: [counts],
@@ -106,9 +180,76 @@ try {
       `SELECT count(*) FILTER (WHERE a.status='active' AND s.revoked_at IS NULL)::int AS active,
       count(*) FILTER (WHERE a.status='disabled' AND s.revoked_at IS NOT NULL)::int AS revoked
       FROM admin_account a JOIN admin_session s ON s.account_id=a.id WHERE a.id=ANY($1::uuid[])`,
-      [actors.map((actor) => actor.accountId)],
+      [actorIds],
     );
-    assert.deepEqual(counts, { active: 1, revoked: 1 });
+    assert.deepEqual(counts, { active: 2, revoked: 0 });
+    const {
+      rows: [selfAudit],
+    } = await b.query(
+      "SELECT count(*)::int AS n FROM audit_log WHERE request_id=ANY($1::text[])",
+      [actors.map((actor) => actor.requestId)],
+    );
+    assert.equal(selfAudit.n, 0);
+    const { rows: selfCodes } = await b.query(
+      "SELECT consumed_at FROM admin_login_code WHERE phone=ANY($1::text[]) ORDER BY phone",
+      [actors.map((actor) => actor.phone)],
+    );
+    assert.equal(selfCodes.length, 2);
+    assert.equal(selfCodes.every((row) => row.consumed_at === null), true);
+
+    // 同一对维护者并发互停对方（非本人）：恰好一次成功；另一方排队后因账号/会话已被
+    // 前序事务撤销，在事务内 authorize 阶段以 UNAUTHENTICATED 拒绝，而非泛泛的“失败”。
+    const mutualResults = await Promise.allSettled([
+      setAdminAccountStatus(database, actors[0], actors[1].accountId, "disabled", 1),
+      setAdminAccountStatus(database, actors[1], actors[0].accountId, "disabled", 1),
+    ]);
+    assert.equal(
+      mutualResults.filter((result) => result.status === "fulfilled").length,
+      1,
+    );
+    const winnerIndex = mutualResults.findIndex(
+      (result) => result.status === "fulfilled",
+    );
+    const loserIndex = mutualResults.findIndex(
+      (result) => result.status === "rejected",
+    );
+    assert.deepEqual([winnerIndex, loserIndex].sort((x, y) => x - y), [0, 1]);
+    assert.equal(mutualResults[loserIndex].reason?.code, "UNAUTHENTICATED");
+    const winnerActor = actors[winnerIndex];
+    const loserActor = actors[loserIndex];
+    const winnerResult = mutualResults[winnerIndex].value;
+    assert.equal(winnerResult.id, loserActor.accountId);
+    assert.equal(winnerResult.status, "disabled");
+    assert.equal(winnerResult.version, 2);
+    const {
+      rows: mutualRows,
+    } = await b.query(
+      `SELECT a.id, a.status, a.version, s.revoked_at,
+              (s.revoked_at IS NULL AND s.expires_at > now()) AS session_valid
+         FROM admin_account a JOIN admin_session s ON s.account_id=a.id
+        WHERE a.id=ANY($1::uuid[]) ORDER BY a.id`,
+      [actorIds],
+    );
+    const mutualById = new Map(mutualRows.map((row) => [row.id, row]));
+    const winnerRow = mutualById.get(winnerActor.accountId);
+    const loserRow = mutualById.get(loserActor.accountId);
+    assert.equal(winnerRow.status, "active");
+    assert.equal(winnerRow.version, 1);
+    assert.equal(winnerRow.revoked_at, null);
+    assert.equal(winnerRow.session_valid, true);
+    assert.equal(loserRow.status, "disabled");
+    assert.equal(loserRow.version, 2);
+    assert.equal(loserRow.revoked_at === null, false);
+    assert.equal(loserRow.session_valid, false);
+    const {
+      rows: [finalCounts],
+    } = await b.query(
+      `SELECT count(*) FILTER (WHERE a.status='active' AND s.revoked_at IS NULL)::int AS active,
+      count(*) FILTER (WHERE a.status='disabled' AND s.revoked_at IS NOT NULL)::int AS revoked
+      FROM admin_account a JOIN admin_session s ON s.account_id=a.id WHERE a.id=ANY($1::uuid[])`,
+      [actorIds],
+    );
+    assert.deepEqual(finalCounts, { active: 1, revoked: 1 });
   } finally {
     await database.close();
   }
