@@ -87,4 +87,48 @@ describe('schema-guard 启动期结构检查', () => {
       );
     }
   });
+
+  it('20261230000100（员工登录状态读取）也必须登记并在缺失时拒绝', async () => {
+    const id = '20261230000100_developer_employee_login.sql';
+    expect(REQUIRED_MIGRATIONS).toContain(id);
+    const test = await open();
+    await test.database.query('DELETE FROM schema_migrations WHERE id = $1', [id]);
+    await expect(assertSchemaReady(test.database)).rejects.toThrow(SchemaOutOfDateError);
+    await expect(assertSchemaReady(test.database)).rejects.toThrow(
+      /缺少迁移 20261230000100_developer_employee_login\.sql/,
+    );
+  });
+
+  it('20261230000200（员工临时密码签发）也必须登记并在缺失时拒绝', async () => {
+    const id = '20261230000200_developer_employee_password.sql';
+    expect(REQUIRED_MIGRATIONS).toContain(id);
+    const test = await open();
+    await test.database.query('DELETE FROM schema_migrations WHERE id = $1', [id]);
+    await expect(assertSchemaReady(test.database)).rejects.toThrow(SchemaOutOfDateError);
+    await expect(assertSchemaReady(test.database)).rejects.toThrow(
+      /缺少迁移 20261230000200_developer_employee_password\.sql/,
+    );
+  });
+
+  it('20261230000300（工作台与审计投影）也必须登记并在缺失时拒绝', async () => {
+    const id = '20261230000300_developer_ops_workbench.sql';
+    expect(REQUIRED_MIGRATIONS).toContain(id);
+    const test = await open();
+    await test.database.query('DELETE FROM schema_migrations WHERE id = $1', [id]);
+    await expect(assertSchemaReady(test.database)).rejects.toThrow(SchemaOutOfDateError);
+    await expect(assertSchemaReady(test.database)).rejects.toThrow(
+      /缺少迁移 20261230000300_developer_ops_workbench\.sql/,
+    );
+  });
+
+  it('20261230000400（D111 业务只读身份投影）也必须登记并在缺失时拒绝', async () => {
+    const id = '20261230000400_developer_business_identity.sql';
+    expect(REQUIRED_MIGRATIONS).toContain(id);
+    const test = await open();
+    await test.database.query('DELETE FROM schema_migrations WHERE id = $1', [id]);
+    await expect(assertSchemaReady(test.database)).rejects.toThrow(SchemaOutOfDateError);
+    await expect(assertSchemaReady(test.database)).rejects.toThrow(
+      /缺少迁移 20261230000400_developer_business_identity\.sql/,
+    );
+  });
 });

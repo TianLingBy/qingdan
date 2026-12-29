@@ -154,6 +154,12 @@ describe('出厂预设的权限覆盖（#414 护栏）', () => {
       can_update_customer_accounts: true,
       can_create_tenants: true,
       can_update_tenants: true,
+      can_read_developer_access: true,
+      can_update_developer_access: true,
+      can_read_employee_login: true,
+      can_issue_employee_password: true,
+      can_read_developer_overview: true,
+      can_read_developer_audit: true,
     }).flatMap((entry) => entry.actions.map((action) => `${entry.domain}.${action}`));
     expect([...new Set(consoleRoutes.map((route) => `${route.domain}.${route.action}`))].sort()).toEqual(
       [...new Set([...grants, 'developer_business.read'])].sort(),
@@ -170,6 +176,12 @@ describe('出厂预设的权限覆盖（#414 护栏）', () => {
       can_update_customer_accounts: false,
       can_create_tenants: false,
       can_update_tenants: false,
+      can_read_developer_access: false,
+      can_update_developer_access: false,
+      can_read_employee_login: false,
+      can_issue_employee_password: false,
+      can_read_developer_overview: false,
+      can_read_developer_audit: false,
     });
     expect([...new Set(legacy.map((entry) => entry.domain))]).toEqual(['api_integration']);
   });

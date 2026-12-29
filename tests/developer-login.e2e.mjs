@@ -174,7 +174,7 @@ try {
   await page.getByRole('button', { name: '发送验证码' }).click();
   await page.getByText('验证码已发送').waitFor();
   await page.getByLabel('验证码').fill('123456');
-  await page.getByRole('button', { name: '登录并进入客户目录' }).click();
+  await page.getByRole('button', { name: '登录并进入后台' }).click();
   await page.waitForURL('**/developer/customers');
   await page.getByText('合成客户甲').waitFor();
   assert.ok(!seen.some((r) => r.path === '/api/v1/auth/me'), '不得调用员工 /auth/me');
@@ -228,7 +228,7 @@ try {
   await page.goto(`${base}/developer/login?returnTo=https%3A%2F%2Fevil.example%2Fsteal`);
   await page.getByLabel('手机号').fill('18900000001');
   await page.getByLabel('验证码').fill('123456');
-  await page.getByRole('button', { name: '登录并进入客户目录' }).click();
+  await page.getByRole('button', { name: '登录并进入后台' }).click();
   await page.waitForURL('**/developer/customers');
   assert.equal(new URL(page.url()).origin, base, '登录后必须留在站内，不认 returnTo');
   await page.getByText('改名客户').waitFor();

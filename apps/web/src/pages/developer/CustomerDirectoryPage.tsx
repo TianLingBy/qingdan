@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   CustomerEmployeeStatus,
   DeveloperCustomerCreateInput,
@@ -12,11 +12,17 @@ import type {
   DeveloperCustomerEmployeePage,
   DeveloperCustomerOwner,
   DeveloperCustomerTenant,
+  DeveloperEmployeeLoginStatus,
   DeveloperTenantSummary,
 } from '@qingdan/contracts';
 import { ApiError } from '../../api/client';
 import { createDeveloperCustomersApi, type DeveloperCustomersApi } from '../../api/developer-customers';
+import { developerOpsApi } from '../../api/developer-ops';
 import { PageHeader } from '../../components/PageHeader';
+import {
+  canIssueEmployeeTemporaryPassword,
+  canReadEmployeeLogin,
+} from '../../lib/developer-access';
 import {
   Alert,
   Button,
@@ -36,6 +42,33 @@ import {
   TableFooter,
   type Column,
 } from '../../ui';
+import {
+  EmployeeLoginRecordsDialog,
+  EmployeePasswordDeliveryDialog,
+  EmployeePasswordIssueConfirmDialog,
+  type EmployeeLoginRecordsTarget,
+  type EmployeePasswordDelivery,
+} from './EmployeeOpsDialogs';
+import { DeveloperLogoutScreen, DeveloperNav } from './DeveloperNav';
+import { useDeveloperLogout } from './developer-session';
+import {
+  EMPLOYEE_OPS_PAGE_LIMIT,
+  bumpEmployeeVersionInInfiniteData,
+  buildEmployeeLoginStatusIndex,
+  canIssueEmployeePasswordForTarget,
+  describeEmployeeLoginReadFailure,
+  describeEmployeePasswordIssueError,
+  lastSeenText,
+  lastSuccessfulLoginText,
+  matchEmployeeLoginStatus,
+  passwordExpiresText,
+  passwordStateLabel,
+  passwordStateTone,
+  successfulLoginText,
+  validateIssuedEmployeePassword,
+  type EmployeeOpsProblemView,
+  type EmployeePasswordIssueTarget,
+} from './developer-employee-ops';
 import './CustomerDirectoryPage.css';
 
 /**
@@ -69,6 +102,10 @@ export const customerDirectoryKeys = {
   employees: (tenantId: string, keyword: string) =>
     ['developer-customer-accounts', 'employees', tenantId, keyword] as const,
   employeeOptions: (tenantId: string) => ['developer-customer-accounts', 'employee-options', tenantId] as const,
+  employeeLoginStatuses: (identityId: string, tenantId: string, keyword: string) =>
+    ['developer-customer-accounts', 'employee-login-statuses', identityId, tenantId, keyword] as const,
+  employeeLoginRecords: (identityId: string, tenantId: string, employeeId: string) =>
+    ['developer-customer-accounts', 'employee-login-records', identityId, tenantId, employeeId] as const,
 };
 
 export type CustomerErrorView = {
@@ -488,11 +525,20 @@ function TenantStatus({ status }: { readonly status: DeveloperCustomerTenant['st
   );
 }
 
-function employeeColumns(
-  canUpdate: boolean,
-  onAction: (employee: DeveloperCustomerEmployee) => void,
-  onRename: (employee: DeveloperCustomerEmployee) => void,
-): readonly Column<DeveloperCustomerEmployee>[] {
+type EmployeeLoginViewPhase = 'loading' | 'error' | 'ready';
+
+function employeeColumns(input: {
+  readonly canUpdate: boolean;
+  readonly canReadLogin: boolean;
+  readonly canIssuePassword: boolean;
+  readonly canIssueForEmployee: (employee: DeveloperCustomerEmployee) => boolean;
+  readonly loginStatusPhase: EmployeeLoginViewPhase;
+  readonly getLoginStatus: (employee: DeveloperCustomerEmployee) => DeveloperEmployeeLoginStatus | null;
+  readonly onAction: (employee: DeveloperCustomerEmployee) => void;
+  readonly onRename: (employee: DeveloperCustomerEmployee) => void;
+  readonly onOpenRecords: (employee: DeveloperCustomerEmployee) => void;
+  readonly onIssuePassword: (employee: DeveloperCustomerEmployee) => void;
+}): readonly Column<DeveloperCustomerEmployee>[] {
   const columns: Column<DeveloperCustomerEmployee>[] = [
     { key: 'name', title: '员工', render: (e) => e.name },
     { key: 'phone', title: '手机号', mono: true, render: (e) => e.phoneMasked },
@@ -503,25 +549,106 @@ function employeeColumns(
     },
     { key: 'owner', title: '归属', render: (e) => (e.isOwner ? '主账号' : '员工') },
   ];
-  if (canUpdate) {
+  if (input.canReadLogin) {
+    const placeholder =
+      input.loginStatusPhase === 'loading'
+        ? '读取中…'
+        : input.loginStatusPhase === 'error'
+          ? '状态不可用'
+          : '未知';
+    const placeholderNode = <span className="dev-emp__muted">{placeholder}</span>;
+    columns.push(
+      {
+        key: 'passwordState',
+        title: '密码状态',
+        render: (e) => {
+          const status = input.getLoginStatus(e);
+          if (!status) return placeholderNode;
+          return (
+            <Status kind={passwordStateTone(status.passwordState)}>
+              {passwordStateLabel(status.passwordState)}
+            </Status>
+          );
+        },
+      },
+      {
+        key: 'passwordExpires',
+        title: '到期时间',
+        mono: true,
+        render: (e) => {
+          const status = input.getLoginStatus(e);
+          return status ? passwordExpiresText(status) : placeholderNode;
+        },
+      },
+      {
+        key: 'hasSuccessfulLogin',
+        title: '成功登录',
+        render: (e) => {
+          const status = input.getLoginStatus(e);
+          return status ? successfulLoginText(status) : placeholderNode;
+        },
+      },
+      {
+        key: 'lastSuccessfulLogin',
+        title: '最近成功登录',
+        mono: true,
+        render: (e) => {
+          const status = input.getLoginStatus(e);
+          return status ? lastSuccessfulLoginText(status) : placeholderNode;
+        },
+      },
+      {
+        key: 'lastSeen',
+        title: '最近实际访问',
+        mono: true,
+        render: (e) => {
+          const status = input.getLoginStatus(e);
+          return status ? lastSeenText(status) : placeholderNode;
+        },
+      },
+    );
+  }
+  if (input.canUpdate || input.canReadLogin || input.canIssuePassword) {
     columns.push({
       key: 'action',
       title: '操作',
       align: 'right',
-      render: (e) => (
-        <span>
-          {!e.isOwner && (
-            <>
-              <Button variant="sm" onClick={() => onRename(e)}>
+      render: (e) => {
+        const actions: ReactNode[] = [];
+        if (input.canUpdate) {
+          if (!e.isOwner) {
+            actions.push(
+              <Button key="rename" variant="sm" onClick={() => input.onRename(e)}>
                 改名
-              </Button>{' '}
-            </>
-          )}
-          <Button variant="sm" onClick={() => onAction(e)}>
-            {e.status === '在职' ? '停用' : '恢复'}
-          </Button>
-        </span>
-      ),
+              </Button>,
+            );
+          }
+          actions.push(
+            <Button key="status" variant="sm" onClick={() => input.onAction(e)}>
+              {e.status === '在职' ? '停用' : '恢复'}
+            </Button>,
+          );
+        }
+        if (input.canReadLogin) {
+          actions.push(
+            <Button key="login-records" variant="sm" onClick={() => input.onOpenRecords(e)}>
+              登录记录
+            </Button>,
+          );
+        }
+        if (input.canIssuePassword && input.canIssueForEmployee(e)) {
+          actions.push(
+            <Button key="issue-password" variant="sm" onClick={() => input.onIssuePassword(e)}>
+              签发临时密码
+            </Button>,
+          );
+        }
+        return actions.length > 0 ? (
+          <span className="dev-emp__row-actions">{actions}</span>
+        ) : (
+          <span className="dev-emp__muted">—</span>
+        );
+      },
     });
   }
   return columns;
@@ -543,6 +670,12 @@ type PendingStatusChange = {
 
 export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), initialTenantId }: CustomerDirectoryPageProps) {
   const queryClient = useQueryClient();
+  const {
+    status: logoutStatus,
+    errorMessage: logoutError,
+    logout,
+    retryLogout,
+  } = useDeveloperLogout({ logoutFn: () => api.logout() });
   const [keyword, setKeyword] = useState('');
   const [employeeKeyword, setEmployeeKeyword] = useState('');
   const [tenantId, setTenantId] = useState<string | null>(initialTenantId ?? null);
@@ -581,6 +714,15 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
   const [renameInputError, setRenameInputError] = useState<string | null>(null);
   const [renameProblem, setRenameProblem] = useState<EmployeeStatusProblem | null>(null);
   const [renameNotice, setRenameNotice] = useState<string | null>(null);
+  const [recordsTarget, setRecordsTarget] = useState<EmployeeLoginRecordsTarget | null>(null);
+  const [issueConfirm, setIssueConfirm] = useState<EmployeePasswordIssueTarget | null>(null);
+  const [delivery, setDelivery] = useState<EmployeePasswordDelivery | null>(null);
+  const [issuePending, setIssuePending] = useState(false);
+  const [issueProblem, setIssueProblem] = useState<EmployeeOpsProblemView | null>(null);
+  const issueInFlightRef = useRef(false);
+  const issueEpochRef = useRef(0);
+  const aliveRef = useRef(true);
+  const employeeRowsRef = useRef<readonly DeveloperCustomerEmployee[]>([]);
   // 延迟响应期间用户可能切户；用 ref 读「此刻仍选中的客户」，不依赖闭包里的旧 selected。
   const currentTenantId = useRef<string | null>(tenantId);
   currentTenantId.current = tenantId;
@@ -591,12 +733,16 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
     staleTime: 30_000,
     retry: false,
   });
-  // 不默认授权：identity 还没回来或失败时不显示操作；只认显式 update scope。
-  const canUpdate = identity.isSuccess && allowsEmployeeStatusUpdate(identity.data.scopes);
-  const canCreate = identity.isSuccess && allowsEmployeeCreate(identity.data.scopes);
-  const canCreateTenant = identity.isSuccess && allowsTenantCreate(identity.data.scopes);
-  const canUpdateTenant = identity.isSuccess && allowsTenantUpdate(identity.data.scopes);
-  const canReadTenant = identity.isSuccess && identity.data.scopes.includes('developer_customer_accounts.read');
+  const identityId = identity.isSuccess ? identity.data.id : null;
+  const scopes = identity.isSuccess ? identity.data.scopes : undefined;
+  // 不默认授权：identity 还没回来或失败时不显示操作；只认显式 scope。
+  const canUpdate = identity.isSuccess && allowsEmployeeStatusUpdate(scopes);
+  const canCreate = identity.isSuccess && allowsEmployeeCreate(scopes);
+  const canCreateTenant = identity.isSuccess && allowsTenantCreate(scopes);
+  const canUpdateTenant = identity.isSuccess && allowsTenantUpdate(scopes);
+  const canReadTenant = identity.isSuccess && scopes !== undefined && scopes.includes('developer_customer_accounts.read');
+  const canReadLogin = identity.isSuccess && canReadEmployeeLogin(scopes);
+  const canIssuePassword = identity.isSuccess && canIssueEmployeeTemporaryPassword(scopes);
 
   const customers = useInfiniteQuery({
     queryKey: customerDirectoryKeys.customers(keyword),
@@ -616,7 +762,204 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
     enabled: tenantId !== null,
   });
   const employeeRows = tenantId === null ? [] : (employees.data?.pages.flatMap((page) => page.items) ?? []);
+  employeeRowsRef.current = employeeRows;
   const selected = tenants.find((t) => t.tenantId === tenantId);
+
+  const loginStatusKeyword = employeeKeyword.trim();
+  const loginStatuses = useInfiniteQuery({
+    queryKey: customerDirectoryKeys.employeeLoginStatuses(
+      identityId ?? '',
+      tenantId ?? '',
+      loginStatusKeyword,
+    ),
+    queryFn: ({ pageParam }) =>
+      developerOpsApi.listEmployeeLoginStatuses(tenantId!, {
+        limit: EMPLOYEE_OPS_PAGE_LIMIT,
+        keyword: loginStatusKeyword === '' ? undefined : loginStatusKeyword,
+        cursor: pageParam,
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    enabled:
+      identityId !== null &&
+      tenantId !== null &&
+      canReadLogin &&
+      logoutStatus === 'idle' &&
+      problem?.kind !== 'blocked',
+  });
+  const loginStatusError = loginStatuses.isError
+    ? describeEmployeeLoginReadFailure(loginStatuses.error, 'statuses')
+    : null;
+  const loginStatusRows =
+    loginStatusError === null && loginStatuses.data
+      ? loginStatuses.data.pages.flatMap((page) => page.items)
+      : [];
+  const loginStatusIndex = buildEmployeeLoginStatusIndex(tenantId ?? '', loginStatusRows);
+  const loginStatusPhase: EmployeeLoginViewPhase =
+    loginStatusError !== null ? 'error' : loginStatuses.isSuccess ? 'ready' : 'loading';
+  const getLoginStatus = (employee: DeveloperCustomerEmployee): DeveloperEmployeeLoginStatus | null =>
+    tenantId === null ? null : matchEmployeeLoginStatus(loginStatusIndex, tenantId, employee);
+
+  const recordsQuery = useQuery({
+    queryKey: customerDirectoryKeys.employeeLoginRecords(
+      recordsTarget?.identityId ?? '',
+      recordsTarget?.tenantId ?? '',
+      recordsTarget?.employeeId ?? '',
+    ),
+    queryFn: () =>
+      developerOpsApi.listEmployeeLoginRecords(recordsTarget!.tenantId, recordsTarget!.employeeId, {
+        limit: EMPLOYEE_OPS_PAGE_LIMIT,
+      }),
+    enabled:
+      recordsTarget !== null &&
+      recordsTarget.identityId === identityId &&
+      recordsTarget.tenantId === tenantId &&
+      canReadLogin &&
+      logoutStatus === 'idle' &&
+      problem?.kind !== 'blocked',
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  const recordsError = recordsQuery.isError
+    ? describeEmployeeLoginReadFailure(recordsQuery.error, 'records')
+    : null;
+
+  const currentOpsContext = useRef<{
+    identityId: string | null;
+    tenantId: string | null;
+    canIssuePassword: boolean;
+  }>({ identityId: null, tenantId: null, canIssuePassword: false });
+  currentOpsContext.current = { identityId, tenantId, canIssuePassword };
+  const previousOpsContext = useRef<{
+    identityId: string | null;
+    tenantId: string | null;
+    canReadLogin: boolean;
+    canIssuePassword: boolean;
+    logoutStatus: string;
+  } | null>(null);
+
+  const clearOpsTransient = () => {
+    issueEpochRef.current += 1;
+    issueInFlightRef.current = false;
+    setIssuePending(false);
+    setRecordsTarget(null);
+    setIssueConfirm(null);
+    setDelivery(null);
+  };
+
+  const handleOpsBlocked = (view: EmployeeOpsProblemView) => {
+    clearOpsTransient();
+    setIssueProblem(null);
+    setNotice(null);
+    queryClient.removeQueries({ queryKey: ['developer-customer-accounts', 'employee-login-statuses'] });
+    queryClient.removeQueries({ queryKey: ['developer-customer-accounts', 'employee-login-records'] });
+    setProblem({ kind: 'blocked', title: view.title, desc: view.desc });
+  };
+
+  const refreshEmployeeOpsAll = async () => {
+    const invalidations: Promise<unknown>[] = [
+      queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'customers'] }),
+      queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'employees'] }),
+    ];
+    if (canReadLogin) {
+      invalidations.push(
+        queryClient.invalidateQueries({
+          queryKey: ['developer-customer-accounts', 'employee-login-statuses'],
+        }),
+      );
+    }
+    if (recordsTarget !== null) {
+      invalidations.push(
+        queryClient.invalidateQueries({
+          queryKey: ['developer-customer-accounts', 'employee-login-records'],
+        }),
+      );
+    }
+    await Promise.allSettled(invalidations);
+  };
+
+  // StrictMode 开发模式会 setup → cleanup → setup；卸载时作废在途签发，迟到响应不得展示。
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      issueEpochRef.current += 1;
+      issueInFlightRef.current = false;
+    };
+  }, []);
+
+  // 页面离开（pagehide / 浏览器历史返回）销毁敏感临时状态并作废在途签发。
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const destroyOnLeave = () => {
+      issueEpochRef.current += 1;
+      issueInFlightRef.current = false;
+      setIssuePending(false);
+      setRecordsTarget(null);
+      setIssueConfirm(null);
+      setDelivery(null);
+      setIssueProblem(null);
+    };
+    window.addEventListener('pagehide', destroyOnLeave);
+    window.addEventListener('popstate', destroyOnLeave);
+    return () => {
+      window.removeEventListener('pagehide', destroyOnLeave);
+      window.removeEventListener('popstate', destroyOnLeave);
+    };
+  }, []);
+
+  // 身份/客户/权限/退登变化时立即销毁旧的确认、交付与历史记录状态；旧请求全部作废。
+  useEffect(() => {
+    const previous = previousOpsContext.current;
+    previousOpsContext.current = {
+      identityId,
+      tenantId,
+      canReadLogin,
+      canIssuePassword,
+      logoutStatus,
+    };
+    if (previous !== null) {
+      clearOpsTransient();
+      setIssueProblem(null);
+      const shouldClearReadCaches =
+        (previous.tenantId !== null && previous.tenantId !== tenantId) ||
+        (previous.identityId !== null && previous.identityId !== identityId) ||
+        (previous.canReadLogin && !canReadLogin) ||
+        (previous.logoutStatus === 'idle' && logoutStatus !== 'idle');
+      if (shouldClearReadCaches) {
+        queryClient.removeQueries({
+          queryKey: ['developer-customer-accounts', 'employee-login-statuses'],
+        });
+        queryClient.removeQueries({
+          queryKey: ['developer-customer-accounts', 'employee-login-records'],
+        });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [identityId, tenantId, canReadLogin, canIssuePassword, logoutStatus]);
+
+  // 关闭历史记录弹窗后移除对应缓存；弹窗打开期间由 key + 目标校验隔离串数据。
+  useEffect(() => {
+    if (recordsTarget === null) {
+      queryClient.removeQueries({
+        queryKey: ['developer-customer-accounts', 'employee-login-records'],
+      });
+    }
+  }, [recordsTarget, queryClient]);
+
+  // 登录状态/记录读取 401/403：清屏旧内容并停止继续查询；不自动重试。
+  const blockedOpsError =
+    (loginStatusError?.kind === 'blocked' ? loginStatusError : null) ??
+    (recordsError?.kind === 'blocked' ? recordsError : null);
+  useEffect(() => {
+    if (blockedOpsError === null) return;
+    handleOpsBlocked(blockedOpsError);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blockedOpsError?.title, blockedOpsError?.desc]);
 
   const statusMutation = useMutation({
     mutationFn: (target: PendingStatusChange) =>
@@ -918,34 +1261,244 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
     optionsUnavailable ||
     !options.isSuccess;
 
+  const openEmployeeRecords = (employee: DeveloperCustomerEmployee) => {
+    if (!canReadLogin || identityId === null || tenantId === null || selected === undefined) return;
+    if (employee.tenantId !== tenantId) return;
+    setRecordsTarget({
+      identityId,
+      tenantId,
+      tenantName: selected.name,
+      employeeId: employee.id,
+      employeeName: employee.name,
+      phoneMasked: employee.phoneMasked,
+    });
+  };
+
+  const closeEmployeeRecords = () => setRecordsTarget(null);
+
+  const openIssuePassword = (employee: DeveloperCustomerEmployee) => {
+    if (issueInFlightRef.current || issuePending) return;
+    if (identityId === null || tenantId === null || selected === undefined) return;
+    if (
+      !canIssueEmployeePasswordForTarget({
+        scopes,
+        tenantId: selected.tenantId,
+        tenantStatus: selected.status,
+        employee,
+      })
+    ) {
+      return;
+    }
+    setIssueProblem(null);
+    setNotice(null);
+    setIssueConfirm({
+      identityId,
+      tenantId: selected.tenantId,
+      tenantName: selected.name,
+      employeeId: employee.id,
+      employeeName: employee.name,
+      phoneMasked: employee.phoneMasked,
+      version: employee.version,
+    });
+  };
+
+  const cancelIssuePassword = () => {
+    if (issuePending || issueInFlightRef.current) return;
+    setIssueConfirm(null);
+  };
+
+  const confirmIssuePassword = async () => {
+    if (issueInFlightRef.current || issuePending) return;
+    const target = issueConfirm;
+    if (target === null) return;
+    const contextBefore = currentOpsContext.current;
+    if (
+      contextBefore.identityId !== target.identityId ||
+      contextBefore.tenantId !== target.tenantId ||
+      !contextBefore.canIssuePassword
+    ) {
+      setIssueConfirm(null);
+      setIssueProblem({
+        kind: 'conflict',
+        title: '当前身份、客户或权限已变化',
+        desc: '已取消本次签发并重新加载最新目录与状态，请核对后再操作；不会自动重试或自动再签发。',
+      });
+      void refreshEmployeeOpsAll();
+      return;
+    }
+    const currentSelected = tenants.find((t) => t.tenantId === target.tenantId);
+    const currentEmployee = employeeRowsRef.current.find(
+      (e) => e.tenantId === target.tenantId && e.id === target.employeeId,
+    );
+    const eligible = canIssueEmployeePasswordForTarget({
+      scopes,
+      tenantId: target.tenantId,
+      tenantStatus: currentSelected?.status ?? '',
+      employee: currentEmployee,
+    });
+    if (
+      currentSelected === undefined ||
+      currentSelected.tenantId !== target.tenantId ||
+      currentSelected.status !== '启用' ||
+      !eligible ||
+      currentEmployee === undefined ||
+      currentEmployee.id !== target.employeeId ||
+      currentEmployee.tenantId !== target.tenantId ||
+      currentEmployee.version !== target.version ||
+      currentEmployee.name !== target.employeeName ||
+      currentEmployee.phoneMasked !== target.phoneMasked ||
+      currentEmployee.status !== '在职' ||
+      currentEmployee.isOwner !== false
+    ) {
+      setIssueConfirm(null);
+      setIssueProblem({
+        kind: 'conflict',
+        title: '目标员工或客户已变化',
+        desc: '已取消本次签发并重新加载最新目录与状态，请核对后再操作；不会自动重试或自动再签发。',
+      });
+      void refreshEmployeeOpsAll();
+      return;
+    }
+
+    setIssueProblem(null);
+    issueInFlightRef.current = true;
+    setIssuePending(true);
+    const epoch = issueEpochRef.current;
+    try {
+      const raw = await developerOpsApi.issueTemporaryEmployeePassword(
+        target.tenantId,
+        target.employeeId,
+        { confirm: true },
+        target.version,
+      );
+      const contextAfter = currentOpsContext.current;
+      if (
+        !aliveRef.current ||
+        issueEpochRef.current !== epoch ||
+        contextAfter.identityId !== target.identityId ||
+        contextAfter.tenantId !== target.tenantId ||
+        !contextAfter.canIssuePassword
+      ) {
+        // 迟到响应：直接丢弃，明文不进入任何状态或缓存。
+        return;
+      }
+      const checked = validateIssuedEmployeePassword(raw, target);
+      if (!checked.ok) {
+        setIssueConfirm(null);
+        setDelivery(null);
+        setIssueProblem({
+          kind: 'generic',
+          title: '签发响应未通过核对',
+          desc: '响应与目标、版本或契约不一致，未展示临时密码；已重新加载目录与状态，请核对后再操作；不会自动重试。',
+        });
+        void refreshEmployeeOpsAll();
+        return;
+      }
+      const { issued } = checked;
+      const bumpVersion = (data: unknown) =>
+        bumpEmployeeVersionInInfiniteData(data, target.tenantId, target.employeeId, issued.version);
+      queryClient.setQueriesData({ queryKey: ['developer-customer-accounts', 'employees'] }, bumpVersion);
+      queryClient.setQueriesData(
+        { queryKey: ['developer-customer-accounts', 'employee-login-statuses'] },
+        bumpVersion,
+      );
+      setIssueConfirm(null);
+      setDelivery({
+        identityId: target.identityId,
+        tenantId: target.tenantId,
+        tenantName: target.tenantName,
+        employeeId: target.employeeId,
+        employeeName: target.employeeName,
+        phoneMasked: target.phoneMasked,
+        version: issued.version,
+        temporaryPassword: issued.temporaryPassword,
+        expiresAt: issued.expiresAt,
+      });
+      setNotice(null);
+      void refreshEmployeeOpsAll();
+    } catch (error) {
+      const contextAfter = currentOpsContext.current;
+      if (
+        !aliveRef.current ||
+        issueEpochRef.current !== epoch ||
+        contextAfter.identityId !== target.identityId ||
+        contextAfter.tenantId !== target.tenantId ||
+        !contextAfter.canIssuePassword
+      ) {
+        return;
+      }
+      const view = describeEmployeePasswordIssueError(error);
+      if (view.kind === 'blocked') {
+        handleOpsBlocked(view);
+        return;
+      }
+      setIssueConfirm(null);
+      setDelivery(null);
+      setIssueProblem(view);
+      void refreshEmployeeOpsAll();
+    } finally {
+      if (aliveRef.current && issueEpochRef.current === epoch) {
+        issueInFlightRef.current = false;
+        setIssuePending(false);
+      }
+    }
+  };
+
+  const closeDelivery = () => setDelivery(null);
+
+  const loadMoreEmployees = async () => {
+    const tasks: Promise<unknown>[] = [];
+    if (employees.hasNextPage && !employees.isFetchingNextPage) tasks.push(employees.fetchNextPage());
+    if (canReadLogin && loginStatuses.hasNextPage && !loginStatuses.isFetchingNextPage) {
+      tasks.push(loginStatuses.fetchNextPage());
+    }
+    await Promise.allSettled(tasks);
+  };
+
+  const hasMoreEmployeePages =
+    employees.hasNextPage || (canReadLogin && loginStatuses.hasNextPage);
+  const employeePageLoading =
+    employees.isFetchingNextPage || (canReadLogin && loginStatuses.isFetchingNextPage);
+  const opsDialogBaseOpen =
+    logoutStatus === 'idle' && problem?.kind !== 'blocked' && blockedOpsError === null;
+  const recordsDialogOpen =
+    opsDialogBaseOpen &&
+    canReadLogin &&
+    recordsTarget !== null &&
+    recordsTarget.identityId === identityId &&
+    recordsTarget.tenantId === tenantId;
+  const issueConfirmOpen =
+    opsDialogBaseOpen &&
+    canIssuePassword &&
+    issueConfirm !== null &&
+    issueConfirm.identityId === identityId &&
+    issueConfirm.tenantId === tenantId;
+  const deliveryOpen =
+    opsDialogBaseOpen &&
+    canIssuePassword &&
+    delivery !== null &&
+    delivery.identityId === identityId &&
+    delivery.tenantId === tenantId;
+
+  if (logoutStatus !== 'idle') {
+    return (
+      <DeveloperLogoutScreen
+        status={logoutStatus}
+        message={logoutError}
+        onRetry={retryLogout}
+      />
+    );
+  }
+
   return (
     <div className="dev-cust">
-      {/*
-        公共页头：业务只读入口与登录身份、名册授权无关，401/403 安全态照样可见。
-        它只是站内链接，不取业务数据、不推断授权；目标路由由服务端独立校验。
-      */}
-      <PageHeader
-        title="轻单客户账号"
-        actions={
-          <>
-            <a className="link" href={DEVELOPER_BUSINESS_PAGE_PATH}>
-              业务只读
-            </a>
-            {identity.isSuccess && (
-              <Button
-                onClick={() => {
-                  void api.logout().finally(() => {
-                    queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
-                    if (typeof window !== 'undefined') window.location.assign('/developer/login');
-                  });
-                }}
-              >
-                退出开发者登录
-              </Button>
-            )}
-          </>
-        }
+      <DeveloperNav
+        identity={identity.isSuccess ? identity.data : null}
+        current="customers"
+        onLogout={logout}
+        loggingOut={false}
       />
+      <PageHeader title="轻单客户账号" />
 
       {problem?.kind === 'blocked' ? (
         <Card>
@@ -1205,7 +1758,47 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                   <div className="toolbar" role="search">
                     <Search value={employeeKeyword} onChange={setEmployeeKeyword} placeholder="搜索该客户员工" />
                   </div>
+                  {canReadLogin && (
+                    <p className="dev-cust__note dev-emp__hint">
+                      登录与访问状态只反映服务端记录：最近实际访问不是实时在线，未知或空值不代表未登录。
+                    </p>
+                  )}
                 </div>
+                {canReadLogin && loginStatusError !== null && loginStatusError.kind !== 'blocked' && (
+                  <div className="dev-cust__section dev-emp__alert">
+                    <Alert kind="warn">
+                      <div>{loginStatusError.title}</div>
+                      <div className="muted">{loginStatusError.desc}</div>
+                    </Alert>
+                    <div className="dev-emp__dialog-actions">
+                      <Button variant="sm" onClick={() => void loginStatuses.refetch()}>
+                        重试登录状态
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                {issueProblem !== null && issueProblem.kind !== 'blocked' && (
+                  <div className="dev-cust__section dev-emp__alert">
+                    <Alert kind="warn">
+                      <div>{issueProblem.title}</div>
+                      <div className="muted">{issueProblem.desc}</div>
+                    </Alert>
+                    <div className="dev-emp__dialog-actions">
+                      <Button
+                        variant="sm"
+                        onClick={() => {
+                          setIssueProblem(null);
+                          void refreshEmployeeOpsAll();
+                        }}
+                      >
+                        刷新状态核对
+                      </Button>
+                      <Button variant="sm" onClick={() => setIssueProblem(null)}>
+                        关闭提示
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 {employeeError ? (
                   <ErrorState title={employeeError.title} desc={employeeError.desc} onRetry={() => void employees.refetch()} />
                 ) : employeeState === 'loading' ? (
@@ -1214,36 +1807,51 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                   <EmptyState title="该客户还没有员工" desc="这里只显示属于该客户的账号。" />
                 ) : (
                   <>
-                    <Table
-                      columns={employeeColumns(
-                      canUpdate,
-                      (employee) =>
-                        setPending({ tenantId: selected.tenantId, tenantName: selected.name, employee }),
-                      (employee) => {
-                        setRenameInputError(null);
-                        setRenameProblem(null);
-                        setRenameNotice(null);
-                        setRenameEmployee({
-                          tenantId: selected.tenantId,
-                          employeeId: employee.id,
-                          version: employee.version,
-                          name: employee.name,
-                        });
-                      },
-                    )}
-                      rows={employeeRows}
-                      rowKey={(e) => e.id}
-                    />
+                    <div className={canReadLogin ? 'dev-emp__table dev-emp__table--wide' : undefined}>
+                      <Table
+                        columns={employeeColumns({
+                          canUpdate,
+                          canReadLogin,
+                          canIssuePassword,
+                          canIssueForEmployee: (employee) =>
+                            canIssueEmployeePasswordForTarget({
+                              scopes,
+                              tenantId: selected.tenantId,
+                              tenantStatus: selected.status,
+                              employee,
+                            }),
+                          loginStatusPhase,
+                          getLoginStatus,
+                          onAction: (employee) =>
+                            setPending({ tenantId: selected.tenantId, tenantName: selected.name, employee }),
+                          onRename: (employee) => {
+                            setRenameInputError(null);
+                            setRenameProblem(null);
+                            setRenameNotice(null);
+                            setRenameEmployee({
+                              tenantId: selected.tenantId,
+                              employeeId: employee.id,
+                              version: employee.version,
+                              name: employee.name,
+                            });
+                          },
+                          onOpenRecords: openEmployeeRecords,
+                          onIssuePassword: openIssuePassword,
+                        })}
+                        rows={employeeRows}
+                        rowKey={(e) => e.id}
+                      />
+                    </div>
                     <TableFooter
                       left={`共 ${employeeRows.length} 人`}
                       right={
-                        employees.hasNextPage ? (
+                        hasMoreEmployeePages ? (
                           <Button
                             variant="ghost"
-                            onClick={() => void employees.fetchNextPage()}
-                            disabled={employees.isFetchingNextPage}
+                            onClick={() => void loadMoreEmployees()}
+                            disabled={employeePageLoading}
                           >
-                            {employees.isFetchingNextPage ? '加载中…' : '加载更多'}
+                            {employeePageLoading ? '加载中…' : '加载更多'}
                           </Button>
                         ) : undefined
                       }
@@ -1553,6 +2161,30 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
             </Button>
           </ModalActs>
         </Modal>
+      )}
+
+      {recordsDialogOpen && recordsTarget !== null && (
+        <EmployeeLoginRecordsDialog
+          target={recordsTarget}
+          records={recordsError === null ? recordsQuery.data?.items : undefined}
+          loading={recordsQuery.isFetching && recordsQuery.data === undefined}
+          error={recordsError}
+          onRetry={() => void recordsQuery.refetch()}
+          onClose={closeEmployeeRecords}
+        />
+      )}
+
+      {issueConfirmOpen && issueConfirm !== null && (
+        <EmployeePasswordIssueConfirmDialog
+          target={issueConfirm}
+          pending={issuePending}
+          onCancel={cancelIssuePassword}
+          onConfirm={() => void confirmIssuePassword()}
+        />
+      )}
+
+      {deliveryOpen && delivery !== null && (
+        <EmployeePasswordDeliveryDialog delivery={delivery} onClose={closeDelivery} />
       )}
     </div>
   );

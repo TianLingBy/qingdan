@@ -7,6 +7,11 @@ import { ADMIN_ACCOUNT_ROUTES } from './admin-accounts.js';
 import { DEVELOPER_CUSTOMER_ROUTES } from './developer-customers.js';
 import { DEVELOPER_EMPLOYEE_CREATE_ROUTES } from './developer-employee-create.js';
 import { DEVELOPER_BUSINESS_ROUTES } from './developer-business-read.js';
+import { DEVELOPER_ACCESS_ROUTES } from './developer-access.js';
+import { DEVELOPER_EMPLOYEE_LOGIN_ROUTES } from './developer-employee-login.js';
+import { DEVELOPER_EMPLOYEE_PASSWORD_ROUTES } from './developer-employee-password.js';
+import { DEVELOPER_OVERVIEW_ROUTES } from './developer-overview.js';
+import { DEVELOPER_AUDIT_ROUTES } from './developer-audit.js';
 import { ScopeMatrixSchema } from './authz.js';
 import { WorkbenchEntryListSchema } from './workbench.js';
 import { PageQuerySchema, pageSchema } from './pagination.js';
@@ -390,6 +395,15 @@ export const ROUTES: readonly RouteDef[] = [
   // #605 / #612：唯一开发者主账号先选客户、再选已授权公司后的业务只读
   // （独立域 developer_business；选户 / 选公司 / 清除只改平台会话选择）
   ...DEVELOPER_BUSINESS_ROUTES,
+  // #659 第二阶段：预置停用子账号的可委派权限读取 / 完整集修改（独立域 developer_access）
+  ...DEVELOPER_ACCESS_ROUTES,
+  // #659 第三阶段：员工登录与密码状态、最近成功登录记录只读（独立域 developer_employee_login）
+  ...DEVELOPER_EMPLOYEE_LOGIN_ROUTES,
+  // #659 第三阶段 B：普通员工单人 24 小时临时密码签发与逐人独立开关（独立域 developer_employee_password）
+  ...DEVELOPER_EMPLOYEE_PASSWORD_ROUTES,
+  // #659 第四阶段：运维工作台只读聚合与平台运维审计脱敏列表
+  ...DEVELOPER_OVERVIEW_ROUTES,
+  ...DEVELOPER_AUDIT_ROUTES,
 ];
 
 export const ROUTE_PARAM = IdParam;

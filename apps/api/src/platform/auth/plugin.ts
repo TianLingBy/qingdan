@@ -119,7 +119,7 @@ export function assertCookieRequestSameOrigin(input: SameOriginInput): void {
 }
 
 export interface AuthPluginOptions {
-  readonly config: Pick<AppConfig, 'sessionTtlDays' | 'publicBaseUrl' | 'nodeEnv'>;
+  readonly config: Pick<AppConfig, 'sessionTtlDays' | 'publicBaseUrl' | 'developerBaseUrl' | 'nodeEnv'>;
   readonly resolveAdminSession: (database: Database, request: FastifyRequest) => Promise<AdminSessionIdentity>;
 }
 
@@ -154,7 +154,13 @@ export function registerAuthPlugin(app: FastifyInstance, options: AuthPluginOpti
         request.actorType = 'platform';
       }
       // 登录建立 Cookie，自身也必须防跨站登录。
-      if (isUnsafeMethod(request.method)) assertSameOrigin(request, options.config.publicBaseUrl);
+      // 配置了独立私有 Origin 后只认它；未配置才回退 PUBLIC_BASE_URL 保持原行为。
+      if (isUnsafeMethod(request.method)) {
+        assertSameOrigin(
+          request,
+          options.config.developerBaseUrl || options.config.publicBaseUrl,
+        );
+      }
       return;
     }
     if (isPublicRequest(request)) return;

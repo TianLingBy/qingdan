@@ -14,8 +14,8 @@
 
 ## 总览
 
-- 端点合计 **187** 个，分布在 **27** 个域。
-- 前端源码命中 **160** 个（粗判，不代表已接线）；
+- 端点合计 **195** 个，分布在 **32** 个域。
+- 前端源码命中 **168** 个（粗判，不代表已接线）；
   **27** 个源码未命中，其中 **25** 个列于文末（排除健康检查、支付和规范文档；不是派修清单）。
 
 ## A 采购单（`purchase`，10 个端点）
@@ -345,6 +345,49 @@
 | GET | `/developer/business/purchase/{id}` | `developer_business.read` | — | **未命中** | 采购单详情（单号 / 状态 / 行号与数量；不含金额、成本、供应商联系人） |
 | GET | `/developer/business/batches` | `developer_business.read` | — | **未命中** | 已选公司的库存批次列表（只回 id / 批次号 / 可用数量） |
 | GET | `/developer/business/batches/{id}` | `developer_business.read` | — | **未命中** | 库存批次详情（可用 / 剩余数量；不含锁价成本、商品名、保管人） |
+
+## 开发者运维授权（预置子账号可委派权限管理）（`developer_access`，2 个端点）
+
+> 平台开发者专用：scope 不属于员工权限体系，**不代表任何员工可调用**，员工端界面不展示。
+
+| 方法 | 路径 | 权限 | If-Match | 前端源码命中（粗判） | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/admin-accounts/{id}/permissions` | `developer_access.read` | — | ✓ | 读取预置停用运维子账号的可委派权限集（最小字段、不含姓名手机号） |
+| PATCH | `/admin-accounts/{id}/permissions` | `developer_access.update` | 是 | ✓ | 按完整权限集修改预置停用运维子账号的可委派权限（强 If-Match；逐项审计；不自动启用） |
+
+## 开发者员工登录状态与记录只读（员工登录与密码状态、最近成功登录）（`developer_employee_login`，2 个端点）
+
+> 平台开发者专用：scope 不属于员工权限体系，**不代表任何员工可调用**，员工端界面不展示。
+
+| 方法 | 路径 | 权限 | If-Match | 前端源码命中（粗判） | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/developer/customers/{tenantId}/employee-login-statuses` | `developer_employee_login.read` | — | ✓ | 按指定客户分页列出员工登录与密码状态（双授权：developer_employee_login.read + developer_customer_accounts.read；最小 |
+| GET | `/developer/customers/{tenantId}/employees/{employeeId}/login-records` | `developer_employee_login.read` | — | ✓ | 按单一员工查看最近实际成功登录记录（只回签发时间与会话状态；不含会话标识、IP、UA、密码或哈希） |
+
+## 开发者员工临时密码签发与逐人开关（普通员工 24 小时首登强改）（`developer_employee_password`，2 个端点）
+
+> 平台开发者专用：scope 不属于员工权限体系，**不代表任何员工可调用**，员工端界面不展示。
+
+| 方法 | 路径 | 权限 | If-Match | 前端源码命中（粗判） | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| PATCH | `/admin-accounts/{id}/employee-password-grant` | `developer_employee_password.update` | 是 | ✓ | 唯一预置主账号本人对单个已停用预置子账号设置临时密码签发开关（独立布尔；强 If-Match；不改七项权限） |
+| POST | `/developer/customers/{tenantId}/employees/{employeeId}/temporary-password` | `developer_employee_password.update` | 是 | ✓ | 对指定客户内单个普通在职员工签发 24 小时临时密码（仅确认标志 + 强 If-Match；首登强改；仅本次响应交付） |
+
+## 开发者运维工作台只读聚合（总量、服务状态与受限部署摘要）（`developer_overview`，1 个端点）
+
+> 平台开发者专用：scope 不属于员工权限体系，**不代表任何员工可调用**，员工端界面不展示。
+
+| 方法 | 路径 | 权限 | If-Match | 前端源码命中（粗判） | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/developer/overview` | `developer_overview.read` | — | ✓ | 运维工作台只读聚合：客户/员工总量、最近 24h 真实访问在职员工数、服务状态与受限部署摘要 |
+
+## 开发者运维审计只读（平台运维事件脱敏投影列表）（`developer_audit`，1 个端点）
+
+> 平台开发者专用：scope 不属于员工权限体系，**不代表任何员工可调用**，员工端界面不展示。
+
+| 方法 | 路径 | 权限 | If-Match | 前端源码命中（粗判） | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| GET | `/developer/audit-logs` | `developer_audit.read` | — | ✓ | 平台运维审计列表（时间倒序有界游标分页、result 筛选、白名单动作、脱敏投影、访问亦审计） |
 
 ## 前端源码未命中的端点（粗判，不是派修清单）
 

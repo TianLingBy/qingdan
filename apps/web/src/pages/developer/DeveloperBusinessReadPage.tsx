@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import type {
   DeveloperBusinessBatchDetail,
   DeveloperBusinessBatchListItem,
@@ -7,7 +8,9 @@ import type {
   DeveloperBusinessOrderDetail,
   DeveloperBusinessOrderListItem,
 } from '@qingdan/contracts';
+import { adminAccountKeys } from '../../api/admin-accounts';
 import { ApiError } from '../../api/client';
+import { createDeveloperAuthApi } from '../../api/developer-auth';
 import {
   createDeveloperBusinessReadApi,
   type DeveloperBusinessReadApi,
@@ -30,6 +33,8 @@ import {
   TableFooter,
   type Column,
 } from '../../ui';
+import { DeveloperLogoutScreen, DeveloperNav } from './DeveloperNav';
+import { useDeveloperLogout } from './developer-session';
 
 /**
  * #605 / #612 开发者主账号业务只读（/developer/business，独立路由）。
@@ -218,6 +223,19 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
   const fallbackApi = useMemo(() => createDeveloperBusinessReadApi(), []);
   const clientRef = useRef<DeveloperBusinessReadApi>(api ?? fallbackApi);
   clientRef.current = api ?? fallbackApi;
+  const identityQuery = useQuery({
+    queryKey: adminAccountKeys.me,
+    queryFn: () => createDeveloperAuthApi().me(),
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const {
+    status: logoutStatus,
+    errorMessage: logoutError,
+    logout,
+    retryLogout,
+  } = useDeveloperLogout();
 
   const [tenants, setTenants] = useState<readonly DeveloperBusinessOption[]>([]);
   const [tenantsLoading, setTenantsLoading] = useState(true);
@@ -829,10 +847,26 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
     selection.companyId !== null &&
     selection.companyName !== null;
 
+  if (logoutStatus !== 'idle') {
+    return (
+      <DeveloperLogoutScreen
+        status={logoutStatus}
+        message={logoutError}
+        onRetry={retryLogout}
+      />
+    );
+  }
+
   return (
     <div className="main">
       <div className="scroll">
         <main className="page">
+          <DeveloperNav
+            identity={identityQuery.isSuccess ? identityQuery.data : null}
+            current="business"
+            onLogout={logout}
+            loggingOut={false}
+          />
           <PageHeader
             title="开发者业务只读"
               />

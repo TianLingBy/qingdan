@@ -1,6 +1,6 @@
 /**
  * 功能域词表（D44 的 20 个功能域 + D52 追加的操作日志/API 与集成 + #101 在线支付 + 订阅计费 +
- * D89 工作台 + 开发者专属域 = 28 个）。
+ * D89 工作台 + 开发者专属域 = 33 个）。
  *
  * 这是 scope、审计 action、权限覆盖、tag、MCP 工具名共用的唯一键空间：
  * 任何模块不得自造 domain key，新增功能域必须同时改这里与 docs/decisions.md。
@@ -35,6 +35,11 @@ export const DOMAINS = {
   developer_customer_accounts: '轻单客户账号（跨租户查看/个人管理）',
   developer_tenants: '轻单客户租户（开户/整户状态）',
   developer_business: '开发者业务只读（唯一主账号按已选公司读销售 / 采购 / 库存批次）',
+  developer_access: '开发者运维授权（预置子账号可委派权限管理）',
+  developer_employee_login: '开发者员工登录状态与记录只读（员工登录与密码状态、最近成功登录）',
+  developer_employee_password: '开发者员工临时密码签发与逐人开关（普通员工 24 小时首登强改）',
+  developer_overview: '开发者运维工作台只读聚合（总量、服务状态与受限部署摘要）',
+  developer_audit: '开发者运维审计只读（平台运维事件脱敏投影列表）',
 } as const;
 
 export type DomainKey = keyof typeof DOMAINS;
@@ -49,6 +54,11 @@ export const DEVELOPER_ONLY_DOMAIN_KEYS = [
   'developer_customer_accounts',
   'developer_tenants',
   'developer_business',
+  'developer_access',
+  'developer_employee_login',
+  'developer_employee_password',
+  'developer_overview',
+  'developer_audit',
 ] as const satisfies readonly DomainKey[];
 
 export function isDeveloperOnlyDomain(domain: DomainKey): boolean {

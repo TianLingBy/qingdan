@@ -150,3 +150,84 @@
   .dev-cust__section { padding: 12px 14px; }
   .dev-cust__detail .toolbar { padding: 10px 14px; }
 }
+
+/* 员工登录状态与单人临时密码签发（#659 第五阶段 C）。 */
+.dev-emp__hint {
+  margin-top: 8px;
+  line-height: 1.6;
+}
+.dev-emp__alert { display: grid; gap: 8px; }
+.dev-emp__muted { color: var(--ink-3); }
+.dev-emp__row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.dev-emp__dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.dev-emp__table--wide .tw { overflow-x: auto; }
+.dev-emp__table--wide table { min-width: 1040px; }
+.dev-emp__records {
+  display: grid;
+  gap: 8px;
+  max-height: 300px;
+  margin: 12px 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.dev-emp__record {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.dev-emp__time { font-variant-numeric: tabular-nums; }
+.dev-emp__impact {
+  margin: 10px 0;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.dev-emp__delivery {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  font-size: 13px;
+}
+.dev-emp__delivery > div {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 8px;
+}
+.dev-emp__delivery dt { color: var(--ink-3); }
+.dev-emp__delivery dd { margin: 0; min-width: 0; }
+.dev-emp__secret {
+  display: inline-block;
+  max-width: 100%;
+  padding: 6px 8px;
+  font-size: 14px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+@media (max-width: 860px) {
+  .dev-cust__detail .dev-emp__table--wide .tw { overflow-x: auto; }
+  .dev-emp__table--wide table { min-width: 980px; }
+  .dev-emp__delivery > div { grid-template-columns: 1fr; gap: 2px; }
+}

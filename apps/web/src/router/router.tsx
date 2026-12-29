@@ -326,7 +326,40 @@ const developerBusinessRoute = createRoute({
   ),
 });
 
-/** 开发者独立登录：与员工登录分离，登录成功直接进入真实客户目录。 */
+/**
+ * #659 第五阶段 B：开发者运维工作台与平台运维审计（私有懒加载，独立开发者会话）。
+ * 不挂 `_app`（员工会话外壳）；页面内先读 `/developer/auth/me` 与真实 scopes，
+ * 无权时不请求对应数据接口。
+ */
+const DeveloperOverviewPage = lazyRouteComponent(
+  () => import('../pages/developer/DeveloperOverviewPage'),
+  'DeveloperOverviewPage',
+);
+const developerOverviewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/developer/overview',
+  component: () => (
+    <Suspense fallback={<PageLoading />}>
+      <DeveloperOverviewPage />
+    </Suspense>
+  ),
+});
+
+const DeveloperAuditPage = lazyRouteComponent(
+  () => import('../pages/developer/DeveloperAuditPage'),
+  'DeveloperAuditPage',
+);
+const developerAuditRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/developer/audit-logs',
+  component: () => (
+    <Suspense fallback={<PageLoading />}>
+      <DeveloperAuditPage />
+    </Suspense>
+  ),
+});
+
+/** 开发者独立登录：与员工登录分离，登录成功后按实际授权进入对应私有页面。 */
 const DeveloperLoginPage = lazyRouteComponent(
   () => import('../pages/developer/DeveloperLoginPage'),
   'DeveloperLoginPage',
@@ -348,6 +381,8 @@ const routeTree = rootRoute.addChildren([
   developerLoginRoute,
   customerDirectoryRoute,
   developerBusinessRoute,
+  developerOverviewRoute,
+  developerAuditRoute,
   developerRoute,
   appLayoutRoute.addChildren([...regularPageRoutes, settingsRoute]),
   v30InventoryLayoutRoute.addChildren(inventoryPageRoutes),
