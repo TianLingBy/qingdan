@@ -18,7 +18,7 @@ import {
 } from '../../components/inventory/InventoryTableParts';
 import { useActiveCompany } from '../../layouts/company-switcher';
 import { allows } from '../../lib/access';
-import { useCompanyLabel } from '../../lib/company-directory';
+import { useCompanyName } from '../../lib/company-directory';
 import { formatQty } from '../../lib/decimal';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState, type ListState } from '../../lib/list-state';
@@ -248,8 +248,8 @@ function InventoryPageView({
                   item.key === 'all'
                     ? '不筛选，显示全部批次（当前页）'
                     : item.key === 'low' && alertStatus !== 'ready'
-                      ? '后端列表没有该筛选参数，这里筛选当前页返回结果；预警未全部就绪，低库存计数未知'
-                      : '后端列表没有该筛选参数，这里筛选当前页返回结果'
+                      ? '筛选当前页返回结果；预警未全部就绪，低库存计数未知'
+                      : '筛选当前页返回结果'
                 }
                 onClick={() => onFilterChange(item.key)}
               >
@@ -413,7 +413,7 @@ function InventoryPageView({
                           {alert ? (
                             <span
                               className="st low"
-                              title={`近 30 天日均出库 ${alert.avgDailyOut}，按当前可用量约剩 ${alert.daysLeft} 天（D104）`}
+                              title={`近 30 天日均出库 ${alert.avgDailyOut}，按当前可用量约剩 ${alert.daysLeft} 天`}
                             >
                               低于安全库存
                             </span>
@@ -491,7 +491,7 @@ export function InventoryPage() {
   const [exportError, setExportError] = useState<string | null>(null);
   const employeeLabel = useEmployeeLabel();
   // 公司名簿：批次只带 companyId，直接渲染 UUID 业务用户读不懂（与单据页同口径）。
-  const companyLabel = useCompanyLabel();
+  const companyLabel = useCompanyName();
 
   const activeCompany = useActiveCompany();
   const me = useQuery({

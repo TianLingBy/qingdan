@@ -844,13 +844,45 @@ describe('采购单新建/编辑弹窗（脱离背景并模糊遮罩）', () => 
     expect(html).not.toContain('商品 id');
   });
 
-  it('#653 有读权限但无 create：可选已有商品，但不给新增商品入口', () => {
+  it('#653 有读权限但无 create：可选已有商品，但不给新增商品入口，也不显示商品搜索/翻页', () => {
     const html = renderForm({
       productCatalog: defaultProductCatalog({ canCreate: false }),
     });
     expect(html).toContain('aria-label="第 1 行商品"');
-    expect(html).toContain('aria-label="搜索商品"');
+    expect(html).not.toContain('aria-label="搜索商品"');
+    expect(html).not.toContain('上一页商品');
+    expect(html).not.toContain('下一页商品');
+    expect(html).not.toContain('单号由服务端生成');
+    expect(html).not.toContain('当前页显示');
     expect(html).not.toContain('>新增商品</button>');
+  });
+
+  it('超过单页 50 条的合并商品候选可在下拉中直接选中，不渲染搜索/翻页控件', () => {
+    const extraProduct = {
+      ...PRODUCT,
+      id: '01900000-0000-7000-8000-000000000951',
+      name: '第 51 号商品',
+      productNo: 'P-051',
+    };
+    const merged = Array.from({ length: 50 }, (_, idx) => ({
+      ...PRODUCT,
+      id: `01900000-0000-7000-8000-${String(idx + 1).padStart(12, '0')}`,
+      name: `商品 ${idx + 1}`,
+      productNo: `P-${idx + 1}`,
+    }));
+    merged.push(extraProduct);
+    const html = renderForm({
+      productCatalog: defaultProductCatalog({
+        optionsFor: () => merged,
+        itemCount: merged.length,
+        hasNext: false,
+      }),
+    });
+    expect(html).toContain(extraProduct.id);
+    expect(html).toContain('第 51 号商品');
+    expect(html).not.toContain('aria-label="搜索商品"');
+    expect(html).not.toContain('上一页商品');
+    expect(html).not.toContain('下一页商品');
   });
 
   it('#653 新增商品进行中（productBusy）同样防误关：关闭/取消/提交及公司选择均禁用', () => {

@@ -131,9 +131,9 @@ export function describeCommissionRateError(error: unknown): string {
   }
   switch (error.code) {
     case 'VERSION_CONFLICT':
-      return '这个员工在该公司、该生效日已经有配置了（同员工 + 公司 + 生效日唯一，D77 ①）；请换一个生效日，或先删掉旧那条。';
+      return '这个员工在该公司、该生效日已经有配置了（同员工、公司与生效日不可重复）；请换一个生效日，或先删掉旧那条。';
     case 'VALIDATION_FAILED':
-      return '员工不属于所选公司，或提成比例不在 0–100% 之间（D80 / D54）；请核对后再提交。';
+      return '员工不属于所选公司，或提成比例不在 0–100% 之间；请核对后再提交。';
     case 'NOT_FOUND':
       return '这条配置已经不在了（别人先删了）；刷新一下即可。';
     case 'FORBIDDEN':

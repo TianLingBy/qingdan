@@ -30,7 +30,7 @@ import type {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError } from '../../api/client';
-import { useCompanyLabel } from '../../lib/company-directory';
+import { useCompanyName } from '../../lib/company-directory';
 import { formatMoney, formatQty, MASKED_AMOUNT, sumDecimal } from '../../lib/decimal';
 import {
   ONLY_REFUND_KINDS,
@@ -61,7 +61,7 @@ import {
   ReturnLineBatchPicker,
   useCursorCandidates,
 } from './reversals-candidates';
-import { Toolbar } from '../../ui';
+import { Search, Toolbar } from '../../ui';
 import { BatchPager } from '../../components/ListPager';
 import {
   DetailHead,
@@ -96,7 +96,7 @@ export function CustomerReturnsPanel({
   initialDetailId = null,
 }: CustomerReturnsPanelProps) {
   const queryClient = useQueryClient();
-  const companyLabel = useCompanyLabel();
+  const companyLabel = useCompanyName();
   const [status, setStatus] = useState<'' | CustomerReturnStatus>('');
   const [keyword, setKeyword] = useState('');
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
@@ -319,12 +319,11 @@ export function CustomerReturnsPanel({
           <option value="已完成">已完成</option>
           <option value="已取消">已取消</option>
         </select>
-        <input
+        <Search
           value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
+          onChange={setKeyword}
           placeholder="搜索单号 R-0001-…"
-          aria-label="搜索单号"
-          className="search"
+          label="搜索单号"
         />
         <button
           type="button"
@@ -779,7 +778,7 @@ export function CustomerReturnsPanel({
 
               {detail.data.lines.length === 0 ? (
                 <p className="alert alert-info alert-sm">
-                  仅退款单没有实物流水，所以没有商品明细（F4）。
+                  仅退款单不涉及实物退库，无商品明细。
                 </p>
               ) : (
                 <div className="ln">

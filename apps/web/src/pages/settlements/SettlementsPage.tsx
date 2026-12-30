@@ -409,7 +409,7 @@ export function SettlementsPage() {
       if (!isSameCompanyScope(input.companyId, activeCompanyRef.current)) return;
       setStaleNotice(
         fresh.status === '已结算'
-          ? `这张结算单已被别人先结算了（v${fresh.version}）：一期一单只结算一次（D19），不能重复确认。`
+          ? `这张结算单已被别人先结算了（v${fresh.version}）：一期一单只结算一次，不能重复确认。`
           : `这张结算单刚被别人改过，已刷新到最新状态（v${fresh.version}）；请核对后重新确认。`,
       );
     },
@@ -542,7 +542,7 @@ export function SettlementsPage() {
       setActionError(null);
       if (
         globalThis.confirm?.(
-          `确认结算 ${fresh.orderNo} 吗？\n\n确认后：\n· 状态变为「已结算」，一期一单只结算一次（D19）\n· 提成按当前比例快照落定（D36）\n· 不可冲正、不可取消，错账走 R 退货（D2③）`,
+          `确认结算 ${fresh.orderNo} 吗？\n\n确认后：\n· 状态变为「已结算」，一期一单只结算一次\n· 提成按当前比例快照落定\n· 如需更正请走退货流程`,
         ) === false
       ) {
         return;
@@ -638,7 +638,7 @@ export function SettlementsPage() {
             <PageAction
               label={commissionOpen ? '收起提成比例配置' : '提成比例配置'}
               onClick={() => setCommissionOpen((open) => !open)}
-              title="提成比例按公司 + 生效日配置，确认结算时快照（D36）"
+              title="提成比例按公司与生效日配置，确认结算时生效"
             />
           ) : null
         }
@@ -744,7 +744,7 @@ export function SettlementsPage() {
             title={
               showCounts
                 ? '状态统计：一次装下了全部单据'
-                : '条数未显示 —— 后端无分组计数，仅在「未按状态筛选且一页装下全部」时才画'
+                : '仅在未按状态筛选且单页显示全部时展示各状态数量'
             }
           >
             <button

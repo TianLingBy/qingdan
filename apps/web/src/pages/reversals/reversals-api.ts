@@ -319,7 +319,7 @@ export const ONLY_REFUND_KINDS: readonly OnlyRefundKind[] = [
 export const REFUND_MODES: readonly RefundMode[] = ['原路退款', '冲抵应收'];
 
 export const RETURN_TYPE_HINT: Readonly<Record<CustomerReturnType, string>> = {
-  退货退款: '货退回库，必须填商品明细；有入库流水（D40）',
+  退货退款: '货退回库，必须填商品明细；将生成入库流水',
   仅退款: '不退货、只退钱；没有实物流水，不需要商品明细',
 };
 
@@ -524,8 +524,8 @@ export const STOCKTAKE_STATUS_TONE: Readonly<
 
 /** 盘点可审批原因的文案；`null` 表示可批。只渲染服务端结论，前端不重算（D21 同款）。 */
 export const APPROVE_BLOCK_TEXT: Readonly<Record<string, string>> = {
-  already_approved: '已批准，一期不支持重新审批（D71）',
-  already_rejected: '已驳回，一期不支持重新审批（D71）',
+  already_approved: '该盘点单已批准，不可重复审批',
+  already_rejected: '该盘点单已驳回，不可重复审批',
 };
 
 export function approveBlockedText(reason: string | null): string | null {

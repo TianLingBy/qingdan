@@ -44,7 +44,8 @@ import { SuggestHint } from '../../components/SuggestHint';
 import type { SuggestCandidate } from '../../components/masterdata-suggest-api';
 import { allows, type ScopeAction } from '../../lib/access';
 import { useOptionalActiveCompany } from '../../layouts/company-switcher';
-import { useCompanyLabel } from '../../lib/company-directory';
+import { Button } from '../../ui';
+import { useCompanyName } from '../../lib/company-directory';
 import { detailIdFromLocation } from '../../lib/detail-route';
 import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState } from '../../lib/list-state';
@@ -87,7 +88,6 @@ import {
 import { ShipDialog } from './ShipDialog';
 import {
   NewProductInlineArea,
-  ProductCatalogControls,
   buildNewProductInput,
   productListState,
   productOptionLabel,
@@ -548,7 +548,7 @@ export function OrderForm({
 }: OrderFormProps) {
   const dialogRef = useRef<HTMLElement | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
-  const companyLabel = useCompanyLabel();
+  const companyLabel = useCompanyName();
   const goodsPreview = sumDecimal(
     lines.map((line) => lineAmountOf(line) ?? '0'),
   );
@@ -700,10 +700,7 @@ export function OrderForm({
           noValidate
         >
           <div className="sheet-h">
-            <div>
-              <h2>{title}</h2>
-              <span className="detail-why">单号由服务端生成（D16）· 金额按 6 位小数定点（D54）</span>
-            </div>
+            <h2>{title}</h2>
             <button
               type="button"
               onClick={onCancel}
@@ -773,7 +770,7 @@ export function OrderForm({
           <button
             type="button"
             onClick={() => onNewSupplierToggle(!newSupplierOpen)}
-            className="btn sm form-add"
+            className="btn form-add"
           >
             {newSupplierOpen ? '取消新建，改从已有供应商里选' : '+ 新建供应商'}
           </button>
@@ -788,20 +785,23 @@ export function OrderForm({
         </div>
       )}
 
-      <ProductCatalogControls
-        companyId={productCatalog.companyId}
-        keyword={productCatalog.keyword}
-        onKeywordChange={productCatalog.onKeywordChange}
-        pageIndex={productCatalog.pageIndex}
-        hasPrev={productCatalog.hasPrev}
-        hasNext={productCatalog.hasNext}
-        onPrev={productCatalog.onPrev}
-        onNext={productCatalog.onNext}
-        state={productCatalog.state}
-        onRetry={productCatalog.onRetry}
-        canCreateProduct={productCatalog.canCreate}
-        itemCount={productCatalog.itemCount}
-      />
+      {productCatalog.state === 'no-read' && (
+        <div className="alert alert-warn alert-sm" role="status">
+          <p>
+            当前身份没有 product.read 权限，不能读取商品列表。
+            {productCatalog.canCreate
+              ? '仍可点商品行的「新增商品」创建并选用新商品。'
+              : '也没有 product.create 权限，不能新增商品；请联系管理员配置权限。'}
+          </p>
+        </div>
+      )}
+
+      {productCatalog.state === 'error' && (
+        <div className="alert alert-bad alert-sm" role="alert">
+          <p>商品列表加载失败，请重试。</p>
+          <Button onClick={productCatalog.onRetry}>重试</Button>
+        </div>
+      )}
 
       {suppliers.length === 0 && (
         <div className="alert alert-warn alert-sm">
@@ -1535,17 +1535,81 @@ export function PurchaseOrdersPage() {
     productCatalogCompanyId !== '' &&
     productCatalogQuery.isSuccess &&
     !productCatalogQuery.isFetching;
-  const productCatalogItems = productCatalogQueryReady
-    ? (productCatalogQuery.data?.items ?? [])
-    : [];
+  const firstPageNextCursor =
+    formOpen &&
+    canReadProducts &&
+    productCatalogCompanyId !== '' &&
+    trimmedProductKeyword === '' &&
+    productCursor === null &&
+    productCatalogQueryReady
+      ? (productCatalogQuery.data?.nextCursor ?? null)
+      : null;
+  // 弹窗已移除手工翻页条，超过单页（50 条）时后台自动按游标续拉，避免第 51+ 个商品在下拉框不可选。
+  const extraProductPagesQuery = useQuery({
+    queryKey: [
+      ...purchaseQueryKeys.productCandidates(productCatalogCompanyId, {
+        keyword: '',
+        cursor: firstPageNextCursor,
+        limit: CANDIDATE_PAGE_SIZE,
+      }),
+      'auto-drain',
+    ],
+    queryFn: async () => {
+      const collected: Product[] = [];
+      const MAX_AUTO_PAGES = 20;
+      let cursor: string | null = firstPageNextCursor;
+      const seenCursors = new Set<string>();
+      for (let page = 0; page < MAX_AUTO_PAGES && cursor !== null; page += 1) {
+        if (seenCursors.has(cursor)) break;
+        seenCursors.add(cursor);
+        const res = await masterdataApi.listProducts({
+          companyId: productCatalogCompanyId,
+          cursor,
+          limit: CANDIDATE_PAGE_SIZE,
+        });
+        collected.push(...res.items);
+        cursor = res.nextCursor ?? null;
+      }
+      return collected;
+    },
+    enabled: firstPageNextCursor !== null,
+    staleTime: 30_000,
+    retry: false,
+    throwOnError: false,
+  });
+  useEffect(() => {
+    const items = extraProductPagesQuery.data;
+    if (!items || items.length === 0) return;
+    setLoadedProducts((current) => {
+      let changed = false;
+      const next = new Map(current);
+      for (const item of items) {
+        if (next.get(item.id) !== item) {
+          next.set(item.id, item);
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [extraProductPagesQuery.data]);
+  const productCatalogItems = useMemo(() => {
+    if (!productCatalogQueryReady) return [];
+    const byId = new Map<string, Product>();
+    for (const item of productCatalogQuery.data?.items ?? []) byId.set(item.id, item);
+    for (const item of extraProductPagesQuery.data ?? []) {
+      if (!byId.has(item.id)) byId.set(item.id, item);
+    }
+    return [...byId.values()];
+  }, [productCatalogQueryReady, productCatalogQuery.data, extraProductPagesQuery.data]);
   const knownProducts = useMemo(() => {
     // 独立查名缓存：用于历史/已选商品的名字与校验，不会整包倒进下拉选项。
     const map = new Map<string, Product>();
     for (const item of loadedProducts.values()) map.set(item.id, item);
     for (const item of createdProducts.values()) map.set(item.id, item);
+    for (const item of extraProductPagesQuery.data ?? []) map.set(item.id, item);
     for (const item of productCatalogQuery.data?.items ?? []) map.set(item.id, item);
     return map;
-  }, [loadedProducts, createdProducts, productCatalogQuery.data]);
+  }, [loadedProducts, createdProducts, extraProductPagesQuery.data, productCatalogQuery.data]);
   const products = useMemo(() => [...knownProducts.values()], [knownProducts]);
   const productCatalogIsLoading =
     canReadProducts &&
@@ -2231,7 +2295,7 @@ export function PurchaseOrdersPage() {
               title={
                 !can('export')
                   ? '需要 purchase.export 权限'
-                  : '导出当前筛选下的全部单据（服务端按敏感读记审计，D54②）'
+                  : '导出当前筛选下的全部采购单（导出操作记入审计日志）'
               }
             />
             <PageAction
@@ -2289,7 +2353,7 @@ export function PurchaseOrdersPage() {
             title={
               showCounts
                 ? '状态统计：本页即全部单据'
-                : '条数未显示 —— 后端无分组计数，仅在「未按状态筛选且一页装下全部」时才画'
+                : '仅在未按状态筛选且单页显示全部时展示各状态数量'
             }
           >
             <button
@@ -2356,7 +2420,7 @@ export function PurchaseOrdersPage() {
               </div>
               <select
                 className="sel"
-                title="handlerId：经手人（本页内筛选，服务端暂无该参数）"
+                title="按经手人筛选（本页内筛选）"
                 aria-label="经手人"
                 value={handlerFilter}
                 /*

@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { ListEmpty, ListError, ListLoading } from '../../components/ListStates';
 import { formatMoney, isPositiveDecimal } from '../../lib/decimal';
+import { useEmployeeLabel } from '../../lib/employee-directory';
 import { resolveListState } from '../../lib/list-state';
 import { StateBlock } from '../../ui';
 import {
@@ -96,6 +97,7 @@ export function BatchCostAdjustments({
   canApprove,
   canViewPrice,
 }: BatchCostAdjustmentsProps) {
+  const employeeLabel = useEmployeeLabel();
   const queryClient = useQueryClient();
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [pageIndex, setPageIndex] = useState(0);
@@ -390,9 +392,9 @@ export function BatchCostAdjustments({
                   </td>
                   <td className="cost-reason">{item.reason}</td>
                   <td className="cost-muted">
-                    <div title={item.requestedBy}>{shortId(item.requestedBy)}</div>
+                    <div title={item.requestedBy}>{employeeLabel(item.requestedBy)}</div>
                     <div title={item.approvedBy ?? undefined}>
-                      {item.approvedBy ? shortId(item.approvedBy) : '—'}
+                      {item.approvedBy ? employeeLabel(item.approvedBy) : '—'}
                     </div>
                   </td>
                   <td className="cost-refs">

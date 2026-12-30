@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildCompanyNameMap, labelOfCompany, shortIdLabel } from './company-directory';
+import {
+  buildCompanyNameMap,
+  buildCompanyOnlyNameMap,
+  labelOfCompany,
+  shortIdLabel,
+} from './company-directory';
 
 /**
  * 公司名簿纯函数部分。
@@ -18,6 +23,13 @@ describe('buildCompanyNameMap', () => {
   it('公司码缺失时只显示名称，不拼空括号', () => {
     const map = buildCompanyNameMap([{ id: 'c1', name: '演示公司', code: null }]);
     expect(map.get('c1')).toBe('演示公司');
+  });
+});
+
+describe('buildCompanyOnlyNameMap', () => {
+  it('即使公司码非空也只返回公司名称，不带括号数字', () => {
+    const map = buildCompanyOnlyNameMap([{ id: 'c1', name: '轻单', code: '0001' } as { id: string; name: string }]);
+    expect(map.get('c1')).toBe('轻单');
   });
 });
 
