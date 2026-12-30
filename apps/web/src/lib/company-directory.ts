@@ -35,6 +35,17 @@ export function buildCompanyNameMap(
   return map;
 }
 
+/** 纯函数：把公司列表转成 id → 仅名称的表（不拼括号公司码）。 */
+export function buildCompanyOnlyNameMap(
+  companies: readonly { readonly id: string; readonly name: string }[],
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const company of companies) {
+    map.set(company.id, company.name);
+  }
+  return map;
+}
+
 /**
  * 降级用的短 id。
  *
@@ -61,5 +72,18 @@ export function useCompanyLabel(): (id: string | null) => string {
     throwOnError: false,
   });
   const map = buildCompanyNameMap(query.data?.items ?? []);
+  return (id) => labelOfCompany(map, id);
+}
+
+/** 组件里用：仅返回公司名称（不含括号公司码），无权限 / 加载中退回短 id。 */
+export function useCompanyName(): (id: string | null) => string {
+  const query = useQuery({
+    queryKey: companyDirectoryQueryKey,
+    queryFn: () => platformAdminApi.listCompanies(),
+    staleTime: 5 * 60_000,
+    retry: false,
+    throwOnError: false,
+  });
+  const map = buildCompanyOnlyNameMap(query.data?.items ?? []);
   return (id) => labelOfCompany(map, id);
 }
