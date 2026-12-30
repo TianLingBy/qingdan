@@ -3,6 +3,7 @@ import { ROUTES } from './routes.js';
 import { buildOpenApiDocument } from './openapi.js';
 import {
   AdminIdentitySchema,
+  DeveloperMfaNextSchema,
   DeveloperPasswordLoginOutputSchema,
 } from './admin-accounts.js';
 
@@ -36,13 +37,11 @@ describe('开发者后台凭证与权限契约 #597', () => {
       scopes: ['api_integration.read', 'developer_business.read'],
     };
     expect(AdminIdentitySchema.parse(identity)).toEqual(identity);
-    expect(DeveloperPasswordLoginOutputSchema.parse({ ...identity, status: 'ok' })).toEqual({
-      ...identity,
-      status: 'ok',
-    });
-    expect(DeveloperPasswordLoginOutputSchema.parse({ status: 'password_change_required' })).toEqual({
-      status: 'password_change_required',
-    });
+    expect(DeveloperPasswordLoginOutputSchema).toBe(DeveloperMfaNextSchema);
+    expect(DeveloperPasswordLoginOutputSchema.safeParse({ status: 'ok', ...identity }).success).toBe(false);
+    for (const status of ['password_change_required', 'enrollment_required', 'totp_required'] as const) {
+      expect(DeveloperPasswordLoginOutputSchema.parse({ status })).toEqual({ status });
+    }
     for (const scope of [
       'employee.read',
       'developer_business.write',

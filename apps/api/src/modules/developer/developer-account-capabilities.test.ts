@@ -37,6 +37,7 @@ async function insertAccount(input: {
   name: string;
   provisionedKind?: 'main' | 'sub' | null;
   status?: 'active' | 'disabled';
+  canCreate?: boolean;
   canUpdate?: boolean;
   canReadAccess?: boolean;
   canUpdateAccess?: boolean;
@@ -49,17 +50,18 @@ async function insertAccount(input: {
   const phone = nextPhone();
   await test.database.query(
     `INSERT INTO admin_account
-       (id, name, phone, status, provisioned_kind, can_create, can_update,
+     (id, name, phone, status, provisioned_kind, can_create, can_update,
         can_read_developer_access, can_update_developer_access,
         can_issue_employee_password, can_read_employee_login,
         can_read_developer_overview, can_read_developer_audit)
-     VALUES ($1,$2,$3,$4,$5,false,$6,$7,$8,$9,$10,$11,$12)`,
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
     [
       id,
       input.name,
       phone,
       input.status ?? 'active',
       input.provisionedKind ?? null,
+      input.canCreate ?? false,
       input.canUpdate ?? false,
       input.canReadAccess ?? false,
       input.canUpdateAccess ?? false,
@@ -106,6 +108,7 @@ beforeAll(async () => {
   accounts.main = await insertAccount({
     name: '主账号本人',
     provisionedKind: 'main',
+    canCreate: true,
     canUpdate: true,
     canReadAccess: true,
     canUpdateAccess: true,
@@ -114,9 +117,6 @@ beforeAll(async () => {
     canReadOverview: true,
     canReadAudit: true,
   });
-  await test.database.query('UPDATE admin_account SET can_create=true WHERE id=$1', [
-    accounts.main!.id,
-  ]);
   accounts.subDisabled = await insertAccount({
     name: '预置子账号停用',
     provisionedKind: 'sub',
@@ -149,6 +149,21 @@ beforeAll(async () => {
   await app.ready();
   setOpsSummaryReaderForTests(async () => ({ status: 'missing' }));
 });
+
+async function rotateAdminSession(ref: {
+  id: string;
+  phone: string;
+  cookie: string;
+  sessionId: string;
+}): Promise<{ id: string; phone: string; cookie: string; sessionId: string }> {
+  const token = randomBytes(32).toString('hex');
+  const sessionId = randomUUID();
+  await test.database.query(
+    "INSERT INTO admin_session(id,account_id,token_hash,expires_at) VALUES ($1,$2,$3,now()+interval '1 day')",
+    [sessionId, ref.id, hashSessionToken(token)],
+  );
+  return { ...ref, cookie: 'qingdan_admin_session=' + token, sessionId };
+}
 
 afterAll(async () => {
   setOpsSummaryReaderForTests(null);
@@ -294,8 +309,13 @@ describe('admin-accounts DTO 可操作性元数据', () => {
   });
 
   it('权限变化即时反映：撤销签发权或 developer_access.update 后能力收缩；权威状态接口仍拒绝越权', async () => {
+    const initialMain = accounts.main!;
+    const initialCookie = initialMain.cookie;
     try {
       await changeScopeGrant(test.database, accounts.main!.id, 'developer_employee_password.update', false);
+      // 权限变化撤销旧会话且不复活；用最终权限下的新会话验证 DTO 能力收缩。
+      expect((await listAccounts(initialCookie)).statusCode).toBe(401);
+      accounts.main = await rotateAdminSession(initialMain);
       let res = await listAccounts(accounts.main!.cookie);
       expect(res.statusCode, res.body).toBe(200);
       let body = res.json() as { items: Array<{ id: string }> };
@@ -305,7 +325,11 @@ describe('admin-accounts DTO 可操作性元数据', () => {
         configure: false,
       });
 
+      const afterFirstChange = accounts.main!;
       await changeScopeGrant(test.database, accounts.main!.id, 'developer_access.update', false);
+      expect((await listAccounts(afterFirstChange.cookie)).statusCode).toBe(401);
+      expect((await listAccounts(initialCookie)).statusCode).toBe(401);
+      accounts.main = await rotateAdminSession(afterFirstChange);
       res = await listAccounts(accounts.main!.cookie);
       body = res.json() as { items: Array<{ id: string }> };
       expectCapabilities(itemOf(body, accounts.subDisabled!.id)!.capabilities, {
@@ -321,6 +345,10 @@ describe('admin-accounts DTO 可操作性元数据', () => {
     } finally {
       await changeScopeGrant(test.database, accounts.main!.id, 'developer_access.update', true);
       await changeScopeGrant(test.database, accounts.main!.id, 'developer_employee_password.update', true);
+      // 恢复权限同样撤销旧会话；为后续原断言建立最终权限配置下的新会话。
+      const staleBeforeRestore = accounts.main!;
+      accounts.main = await rotateAdminSession(staleBeforeRestore);
+      expect((await listAccounts(staleBeforeRestore.cookie)).statusCode).toBe(401);
     }
 
     // 权威操作端保持保护：对历史唯一主账号改状态仍 403；主账号自身状态仍 409。

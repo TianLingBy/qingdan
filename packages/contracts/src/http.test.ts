@@ -10,6 +10,7 @@ describe('HTTP 头契约（D54 §9-4）', () => {
       idempotencyKey: 'Idempotency-Key',
       ifMatch: 'If-Match',
       etag: 'ETag',
+      developerTotp: 'X-Developer-TOTP',
     });
   });
 

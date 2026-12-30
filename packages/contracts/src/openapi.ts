@@ -69,6 +69,22 @@ function queryParameters(query: z.ZodType, hoisted: Map<string, Json>): Json[] {
   }));
 }
 
+function headerParameters(
+  headers: Readonly<
+    Record<string, { readonly schema: z.ZodTypeAny; readonly required?: boolean; readonly description?: string }>
+  > | undefined,
+  hoisted: Map<string, Json>,
+): Json[] {
+  if (!headers) return [];
+  return Object.entries(headers).map(([name, def]) => ({
+    name,
+    in: 'header',
+    required: def.required === true,
+    description: def.description ?? `${name} 请求头`,
+    schema: toJsonSchema(def.schema, hoisted),
+  }));
+}
+
 export function buildOpenApiDocument(routes: readonly RouteDef[]): OpenApiDocument {
   const hoisted = new Map<string, Json>();
   const schemas: Record<string, Json> = {};
@@ -83,6 +99,7 @@ export function buildOpenApiDocument(routes: readonly RouteDef[]): OpenApiDocume
     const parameters = [
       ...pathParameters(route.path),
       ...(route.request?.query ? queryParameters(route.request.query, hoisted) : []),
+      ...headerParameters(route.request?.headers, hoisted),
     ];
     const responses: Json = {};
     const successStatus = route.response?.status ?? (route.method === 'POST' ? 201 : 200);

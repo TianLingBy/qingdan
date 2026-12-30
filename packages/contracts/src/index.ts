@@ -42,6 +42,7 @@ export * from './documents.js';
 export * from './numbering.js';
 export * from './registry.js';
 export * from './admin-accounts.js';
+export * from './developer-mfa.js';
 export * from './developer-customers.js';
 export * from './developer-business-read.js';
 export * from './developer-access.js';

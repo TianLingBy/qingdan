@@ -131,4 +131,15 @@ describe('schema-guard 启动期结构检查', () => {
       /缺少迁移 20261230000400_developer_business_identity\.sql/,
     );
   });
+
+  it('20261230000500（公网运维双重验证状态）也必须登记并在缺失时拒绝', async () => {
+    const id = '20261230000500_developer_mfa.sql';
+    expect(REQUIRED_MIGRATIONS).toContain(id);
+    const test = await open();
+    await test.database.query('DELETE FROM schema_migrations WHERE id = $1', [id]);
+    await expect(assertSchemaReady(test.database)).rejects.toThrow(SchemaOutOfDateError);
+    await expect(assertSchemaReady(test.database)).rejects.toThrow(
+      /缺少迁移 20261230000500_developer_mfa\.sql/,
+    );
+  });
 });

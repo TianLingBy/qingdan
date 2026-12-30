@@ -144,6 +144,9 @@ export const REQUIRED_MIGRATIONS: readonly string[] = [
   // #659 第五阶段 B 二次退回：D111 业务只读身份投影布尔函数；
   // 缺函数会让开发者身份解析（/me 与各登录入口）失败。
   '20261230000400_developer_business_identity.sql',
+  // #659 公网双重验证：MFA 状态/挑战/绑定密文/恢复码/设备摘要/会话验证时点与固定事务函数；
+  // 缺表或函数会让运维 MFA 登录、恢复、会话验证与写操作复核直接失败。
+  '20261230000500_developer_mfa.sql',
 ];
 
 export class SchemaOutOfDateError extends Error {

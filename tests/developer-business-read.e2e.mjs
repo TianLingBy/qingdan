@@ -136,9 +136,13 @@ await context.route('**/api/**', async (route) => {
   const request = route.request();
   const url = new URL(request.url());
   const method = request.method();
-  seen.push({ method, path: url.pathname, search: url.search });
+  const interaction = request.headers()['x-developer-interaction'] ?? null;
+  if (request.headers()['x-developer-totp'] !== undefined) {
+    bad.push(`D111/读取请求不得携带动态码头: ${method} ${url.pathname}`);
+  }
+  seen.push({ method, path: url.pathname, search: url.search, interaction });
   if (url.pathname.startsWith('/api/v1/developer/business/') && method === 'GET') {
-    businessGets.push({ path: url.pathname, search: url.search });
+    businessGets.push({ path: url.pathname, search: url.search, interaction });
   }
   const body = () => JSON.parse(request.postData() ?? '{}');
 
@@ -185,6 +189,14 @@ await context.route('**/api/**', async (route) => {
     selectionPosts.push({ kind: 'company', ...input });
     selected = { ...selected, companyId: input.companyId, selectionId: rotateSelectionId() };
     return json(route, 200, { selectionId: selected.selectionId, tenantId: selected.tenantId, companyId: selected.companyId });
+  }
+  if (url.pathname === '/api/v1/developer/business/clear' && method === 'POST') {
+    const input = body();
+    assert.deepEqual(Object.keys(input), ['selectionId'], '清除选择只允许 selectionId');
+    assert.equal(input.selectionId, selected.selectionId, '清除必须携带当前 selectionId');
+    selectionPosts.push({ kind: 'clear', ...input });
+    selected = { tenantId: null, companyId: null, selectionId: null };
+    return json(route, 200, { ok: true });
   }
   if (url.pathname === '/api/v1/developer/business/sales' && method === 'GET') {
     assertScope(url, true, { list: true });
@@ -288,6 +300,38 @@ try {
     tenantsAfterRevalidate >= tenantsBeforeRevalidate + 1,
     '显式触发的第二次租户重验没有真正到达服务端',
   );
+  // 初始加载与 pageshow 后台复验都是自动请求：不得带手动保活头；/me 同样绝不带。
+  for (const request of seen) {
+    assert.equal(request.interaction, null, `自动/认证请求不得带保活头: ${request.method} ${request.path}`);
+  }
+
+  // 其他标签页广播选择变化触发本页自动重读租户：同样不带保活头。
+  const tenantsBeforeBroadcast = seen.filter(
+    (r) => r.method === 'GET' && r.path === '/api/v1/developer/business/tenants',
+  ).length;
+  await page.evaluate(() => {
+    const channel = new BroadcastChannel('developer-business-read');
+    channel.postMessage({ type: 'selection-changed' });
+    channel.close();
+  });
+  for (let i = 0; i < 100; i += 1) {
+    if (
+      seen.filter(
+        (r) => r.method === 'GET' && r.path === '/api/v1/developer/business/tenants',
+      ).length >
+      tenantsBeforeBroadcast
+    ) {
+      break;
+    }
+    await page.waitForTimeout(20);
+  }
+  const broadcastTenantReq = seen
+    .filter((r) => r.method === 'GET' && r.path === '/api/v1/developer/business/tenants')
+    .at(-1);
+  assert.ok(tenantsBeforeBroadcast < (broadcastTenantReq ? seen.filter((r) => r.method === 'GET' && r.path === '/api/v1/developer/business/tenants').length : 0), '广播后自动重读租户已发出');
+  assert.equal(broadcastTenantReq.interaction, null, '跨标签自动重读租户不得带保活头');
+  await tenantSelect.waitFor();
+  await tenantSelect.locator('option', { hasText: '合成客户甲' }).waitFor({ state: 'attached' });
 
   // 选客户前：选项仍正确，未选公司；所有已发生的业务请求只能是 GET tenants。
   assert.equal(await page.locator('select').count(), 1, '选客户前只应有一个原生 select');
@@ -308,6 +352,18 @@ try {
   const companySelect = page.locator('select[aria-label="选择公司"]');
   await companySelect.waitFor();
   await companySelect.locator('option', { hasText: '合成公司甲一' }).waitFor({ state: 'attached' });
+  assert.equal(
+    seen.filter((r) => r.method === 'POST' && r.path === '/api/v1/developer/business/tenant').at(-1)
+      .interaction,
+    'manual',
+    '手动选择客户必须带保活头',
+  );
+  assert.equal(
+    seen.filter((r) => r.method === 'GET' && r.path === '/api/v1/developer/business/companies').at(-1)
+      .interaction,
+    'manual',
+    '选择客户后用户切换详情读取公司必须带保活头',
+  );
 
   // 两个原生 select 都取到真实 id；选公司前仍无 sales 等业务 GET。
   assert.equal(await page.locator('select').count(), 2, '选客户后应恰好两个原生 select');
@@ -322,10 +378,17 @@ try {
   await companySelect.selectOption(COMPANY_A1);
   await page.getByRole('button', { name: '进入公司只读范围' }).click();
   await page.getByText(SALE_NUMBER).waitFor();
+  assert.equal(
+    seen.filter((r) => r.method === 'POST' && r.path === '/api/v1/developer/business/company').at(-1)
+      .interaction,
+    'manual',
+    '手动选择公司必须带保活头',
+  );
 
   // 选公司后每条业务 GET 都带精确的三个 id；列表只多契约允许的 limit=20。
   const salesGets = businessGets.filter((r) => r.path === '/api/v1/developer/business/sales');
   assert.equal(salesGets.length, 1, '选公司后应只发一次销售列表 GET');
+  assert.equal(salesGets[0].interaction, 'manual', '选公司后手动进入范围的列表必须带保活头');
   assert.equal(new URL(salesGets[0].search, base).searchParams.get('companyId'), COMPANY_A1);
   assert.equal(await page.getByText(SALE_NUMBER).count(), 1);
 
@@ -334,6 +397,7 @@ try {
   await page.getByText('12.5').waitFor();
   const detailGets = businessGets.filter((r) => r.path === `/api/v1/developer/business/sales/${SALE_ID}`);
   assert.equal(detailGets.length, 1, '点击行应只发一次销售详情 GET');
+  assert.equal(detailGets[0].interaction, 'manual', '手动打开详情必须带保活头');
   assert.equal(new URL(detailGets[0].search, base).searchParams.get('companyId'), COMPANY_A1);
   // 页面标题说明里也含“行号”字样；只认详情表的列头，避免把说明文字算成第二处。
   assert.equal(
@@ -347,6 +411,7 @@ try {
   await page.getByText(PURCHASE_NUMBER).waitFor();
   const purchaseGets = businessGets.filter((r) => r.path === '/api/v1/developer/business/purchase');
   assert.equal(purchaseGets.length, 1, '切采购单应只发一次列表 GET');
+  assert.equal(purchaseGets[0].interaction, 'manual', '手动切换标签列表必须带保活头');
   assert.equal(new URL(purchaseGets[0].search, base).searchParams.get('companyId'), COMPANY_A1);
   await page.getByRole('button', { name: '销售单' }).click();
   await page.getByText(SALE_NUMBER).waitFor();
@@ -409,6 +474,7 @@ try {
     (r) => r.path === '/api/v1/developer/business/batches',
   );
   assert.equal(batchListGets.length, 1, '切库存批次应只发一次列表 GET');
+  assert.equal(batchListGets[0].interaction, 'manual', '手动切换库存批次必须带保活头');
   assert.equal(new URL(batchListGets[0].search, base).searchParams.get('companyId'), COMPANY_A1);
   assert.equal(await page.getByText('可用数量', { exact: true }).count(), 1, '批次列表应有可用数量列');
 
@@ -418,6 +484,7 @@ try {
     (r) => r.path === `/api/v1/developer/business/batches/${BATCH_ID}`,
   );
   assert.equal(batchDetailGets.length, 1, '点击批次应只发一次详情 GET');
+  assert.equal(batchDetailGets[0].interaction, 'manual', '手动打开批次详情必须带保活头');
   assert.equal(new URL(batchDetailGets[0].search, base).searchParams.get('companyId'), COMPANY_A1);
   assert.equal(await page.getByText('28', { exact: true }).count(), 1, '批次详情应显示剩余数量');
 
@@ -471,6 +538,18 @@ try {
   await companySelect.selectOption(COMPANY_B1);
   await page.getByRole('button', { name: '进入公司只读范围' }).click();
   await page.getByText(SALE_B_NUMBER).waitFor(); // B 独有单号必须真实显示
+  assert.equal(
+    seen.filter((r) => r.method === 'POST' && r.path === '/api/v1/developer/business/tenant').at(-1)
+      .interaction,
+    'manual',
+    '切客户 POST 必须带保活头',
+  );
+  assert.equal(
+    seen.filter((r) => r.method === 'POST' && r.path === '/api/v1/developer/business/company').at(-1)
+      .interaction,
+    'manual',
+    '切公司 POST 必须带保活头',
+  );
   assert.deepEqual(
     selectionPosts.filter((post) => post.kind === 'company').at(-1),
     {
@@ -490,6 +569,7 @@ try {
       new URL(r.search, base).searchParams.get('companyId') === COMPANY_B1,
   );
   assert.equal(bSalesGets.length, 1, '切到公司 B 后应只发一次销售列表 GET');
+  assert.equal(bSalesGets[0].interaction, 'manual', '切到公司 B 后列表必须带保活头');
   const bSalesParams = new URL(bSalesGets[0].search, base).searchParams;
   assert.equal(bSalesParams.get('tenantId'), TENANT_B);
   assert.equal(bSalesParams.get('companyId'), COMPANY_B1);
@@ -518,10 +598,75 @@ try {
     '迟到的 A 响应后销售标签仍应为当前标签',
   );
 
+  // 后台 → 回前台自动重验当前范围：自动请求绝不带保活头。
+  const autoGetsBefore = businessGets.length;
+  const autoReloadRequest = page.waitForRequest(
+    (request) =>
+      request.method() === 'GET' &&
+      new URL(request.url()).pathname === '/api/v1/developer/business/sales',
+    { timeout: 10_000 },
+  );
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await autoReloadRequest;
+  await page.getByText(SALE_B_NUMBER).waitFor();
+  const autoSalesGet = businessGets
+    .slice(autoGetsBefore)
+    .filter((r) => r.path === '/api/v1/developer/business/sales')
+    .at(-1);
+  assert.ok(autoSalesGet, '后台回前台应自动重验当前范围');
+  assert.equal(autoSalesGet.interaction, null, '后台/回前台自动重验不得带保活头');
+
+  // 手动清除 D111 当前选择：POST 必须带 manual；清除后重新选择 B 供后续 403 刷新断言。
+  const clearedSelectionId = selected.selectionId;
+  await page.getByRole('button', { name: '清除选择', exact: true }).click();
+  await page.getByText(/已清除当前客户与公司选择/).waitFor();
+  const clearReq = seen
+    .filter(
+      (r) => r.method === 'POST' && r.path === '/api/v1/developer/business/clear',
+    )
+    .at(-1);
+  assert.ok(clearReq, '手动清除选择应发出请求');
+  assert.equal(clearReq.interaction, 'manual', 'D111 手动清除选择必须带保活头');
+  assert.deepEqual(
+    selectionPosts.at(-1),
+    { kind: 'clear', selectionId: clearedSelectionId },
+    'D111 清除只提交当前 selectionId',
+  );
+  await tenantSelect.selectOption(TENANT_B);
+  await page.getByRole('button', { name: '选择客户' }).click();
+  await companySelect.locator('option', { hasText: '合成公司乙一' }).waitFor({ state: 'attached' });
+  await companySelect.selectOption(COMPANY_B1);
+  await page.getByRole('button', { name: '进入公司只读范围' }).click();
+  await page.getByText(SALE_B_NUMBER).waitFor();
+  assert.equal(
+    seen
+      .filter((r) => r.method === 'POST' && r.path === '/api/v1/developer/business/tenant')
+      .at(-1).interaction,
+    'manual',
+    '清除后重新选客户必须带保活头',
+  );
+  assert.equal(
+    seen
+      .filter((r) => r.method === 'POST' && r.path === '/api/v1/developer/business/company')
+      .at(-1).interaction,
+    'manual',
+    '清除后重新选公司必须带保活头',
+  );
+
   // ===== B 当前读取返回 403：清掉已显示的公司业务数据，不留上一家内容 =====
   forbidSalesOnce = COMPANY_B1;
   await page.getByRole('button', { name: '刷新列表' }).click();
   await page.getByText('无权查看业务数据').waitFor();
+  assert.equal(
+    businessGets.filter((r) => r.path === '/api/v1/developer/business/sales').at(-1).interaction,
+    'manual',
+    '手动刷新列表必须带保活头',
+  );
   assert.equal(await page.getByText(SALE_B_NUMBER).count(), 0, '403 后不得保留 B 公司业务数据');
   assert.equal(await page.getByText(SALE_NUMBER).count(), 0, '403 后不得回显旧公司 A 的业务数据');
   assert.equal(await page.getByText(RACE_SALE_NUMBER).count(), 0, '403 后不得回显任何旧哨兵');

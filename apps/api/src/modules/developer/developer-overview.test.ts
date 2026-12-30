@@ -355,12 +355,25 @@ describe('运维工作台统计、权限、审计与缓存边界', () => {
       expect(res.statusCode).toBe(401);
     }
 
-    // 受控 CLI 授予/撤销即时生效（不依赖重登）。
-    expect((await overviewRequest(overviewAccounts.dynamic!.cookie)).statusCode).toBe(403);
+    // 受控 CLI 授予/撤销撤销旧会话且不复活；用最终权限下的新会话验证实际 scope。
+    const initialDynamic = overviewAccounts.dynamic!;
+    expect((await overviewRequest(initialDynamic.cookie)).statusCode).toBe(403);
     await changeScopeGrant(test.database, overviewAccounts.dynamic!.id, 'developer_overview.read', true);
+    expect((await overviewRequest(initialDynamic.cookie)).statusCode).toBe(401);
+    overviewAccounts.dynamic = {
+      ...initialDynamic,
+      ...(await createAdminSession(initialDynamic.id)),
+    };
     expect((await overviewRequest(overviewAccounts.dynamic!.cookie)).statusCode).toBe(200);
+    const grantedDynamic = overviewAccounts.dynamic!;
     await changeScopeGrant(test.database, overviewAccounts.dynamic!.id, 'developer_overview.read', false);
+    expect((await overviewRequest(grantedDynamic.cookie)).statusCode).toBe(401);
+    overviewAccounts.dynamic = {
+      ...grantedDynamic,
+      ...(await createAdminSession(grantedDynamic.id)),
+    };
     expect((await overviewRequest(overviewAccounts.dynamic!.cookie)).statusCode).toBe(403);
+    expect((await overviewRequest(initialDynamic.cookie)).statusCode).toBe(401);
 
     // 不接受 HTTP 路径/任意文件读取参数。
     expect((await overviewRequest(overviewAccounts.reader!.cookie, undefined, app, '?path=/etc/passwd')).statusCode).toBe(422);

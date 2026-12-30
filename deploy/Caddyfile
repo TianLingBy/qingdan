@@ -1,19 +1,393 @@
-# 生产入口（#559）：同一个 Caddy 既发前端静态文件，也把 /api/* 转给 API。
+# 生产入口（#559 + #659 阶段 7）：同一个 Caddy 发前端静态文件，并把员工 /api/* 转给 API。
 #
-# 现在没有域名：SITE_ADDRESS 未设置时回落到 :80，先走 HTTP。
-# 有域名并完成备案后：在 .env 设 SITE_ADDRESS=qingdan.example.com，Caddy 自动申请证书并切到 443。
+# 原员工基线保持不变：
+# - 站点地址仍由 SITE_ADDRESS 决定，默认 :80；有域名后 Caddy 自动切 HTTPS，不新增端口、不装证书。
+# - /api/* 仍反代 QD_UPSTREAM（默认 api:3000），其余走 /srv 的 SPA/静态回退。
 #
-# 站点根目录 /srv 由 deploy/Dockerfile.caddy 在构建时从 apps/web/dist 拷入，
-# 不再依赖宿主机先 pnpm build 再挂载（那种做法一换机器就白屏）。
+# 运维公网网关默认关闭，且仅在 HTTPS 下、显式设置环境变量 DEVELOPER_GATEWAY_ENABLED=true 时放行：
+# - 仅 6 条已审核页面（/developer 与 login/customers/overview/audit-logs/business）返回 SPA shell；
+# - 仅 45 个非短信 developer 契约操作（47 个 developer 契约操作排除 SMS /auth/code 与 /auth/login）
+#   按精确 method + path（UUID 参数）反代 QD_UPSTREAM；
+# - 缺失开关、非 HTTPS、未知运维页面/接口、非契约方法、SMS 两入口一律 404，
+#   不落入 SPA 回退，也不落入员工 /api/* 反代；
+# - 静态资源只由现有构建产物 /srv 提供（不写死哈希文件名，不改变员工站共享资源）。
+# - 访问日志保留 stdout，但过滤敏感请求头/响应 Set-Cookie 与全部 URL 查询串，且不记录请求体。
 #
-# 上游用变量是为了发布回退手册：deploy/writeguard/SWITCH-RUNBOOK.md 会把
-# QD_UPSTREAM 切到 write-guard:8080 来拦写请求，这里把变量名固定住，回退才不用改文件。
+# 显式上线开关由部署运行时传入（默认关闭；本模板不代表现网，现网网关需另行核对）。
 
 {$SITE_ADDRESS::80} {
 	encode zstd gzip
 
-	# 只把 /api/* 转给 API。其余路径一律走静态文件，
-	# 否则前端路由 /companies 这类深链会被 API 当成 404。
+	@developerGatewayNamespace {
+		expression `"{$DEVELOPER_GATEWAY_ENABLED:false}" == "true"`
+		protocol https
+		path /developer* /api/v1/developer* /api/v1/admin-accounts*
+	}
+
+	@developerPageAllowed {
+		path_regexp "^/(developer|developer/login|developer/customers|developer/overview|developer/audit-logs|developer/business)$"
+	}
+
+	@developerDeniedPage {
+		path_regexp "(?i)^/developer"
+	}
+
+	@developerDeniedApi {
+		path_regexp "(?i)^/api/v1/(developer|admin-accounts)"
+	}
+
+	# GET /api/v1/developer/auth/login-options
+	@dev_api_01 {
+		method GET
+		path_regexp "^/api/v1/developer/auth/login-options$"
+	}
+	# POST /api/v1/developer/auth/password/login
+	@dev_api_02 {
+		method POST
+		path_regexp "^/api/v1/developer/auth/password/login$"
+	}
+	# POST /api/v1/developer/auth/password/change
+	@dev_api_03 {
+		method POST
+		path_regexp "^/api/v1/developer/auth/password/change$"
+	}
+	# GET /api/v1/developer/auth/me
+	@dev_api_04 {
+		method GET
+		path_regexp "^/api/v1/developer/auth/me$"
+	}
+	# POST /api/v1/developer/auth/logout
+	@dev_api_05 {
+		method POST
+		path_regexp "^/api/v1/developer/auth/logout$"
+	}
+	# GET, POST /api/v1/admin-accounts
+	@dev_api_06 {
+		method GET POST
+		path_regexp "^/api/v1/admin-accounts$"
+	}
+	# PATCH /api/v1/admin-accounts/{id}
+	@dev_api_07 {
+		method PATCH
+		path_regexp "^/api/v1/admin-accounts/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+	}
+	# POST /api/v1/developer/auth/mfa/setup
+	@dev_api_08 {
+		method POST
+		path_regexp "^/api/v1/developer/auth/mfa/setup$"
+	}
+	# POST /api/v1/developer/auth/mfa/verify
+	@dev_api_09 {
+		method POST
+		path_regexp "^/api/v1/developer/auth/mfa/verify$"
+	}
+	# POST /api/v1/developer/auth/mfa/recover
+	@dev_api_10 {
+		method POST
+		path_regexp "^/api/v1/developer/auth/mfa/recover$"
+	}
+	# POST /api/v1/developer/auth/mfa/ack
+	@dev_api_11 {
+		method POST
+		path_regexp "^/api/v1/developer/auth/mfa/ack$"
+	}
+	# POST /api/v1/developer/auth/mfa/cancel
+	@dev_api_12 {
+		method POST
+		path_regexp "^/api/v1/developer/auth/mfa/cancel$"
+	}
+	# POST /api/v1/developer/auth/mfa/regenerate
+	@dev_api_13 {
+		method POST
+		path_regexp "^/api/v1/developer/auth/mfa/regenerate$"
+	}
+	# POST /api/v1/developer/auth/logout-all
+	@dev_api_14 {
+		method POST
+		path_regexp "^/api/v1/developer/auth/logout-all$"
+	}
+	# GET /api/v1/developer/auth/security-events
+	@dev_api_15 {
+		method GET
+		path_regexp "^/api/v1/developer/auth/security-events$"
+	}
+	# GET, POST /api/v1/developer/customers
+	@dev_api_16 {
+		method GET POST
+		path_regexp "^/api/v1/developer/customers$"
+	}
+	# GET, POST /api/v1/developer/customers/{tenantId}/employees
+	@dev_api_17 {
+		method GET POST
+		path_regexp "^/api/v1/developer/customers/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/employees$"
+	}
+	# PATCH /api/v1/developer/customers/{tenantId}/employees/{employeeId}/status
+	@dev_api_18 {
+		method PATCH
+		path_regexp "^/api/v1/developer/customers/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/employees/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/status$"
+	}
+	# GET /api/v1/developer/customers/{tenantId}/status-summary
+	@dev_api_19 {
+		method GET
+		path_regexp "^/api/v1/developer/customers/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/status-summary$"
+	}
+	# PATCH /api/v1/developer/customers/{tenantId}/status
+	@dev_api_20 {
+		method PATCH
+		path_regexp "^/api/v1/developer/customers/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/status$"
+	}
+	# PATCH /api/v1/developer/customers/{tenantId}/name
+	@dev_api_21 {
+		method PATCH
+		path_regexp "^/api/v1/developer/customers/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/name$"
+	}
+	# PATCH /api/v1/developer/customers/{tenantId}/employees/{employeeId}/name
+	@dev_api_22 {
+		method PATCH
+		path_regexp "^/api/v1/developer/customers/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/employees/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/name$"
+	}
+	# GET /api/v1/developer/customers/{tenantId}/employee-options
+	@dev_api_23 {
+		method GET
+		path_regexp "^/api/v1/developer/customers/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/employee-options$"
+	}
+	# GET /api/v1/developer/business/tenants
+	@dev_api_24 {
+		method GET
+		path_regexp "^/api/v1/developer/business/tenants$"
+	}
+	# POST /api/v1/developer/business/tenant
+	@dev_api_25 {
+		method POST
+		path_regexp "^/api/v1/developer/business/tenant$"
+	}
+	# GET /api/v1/developer/business/companies
+	@dev_api_26 {
+		method GET
+		path_regexp "^/api/v1/developer/business/companies$"
+	}
+	# POST /api/v1/developer/business/company
+	@dev_api_27 {
+		method POST
+		path_regexp "^/api/v1/developer/business/company$"
+	}
+	# POST /api/v1/developer/business/clear
+	@dev_api_28 {
+		method POST
+		path_regexp "^/api/v1/developer/business/clear$"
+	}
+	# GET /api/v1/developer/business/sales
+	@dev_api_29 {
+		method GET
+		path_regexp "^/api/v1/developer/business/sales$"
+	}
+	# GET /api/v1/developer/business/sales/{id}
+	@dev_api_30 {
+		method GET
+		path_regexp "^/api/v1/developer/business/sales/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+	}
+	# GET /api/v1/developer/business/purchase
+	@dev_api_31 {
+		method GET
+		path_regexp "^/api/v1/developer/business/purchase$"
+	}
+	# GET /api/v1/developer/business/purchase/{id}
+	@dev_api_32 {
+		method GET
+		path_regexp "^/api/v1/developer/business/purchase/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+	}
+	# GET /api/v1/developer/business/batches
+	@dev_api_33 {
+		method GET
+		path_regexp "^/api/v1/developer/business/batches$"
+	}
+	# GET /api/v1/developer/business/batches/{id}
+	@dev_api_34 {
+		method GET
+		path_regexp "^/api/v1/developer/business/batches/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+	}
+	# GET, PATCH /api/v1/admin-accounts/{id}/permissions
+	@dev_api_35 {
+		method GET PATCH
+		path_regexp "^/api/v1/admin-accounts/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/permissions$"
+	}
+	# GET /api/v1/developer/customers/{tenantId}/employee-login-statuses
+	@dev_api_36 {
+		method GET
+		path_regexp "^/api/v1/developer/customers/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/employee-login-statuses$"
+	}
+	# GET /api/v1/developer/customers/{tenantId}/employees/{employeeId}/login-records
+	@dev_api_37 {
+		method GET
+		path_regexp "^/api/v1/developer/customers/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/employees/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/login-records$"
+	}
+	# PATCH /api/v1/admin-accounts/{id}/employee-password-grant
+	@dev_api_38 {
+		method PATCH
+		path_regexp "^/api/v1/admin-accounts/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/employee-password-grant$"
+	}
+	# POST /api/v1/developer/customers/{tenantId}/employees/{employeeId}/temporary-password
+	@dev_api_39 {
+		method POST
+		path_regexp "^/api/v1/developer/customers/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/employees/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/temporary-password$"
+	}
+	# GET /api/v1/developer/overview
+	@dev_api_40 {
+		method GET
+		path_regexp "^/api/v1/developer/overview$"
+	}
+	# GET /api/v1/developer/audit-logs
+	@dev_api_41 {
+		method GET
+		path_regexp "^/api/v1/developer/audit-logs$"
+	}
+
+	handle @developerGatewayNamespace {
+		handle @developerPageAllowed {
+			root * /srv
+			try_files {path} /index.html
+			file_server
+		}
+
+		handle @dev_api_01 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_02 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_03 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_04 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_05 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_06 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_07 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_08 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_09 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_10 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_11 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_12 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_13 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_14 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_15 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_16 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_17 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_18 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_19 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_20 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_21 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_22 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_23 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_24 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_25 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_26 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_27 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_28 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_29 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_30 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_31 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_32 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_33 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_34 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_35 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_36 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_37 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_38 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_39 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_40 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+		handle @dev_api_41 {
+			reverse_proxy {$QD_UPSTREAM:api:3000}
+		}
+
+		handle {
+			respond "Not Found" 404
+		}
+	}
+
+	# 默认关闭或非 HTTPS：先于员工 /api/* 与 SPA 回退拒绝整个运维命名空间。
+	handle @developerDeniedPage {
+		respond "Not Found" 404
+	}
+
+	handle @developerDeniedApi {
+		respond "Not Found" 404
+	}
+
+	# 原员工基线（保留 /api/* 反代与 SPA/静态回退）。
 	handle /api/* {
 		reverse_proxy {$QD_UPSTREAM:api:3000}
 	}
@@ -27,5 +401,10 @@
 
 	log {
 		output stdout
+		format filter {
+			request>headers delete
+			resp_headers>Set-Cookie delete
+			request>uri regexp "[?].*" "?[REDACTED]"
+		}
 	}
 }

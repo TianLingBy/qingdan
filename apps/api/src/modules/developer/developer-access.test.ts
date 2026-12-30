@@ -15,6 +15,14 @@ import { hashLoginCode } from '../platform/usecases/send-code.js';
 import { developerScopes, setAdminAccountStatus } from './accounts.js';
 import { changeScopeGrant, parseOperatorCommand } from './accounts-ops.js';
 import { resetDeveloperPassword } from './developer-password-ops.js';
+import {
+  ADMIN_SESSION_COOKIE_NAME,
+  completeDeveloperPasswordEnrollment,
+  cookiePairOf,
+  createMfaTestKeyRing,
+  totpCode,
+} from './mfa-test-helpers.js';
+import { generateTotpSecret } from './mfa-factors.js';
 
 /**
  * #659 第二阶段：运维授权独立域 developer_access、预置停用子账号逐项授权与独立启用。
@@ -30,16 +38,22 @@ import { resetDeveloperPassword } from './developer-password-ops.js';
  */
 
 const ORIGIN = 'https://admin.example';
+const MFA_RING = createMfaTestKeyRing();
 const CONFIG = testConfig({
-  nodeEnv: 'production',
+  nodeEnv: 'test',
   publicBaseUrl: ORIGIN,
   developerPasswordLoginEnabled: true,
+  developerMfaKeyRing: MFA_RING,
+  developerMfaKeyFile: 'synthetic-test-key-file',
+  developerMfaKeyStatus: 'ready',
 });
 const MIGRATION = '20261229000100_developer_access_control.sql';
 
 let test: TestDatabase;
 let app: FastifyInstance;
 let phoneSeq = 0;
+const accountTotpSecrets = new Map<string, string>();
+const sessionAccountByCookie = new Map<string, string>();
 
 interface Account {
   id: string;
@@ -108,12 +122,35 @@ async function createAccountSession(
   accountId: string,
 ): Promise<{ sessionId: string; cookie: string }> {
   const token = randomBytes(32).toString('hex');
+  let secret = accountTotpSecrets.get(accountId);
+  if (!secret) {
+    secret = generateTotpSecret();
+    accountTotpSecrets.set(accountId, secret);
+    const ciphertext = MFA_RING.encryptSecret(secret, { accountId, version: 1 });
+    await test.database.query(
+      `INSERT INTO admin_mfa_state
+         (admin_account_id, credential_version, totp_secret_ciphertext, totp_key_version,
+          totp_binding_version, totp_enabled_at)
+       VALUES ($1, 1, $2, 1, 1, now())
+       ON CONFLICT (admin_account_id) DO NOTHING`,
+      [accountId, ciphertext],
+    );
+  }
+  const state = await test.database.query<{ credential_version: number }>(
+    'SELECT credential_version FROM admin_mfa_state WHERE admin_account_id=$1',
+    [accountId],
+  );
+  const credentialVersion = Number(state.rows[0]?.credential_version ?? 1);
   const sessionId = randomUUID();
   await test.database.query(
-    "INSERT INTO admin_session(id,account_id,token_hash,expires_at) VALUES ($1,$2,$3,now()+interval '1 day')",
-    [sessionId, accountId, hashSessionToken(token)],
+    `INSERT INTO admin_session
+       (id, account_id, token_hash, expires_at, mfa_verified_at, mfa_credential_version, last_activity_at)
+     VALUES ($1, $2, $3, now() + interval '1 hour', now(), $4, now())`,
+    [sessionId, accountId, hashSessionToken(token), credentialVersion],
   );
-  return { sessionId, cookie: 'qingdan_admin_session=' + token };
+  const cookie = 'qingdan_admin_session=' + token;
+  sessionAccountByCookie.set(cookie, accountId);
+  return { sessionId, cookie };
 }
 
 async function sessionCookie(accountId: string): Promise<string> {
@@ -157,19 +194,33 @@ async function legacyMaintainer(
   return insertAccount({ provisioned: null, status: 'active', perms, name: '旧维护者' });
 }
 
-function api(
+async function api(
   method: 'GET' | 'PATCH' | 'POST',
   url: string,
   options: { cookie?: string; etag?: string; payload?: unknown; origin?: string } = {},
 ) {
+  const headers: Record<string, string> = {
+    origin: options.origin ?? ORIGIN,
+    ...(options.cookie ? { cookie: options.cookie } : {}),
+    ...(options.etag ? { 'if-match': options.etag } : {}),
+  };
+  if (method !== 'GET' && options.cookie) {
+    const accountId = sessionAccountByCookie.get(options.cookie);
+    const secret = accountId ? accountTotpSecrets.get(accountId) : undefined;
+    if (accountId && secret) {
+      // 现有权限/审计/并发写用例在同一 30 秒窗口内连续多次写入：测试夹具模拟新时间步，
+      // 4B 的同码防重放/并发消费由 developer-mfa-step-up.test.ts 独立严格验证。
+      await test.database.query(
+        'UPDATE admin_mfa_state SET last_used_step = NULL WHERE admin_account_id = $1',
+        [accountId],
+      );
+      headers['x-developer-totp'] = totpCode(secret);
+    }
+  }
   return app.inject({
     method,
     url,
-    headers: {
-      origin: options.origin ?? ORIGIN,
-      ...(options.cookie ? { cookie: options.cookie } : {}),
-      ...(options.etag ? { 'if-match': options.etag } : {}),
-    },
+    headers,
     ...(options.payload !== undefined ? { payload: options.payload as never } : {}),
   });
 }
@@ -200,6 +251,8 @@ async function patchStatus(cookie: string, id: string, status: 'active' | 'disab
 }
 
 async function resetAdminState(): Promise<void> {
+  accountTotpSecrets.clear();
+  sessionAccountByCookie.clear();
   await test.database.query('DELETE FROM developer_read_selection');
   await test.database.query('DELETE FROM admin_session');
   await test.database.query('DELETE FROM admin_password');
@@ -830,15 +883,37 @@ describe('运维会话 me、短信/密码与权限快照兼容', () => {
   it('短信登录与 /me 身份快照包含 developer_access 新 scopes 和全部显式权限', async () => {
     const account = await mainAccount();
     const code = '000000';
+    const legacyApp = buildApp({
+      config: testConfig({
+        nodeEnv: 'test',
+        publicBaseUrl: ORIGIN,
+        developerPasswordLoginEnabled: true,
+      }),
+      database: test.database,
+      tenantWriteDatabase: test.database,
+    });
+    await legacyApp.ready();
     await test.database.query(
       `INSERT INTO admin_login_code (id, phone, code_hash, expires_at)
        VALUES ($1, $2, $3, now() + interval '5 minutes')`,
       [randomUUID(), account.phone, hashLoginCode(`admin:${account.phone}`, code, CONFIG.loginCodePepper)],
     );
-    const login = await api('POST', '/api/v1/developer/auth/login', {
-      payload: { phone: account.phone, code },
-    });
-    expect(login.statusCode, login.body).toBe(200);
+    let login;
+    let me;
+    try {
+      login = await legacyApp.inject({
+        method: 'POST',
+        url: '/api/v1/developer/auth/login',
+        headers: { origin: ORIGIN },
+        payload: { phone: account.phone, code },
+      });
+      expect(login.statusCode, login.body).toBe(200);
+    const cookie = String(login.headers['set-cookie']).split(';')[0]!;
+    me = await legacyApp.inject({ url: '/api/v1/developer/auth/me', headers: { cookie } });
+    } finally {
+      await legacyApp.close();
+    }
+    if (!login || !me) throw new Error('legacy sms login flow missing');
     const expected = [
       'api_integration.read',
       'api_integration.create',
@@ -852,8 +927,6 @@ describe('运维会话 me、短信/密码与权限快照兼容', () => {
       'developer_access.update',
     ];
     expect([(login.json() as { scopes: string[] }).scopes].flat().sort()).toEqual([...expected].sort());
-    const cookie = String(login.headers['set-cookie']).split(';')[0]!;
-    const me = await app.inject({ url: '/api/v1/developer/auth/me', headers: { cookie } });
     expect(me.statusCode).toBe(200);
     expect((me.json() as { scopes: string[] }).scopes.sort()).toEqual([...expected].sort());
   });
@@ -867,21 +940,30 @@ describe('运维会话 me、短信/密码与权限快照兼容', () => {
       password: temp,
       ttlMinutes: 30,
     });
-    const first = await api('POST', '/api/v1/developer/auth/password/login', {
-      payload: { phone: account.phone, password: temp },
+    const flow = await completeDeveloperPasswordEnrollment({
+      app,
+      origin: ORIGIN,
+      phone: account.phone,
+      tempPassword: temp,
+      finalPassword: final,
     });
-    expect(first.statusCode, first.body).toBe(200);
-    expect(first.json()).toEqual({ status: 'password_change_required' });
-    expect(first.headers['set-cookie']).toBeUndefined();
-
-    const changed = await api('POST', '/api/v1/developer/auth/password/change', {
-      payload: { phone: account.phone, currentPassword: temp, newPassword: final },
-    });
-    expect(changed.statusCode, changed.body).toBe(200);
-    const scopes = (changed.json() as { scopes: string[] }).scopes;
+    expect(flow.loginResponse.statusCode, flow.loginResponse.body).toBe(200);
+    expect(flow.loginResponse.json()).toEqual({ status: 'password_change_required' });
+    // 首登只发独立挑战 Cookie，不签会话。
+    expect(cookiePairOf(flow.loginResponse, ADMIN_SESSION_COOKIE_NAME)).toBe('');
+    expect(flow.changeResponse.statusCode, flow.changeResponse.body).toBe(200);
+    expect(flow.changeResponse.json()).toEqual({ status: 'enrollment_required' });
+    expect(flow.identity.status).toBe('ok');
+    const scopes = flow.identity.scopes;
     expect(scopes).toContain('developer_access.read');
     expect(scopes).toContain('developer_access.update');
     expect(scopes).toContain('api_integration.read');
+    const me = await app.inject({
+      url: '/api/v1/developer/auth/me',
+      headers: { cookie: flow.sessionCookiePair },
+    });
+    expect(me.statusCode, me.body).toBe(200);
+    expect((me.json() as { scopes: string[] }).scopes.sort()).toEqual([...scopes].sort());
   });
 });
 

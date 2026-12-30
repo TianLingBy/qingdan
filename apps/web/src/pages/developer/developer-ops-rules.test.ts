@@ -232,8 +232,18 @@ describe('中文状态/字段映射与稳定枚举', () => {
   it('审计脱敏投影字段有中文映射；未知值不编造、不回显自由敏感字段', () => {
     expect(auditActionLabel('developer_overview.workbench.read')).toContain('工作台');
     expect(auditActionLabel('developer_audit.event.list')).toContain('审计');
+    expect(auditActionLabel('api_integration.admin_auth.mfa_setup')).toBe('绑定运维 MFA');
+    expect(auditActionLabel('api_integration.admin_auth.mfa_verify')).toBe('运维 MFA 验证');
+    expect(auditActionLabel('api_integration.admin_auth.mfa_recover')).toBe('恢复码验证');
+    expect(auditActionLabel('api_integration.admin_auth.mfa_ack')).toBe('确认已保存恢复码');
+    expect(auditActionLabel('api_integration.admin_auth.mfa_cancel')).toBe('取消 MFA 验证');
+    expect(auditActionLabel('api_integration.admin_auth.mfa_regenerate')).toBe('重新生成恢复码');
+    expect(auditActionLabel('api_integration.admin_auth.logout_all')).toBe('退出全部运维设备');
+    expect(auditActionLabel('api_integration.admin_auth.security_events')).toBe('查看登录安全提醒');
+    expect(auditActionLabel('api_integration.admin_account.mfa_reset')).toBe('人工重置 MFA 与密码');
     expect(auditActionLabel('unknown.action' as never)).toBe('未知动作');
     expect(auditSummaryLabel('overview_read')).toContain('工作台');
+    expect(auditSummaryLabel('mfa_reset')).toBe('人工重置 MFA 与密码');
     expect(auditSummaryLabel('free text' as never)).toBe('未知摘要');
     expect(targetTypeLabel('admin_account')).toContain('管理员');
     expect(targetTypeLabel('audit_log')).toContain('审计');

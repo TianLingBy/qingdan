@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { defineRoute, type RouteDef } from './registry.js';
 import { DeveloperAccountPermissionsSchema } from './developer-access.js';
+import { DEVELOPER_STEP_UP_REQUEST_HEADERS } from './http.js';
 
 /**
  * #659 第三阶段 B：普通员工单人 24 小时临时密码签发与主账号逐人开关。
@@ -66,7 +67,10 @@ export const DEVELOPER_EMPLOYEE_PASSWORD_ROUTES: readonly RouteDef[] = [
       '唯一预置主账号本人对单个已停用预置子账号设置临时密码签发开关（独立布尔；强 If-Match；不改七项权限）',
     audit: { kind: 'write' },
     requiresIfMatch: true,
-    request: { body: DeveloperEmployeePasswordGrantInputSchema },
+    request: {
+      body: DeveloperEmployeePasswordGrantInputSchema,
+      headers: DEVELOPER_STEP_UP_REQUEST_HEADERS,
+    },
     response: {
       status: 200,
       schema: DeveloperAccountPermissionsSchema,
@@ -83,7 +87,10 @@ export const DEVELOPER_EMPLOYEE_PASSWORD_ROUTES: readonly RouteDef[] = [
       '对指定客户内单个普通在职员工签发 24 小时临时密码（仅确认标志 + 强 If-Match；首登强改；仅本次响应交付）',
     audit: { kind: 'write' },
     requiresIfMatch: true,
-    request: { body: DeveloperEmployeePasswordIssueInputSchema },
+    request: {
+      body: DeveloperEmployeePasswordIssueInputSchema,
+      headers: DEVELOPER_STEP_UP_REQUEST_HEADERS,
+    },
     response: {
       status: 200,
       schema: DeveloperEmployeePasswordIssuedSchema,

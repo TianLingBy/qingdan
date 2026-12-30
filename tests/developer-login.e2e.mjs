@@ -21,6 +21,10 @@ const IDENTITY = {
     'developer_tenants.update',
   ],
 };
+const PASSWORD = 'pass-9';
+const TOTP_CODE = '000123';
+const CUSTOMER_STEP_UP_CODE = '000456';
+const EMPLOYEE_STEP_UP_CODE = '000789';
 const TENANT_ID = '22222222-2222-4222-8222-222222222222';
 const OWNER_ID = '33333333-3333-4333-8333-333333333333';
 const EMPLOYEE_ID = '44444444-4444-4444-8444-444444444444';
@@ -80,33 +84,54 @@ if (browserPath) {
 const context = await browser.newContext();
 let loggedIn = false;
 let force403 = false;
+let noPermIdentity = false;
 // 可控延迟员工响应：复现「客户名已出现但员工仍在刷新」，避免用固定 sleep 掩盖。
 let employeeHold = false;
 let releaseEmployee = () => {};
 let employeeGate = Promise.resolve();
 const seen = [];
 const bad = [];
+const usedStepUpCodes = new Set();
 
 await context.route('**/api/**', async (route) => {
   const request = route.request();
   const url = new URL(request.url());
-  seen.push({ path: url.pathname, method: request.method(), body: request.postData() });
+  seen.push({
+    path: url.pathname,
+    method: request.method(),
+    body: request.postData(),
+    search: url.search,
+    ifMatch: request.headers()['if-match'] ?? null,
+    totp: request.headers()['x-developer-totp'] ?? null,
+    interaction: request.headers()['x-developer-interaction'] ?? null,
+  });
   if (url.pathname.startsWith('/api/v1/auth/') || url.pathname.startsWith('/api/v1/developer/auth/me')) {
     if (!url.pathname.startsWith('/api/v1/developer/auth/')) bad.push(`员工登录端点被调用: ${url.pathname}`);
   }
   const json = (status, body) =>
     route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   if (url.pathname === '/api/v1/developer/auth/login-options' && request.method() === 'GET') {
-    return json(200, { passwordLoginEnabled: false });
+    return json(200, { passwordLoginEnabled: true });
   }
-  if (url.pathname === '/api/v1/developer/auth/code' && request.method() === 'POST') {
-    assert.deepEqual(JSON.parse(request.postData() ?? '{}'), { phone: '18900000001' });
-    return json(200, { sent: true });
+  if (url.pathname === '/api/v1/developer/auth/password/login' && request.method() === 'POST') {
+    assert.deepEqual(JSON.parse(request.postData() ?? '{}'), {
+      phone: '18900000001',
+      password: PASSWORD,
+    });
+    return json(200, { status: 'totp_required' });
   }
-  if (url.pathname === '/api/v1/developer/auth/login' && request.method() === 'POST') {
-    assert.deepEqual(JSON.parse(request.postData() ?? '{}'), { phone: '18900000001', code: '123456' });
+  if (url.pathname === '/api/v1/developer/auth/mfa/verify' && request.method() === 'POST') {
+    assert.deepEqual(JSON.parse(request.postData() ?? '{}'), { code: TOTP_CODE });
     loggedIn = true;
-    return json(200, IDENTITY);
+    return json(200, {
+      status: 'ok',
+      ...(noPermIdentity
+        ? { id: IDENTITY.id, name: '无权限运维', scopes: [] }
+        : IDENTITY),
+    });
+  }
+  if (url.pathname === '/api/v1/developer/auth/mfa/cancel' && request.method() === 'POST') {
+    return json(200, { ok: true });
   }
   if (url.pathname === '/api/v1/developer/auth/logout' && request.method() === 'POST') {
     loggedIn = false;
@@ -128,10 +153,19 @@ await context.route('**/api/**', async (route) => {
     return json(200, { tenantId: TENANT_ID, version: 1, totalEmployees: 2, activeEmployees: 2, disabledEmployees: 0 });
   }
   if (url.pathname.endsWith('/name') && request.method() === 'PATCH') {
-    const name = JSON.parse(request.postData() ?? '{}').name;
+    const parsed = JSON.parse(request.postData() ?? '{}');
+    const name = parsed.name;
     const isEmployee = url.pathname.includes('/employees/');
+    assert.equal(url.search, '', '改名 PATCH 不得携带查询参数');
+    assert.equal(request.headers()['x-developer-interaction'], 'manual', '改名必须带手动交互头');
+    const totp = request.headers()['x-developer-totp'];
+    assert.match(totp ?? '', /^\d{6}$/, '改名必须带 6 位动态码头');
+    assert.equal(usedStepUpCodes.has(totp), false, '同一动态码不得重复使用');
+    usedStepUpCodes.add(totp);
+    assert.ok(!String(request.postData()).includes(totp), '动态码不得进入请求体');
+    assert.ok(!url.search.includes(totp), '动态码不得进入 URL');
     assert.equal(request.headers()['if-match'], isEmployee ? '"2"' : '"1"');
-    assert.deepEqual(JSON.parse(request.postData() ?? '{}'), { name });
+    assert.deepEqual(parsed, { name });
     if (isEmployee) {
       employeeName = name;
       return json(200, {
@@ -159,6 +193,15 @@ page.on('request', (r) => {
   if (!r.url().startsWith(base) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) external.push(r.url());
 });
 
+async function completePasswordAndMfa() {
+  await page.locator('input[name="phone"]').fill('18900000001');
+  await page.locator('input[name="password"]').fill(PASSWORD);
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('heading', { name: '验证身份验证器' }).waitFor();
+  await page.locator('input[name="code"]').fill(TOTP_CODE);
+  await page.getByRole('button', { name: '验证并进入后台' }).click();
+}
+
 try {
   // 1) 未登录进入目录 → 401 明示 + 可达入口。
   await page.goto(`${base}/developer/customers`);
@@ -167,14 +210,12 @@ try {
   await page.getByRole('button', { name: '去开发者登录' }).click();
   await page.waitForURL('**/developer/login');
   await page.getByRole('heading', { name: '开发者登录' }).waitFor();
-  assert.equal(await page.getByRole('button', { name: '使用内测密码登录' }).count(), 0, '默认关闭时不得出现密码入口');
+  await page.locator('input[name="phone"]').waitFor();
+  assert.equal(await page.getByRole('button', { name: '发送验证码' }).count(), 0, '不得出现短信入口');
+  assert.equal(await page.locator('input[name="code"]').count(), 0, '密码阶段不得出现短信验证码字段');
 
-  // 2) 发码 → 输码 → 登录 → 目录（不经过旧名册 mock）。
-  await page.getByLabel('手机号').fill('18900000001');
-  await page.getByRole('button', { name: '发送验证码' }).click();
-  await page.getByText('验证码已发送').waitFor();
-  await page.getByLabel('验证码').fill('123456');
-  await page.getByRole('button', { name: '登录并进入后台' }).click();
+  // 2) 运维密码 → 动态码 → 独立会话进入目录（不经过员工登录/旧短信入口）。
+  await completePasswordAndMfa();
   await page.waitForURL('**/developer/customers');
   await page.getByText('合成客户甲').waitFor();
   assert.ok(!seen.some((r) => r.path === '/api/v1/auth/me'), '不得调用员工 /auth/me');
@@ -185,7 +226,24 @@ try {
   await page.getByRole('row', { name: /合成员工乙/ }).waitFor();
   await page.getByRole('button', { name: '修改客户姓名' }).click();
   await page.getByText('同时更新首位主账号的姓名，公司名称不变。').waitFor();
+  const customerRenameDialog = page.getByRole('dialog', { name: '修改客户姓名' });
+  assert.ok(
+    (await customerRenameDialog.innerText()).includes('原客户：合成客户甲'),
+    '客户改名确认必须显示原名',
+  );
+  assert.ok(
+    (await customerRenameDialog.innerText()).includes('189****0001'),
+    '客户改名确认必须显示已有脱敏主账号号码',
+  );
   await page.getByRole('textbox', { name: '客户姓名', exact: true }).fill('改名客户');
+  assert.ok(
+    (await customerRenameDialog.innerText()).includes('新名：改名客户'),
+    '客户改名确认必须显示原名 → 新名',
+  );
+  const customerConfirm = customerRenameDialog.getByRole('button', { name: '确认改名', exact: true });
+  assert.equal(await customerConfirm.isDisabled(), true, '未输入动态码前不得确认客户改名');
+  await customerRenameDialog.getByLabel('身份验证器 6 位动态码').fill(CUSTOMER_STEP_UP_CODE);
+  assert.equal(await customerConfirm.isDisabled(), false, '输入 6 位动态码后才可确认客户改名');
   // 改名成功会重置员工查询：先挂住员工响应，复现 CI 里「客户名已出现、员工仍在刷新」。
   employeeHold = true;
   employeeGate = new Promise((resolve) => {
@@ -194,9 +252,19 @@ try {
   await Promise.all([
     page.waitForRequest((r) => r.method() === 'GET' &&
       new URL(r.url()).pathname === `/api/v1/developer/customers/${TENANT_ID}/employees`, { timeout: 15000 }),
-    page.getByRole('button', { name: '确认改名' }).click(),
+    customerConfirm.click(),
   ]);
   await page.getByText('改名客户').first().waitFor();
+  const customerRenameReq = seen
+    .filter((r) => r.method === 'PATCH' && r.path === `/api/v1/developer/customers/${TENANT_ID}/name`)
+    .at(-1);
+  assert.ok(customerRenameReq, '客户改名应发出 PATCH');
+  assert.equal(customerRenameReq.ifMatch, '"1"', '客户改名强 If-Match 必须为当前版本');
+  assert.equal(customerRenameReq.totp, CUSTOMER_STEP_UP_CODE, '客户改名动态码仅经本次请求头');
+  assert.equal(customerRenameReq.interaction, 'manual', '客户改名必须带手动交互头');
+  assert.equal(customerRenameReq.search, '', '客户改名不得带查询参数');
+  assert.equal(customerRenameReq.body, JSON.stringify({ name: '改名客户' }));
+  assert.ok(!customerRenameReq.body.includes(CUSTOMER_STEP_UP_CODE), '客户改名 body 不得含动态码');
   // 门闩 = 员工重读请求真的到达；响应仍被扣住时页面必须已切到加载态，旧行不得残留。
   const detail = page.locator('.dev-cust__detail');
   await page.locator('.dev-cust__detail[data-state="loading"]').waitFor();
@@ -214,9 +282,40 @@ try {
   assert.equal(await ownerRow.getByRole('button', { name: '改名', exact: true }).count(), 0, 'owner 行不展示个人改名入口');
   assert.equal(await employeeRow.getByRole('button', { name: '改名', exact: true }).count(), 1);
   await employeeRow.getByRole('button', { name: '改名', exact: true }).click();
+  const employeeRenameDialog = page.getByRole('dialog', { name: '修改员工姓名' });
+  assert.ok(
+    (await employeeRenameDialog.innerText()).includes('原员工：合成员工乙'),
+    '员工改名确认必须显示原员工名',
+  );
+  assert.ok(
+    (await employeeRenameDialog.innerText()).includes('189****0002'),
+    '员工改名确认必须显示已有脱敏手机号',
+  );
   await page.getByRole('textbox', { name: '员工姓名', exact: true }).fill('改名员工');
-  await page.getByRole('button', { name: '确认改名' }).click();
+  assert.ok(
+    (await employeeRenameDialog.innerText()).includes('新名：改名员工'),
+    '员工改名确认必须显示原名 → 新名',
+  );
+  const employeeConfirm = employeeRenameDialog.getByRole('button', { name: '确认改名', exact: true });
+  assert.equal(await employeeConfirm.isDisabled(), true, '未输入动态码前不得确认员工改名');
+  await employeeRenameDialog.getByLabel('身份验证器 6 位动态码').fill(EMPLOYEE_STEP_UP_CODE);
+  assert.equal(await employeeConfirm.isDisabled(), false, '输入 6 位动态码后才可确认员工改名');
+  await employeeConfirm.click();
   await page.getByRole('cell', { name: '改名员工' }).waitFor();
+  const employeeRenameReq = seen
+    .filter(
+      (r) =>
+        r.method === 'PATCH' &&
+        r.path === `/api/v1/developer/customers/${TENANT_ID}/employees/${EMPLOYEE_ID}/name`,
+    )
+    .at(-1);
+  assert.ok(employeeRenameReq, '员工改名应发出 PATCH');
+  assert.equal(employeeRenameReq.ifMatch, '"2"', '员工改名强 If-Match 必须为当前版本');
+  assert.equal(employeeRenameReq.totp, EMPLOYEE_STEP_UP_CODE, '员工改名动态码仅经本次请求头');
+  assert.equal(employeeRenameReq.interaction, 'manual', '员工改名必须带手动交互头');
+  assert.equal(employeeRenameReq.search, '', '员工改名不得带查询参数');
+  assert.equal(employeeRenameReq.body, JSON.stringify({ name: '改名员工' }));
+  assert.ok(!employeeRenameReq.body.includes(EMPLOYEE_STEP_UP_CODE), '员工改名 body 不得含动态码');
 
   // 3) 退出 → 回登录页，目录数据消失。
   await page.getByRole('button', { name: '退出开发者登录' }).click();
@@ -226,9 +325,7 @@ try {
 
   // 3b) 带外站 returnTo 进入登录页：成功后仍只回站内客户目录，绝不外跳。
   await page.goto(`${base}/developer/login?returnTo=https%3A%2F%2Fevil.example%2Fsteal`);
-  await page.getByLabel('手机号').fill('18900000001');
-  await page.getByLabel('验证码').fill('123456');
-  await page.getByRole('button', { name: '登录并进入后台' }).click();
+  await completePasswordAndMfa();
   await page.waitForURL('**/developer/customers');
   assert.equal(new URL(page.url()).origin, base, '登录后必须留在站内，不认 returnTo');
   await page.getByText('改名客户').waitFor();
@@ -243,11 +340,29 @@ try {
   assert.equal(await page.getByText('改名客户').count(), 0);
   assert.equal(await page.getByRole('button', { name: '去开发者登录' }).count(), 0);
 
+  // 5) 无任何运维权限：登录成功也不显示后台数据，停在无可访问功能并可退出。
+  noPermIdentity = true;
+  loggedIn = false;
+  force403 = false;
+  await page.goto(`${base}/developer/login`);
+  await completePasswordAndMfa();
+  await page.getByRole('heading', { name: '无可访问功能' }).waitFor();
+  assert.equal(new URL(page.url()).pathname, '/developer/login');
+  assert.equal(await page.getByText('合成客户甲').count(), 0);
+  assert.equal(await page.getByText('改名客户').count(), 0);
+  await page.getByRole('button', { name: '退出开发者登录' }).click();
+  await page.getByRole('heading', { name: '开发者登录' }).waitFor();
+  assert.equal(loggedIn, false);
+
   assert.deepEqual(bad, [], `越界请求: ${bad.join('; ')}`);
   assert.deepEqual(external, [], `发生外站请求: ${external.join('; ')}`);
+  assert.ok(!seen.some((r) => r.path === '/api/v1/developer/auth/code'), '不得调用旧短信发码');
+  assert.ok(!seen.some((r) => r.path === '/api/v1/developer/auth/login'), '不得调用旧短信登录');
+  assert.ok(seen.some((r) => r.path === '/api/v1/developer/auth/password/login'));
+  assert.ok(seen.some((r) => r.path === '/api/v1/developer/auth/mfa/verify'));
   // 登录成功只允许同源站内跳转，不认 returnTo 之类外站回跳参数。
   assert.ok(!seen.some((r) => r.path.includes('returnTo')));
-  console.log('developer-login e2e passed: 401 entry → send code → login → customer/employee rename (strong If-Match, owner has no rename) → logout → 403 isolation, no employee auth/business login, no external redirect');
+  console.log('developer-login e2e passed: 401 entry → password + TOTP login → customer/employee rename (step-up TOTP header + manual interaction, original target info, strong If-Match, owner has no rename) → logout → 403/no-permission isolation, no SMS/employee auth, no external redirect');
 } finally {
   await context.close();
   await browser.close();

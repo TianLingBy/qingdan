@@ -14,9 +14,9 @@
 
 ## 总览
 
-- 端点合计 **195** 个，分布在 **32** 个域。
-- 前端源码命中 **168** 个（粗判，不代表已接线）；
-  **27** 个源码未命中，其中 **25** 个列于文末（排除健康检查、支付和规范文档；不是派修清单）。
+- 端点合计 **203** 个，分布在 **32** 个域。
+- 前端源码命中 **175** 个（粗判，不代表已接线）；
+  **28** 个源码未命中，其中 **26** 个列于文末（排除健康检查、支付和规范文档；不是派修清单）。
 
 ## A 采购单（`purchase`，10 个端点）
 
@@ -262,7 +262,7 @@
 | --- | --- | --- | --- | --- | --- |
 | GET | `/audit-logs` | `audit.read` | — | ✓ | 操作日志查询（敏感读，必记审计；保留 180 天在线） |
 
-## API 与集成（`api_integration`，15 个端点）
+## API 与集成（`api_integration`，23 个端点）
 
 | 方法 | 路径 | 权限 | If-Match | 前端源码命中（粗判） | 说明 |
 | --- | --- | --- | --- | --- | --- |
@@ -271,16 +271,24 @@
 | POST | `/api-tokens` | `api_integration.create` | — | ✓ | 创建 API Token（scope ⊆ 创建人授权，超出拒绝） |
 | GET | `/api-tokens` | `api_integration.read` | — | ✓ | Token 列表（敏感读，必记审计） |
 | DELETE | `/api-tokens/{id}` | `api_integration.delete` | 是 | ✓ | 撤销 Token（危险动作，AI 默认禁止） |
-| POST | `/developer/auth/code` | `api_integration.read` | — | ✓ | 发送开发者后台短信验证码（仅独立名册） |
+| POST | `/developer/auth/code` | `api_integration.read` | — | **未命中** | 发送开发者后台短信验证码（仅独立名册） |
 | POST | `/developer/auth/login` | `api_integration.read` | — | ✓ | 短信登录开发者后台（只签发独立 Cookie） |
 | GET | `/developer/auth/login-options` | `api_integration.read` | — | ✓ | 开发者内测密码登录开关 |
-| POST | `/developer/auth/password/login` | `api_integration.read` | — | ✓ | 开发者内测密码登录（临时密码首次必须改密，改密前不发业务会话） |
-| POST | `/developer/auth/password/change` | `api_integration.read` | — | ✓ | 开发者内测密码首次/重置后改密（成功后签发独立会话） |
+| POST | `/developer/auth/password/login` | `api_integration.read` | — | ✓ | 开发者密码登录第一步（只返回首改/绑定验证器/动态码下一步，不直接签发会话） |
+| POST | `/developer/auth/password/change` | `api_integration.read` | — | ✓ | 开发者密码首次/重置后强改（只轮换挑战并返回下一步，不直接签发会话） |
 | GET | `/developer/auth/me` | `api_integration.read` | — | ✓ | 当前开发者会话身份 |
 | POST | `/developer/auth/logout` | `api_integration.read` | — | ✓ | 注销当前开发者后台会话 |
 | GET | `/admin-accounts` | `api_integration.read` | — | ✓ | 平台开发者管理员名册（分页、手机号掩码） |
 | POST | `/admin-accounts` | `api_integration.create` | — | ✓ | 创建默认只读的开发者管理员账号 |
 | PATCH | `/admin-accounts/{id}` | `api_integration.update` | 是 | ✓ | 启用或停用开发者管理员账号 |
+| POST | `/developer/auth/mfa/setup` | `api_integration.read` | — | ✓ | 运维双重验证：仅为当前挑战返回验证器绑定信息（不返回身份/会话/恢复码） |
+| POST | `/developer/auth/mfa/verify` | `api_integration.read` | — | ✓ | 运维双重验证：只收 6 位动态码，返回已验证身份或新绑定的一次性 10 个恢复码批次 |
+| POST | `/developer/auth/mfa/recover` | `api_integration.read` | — | ✓ | 运维双重验证：正确密码挑战内提交未用恢复码，只消费一码并进入强制重新绑定 |
+| POST | `/developer/auth/mfa/ack` | `api_integration.read` | — | ✓ | 运维双重验证：确认已离线保存 10 个恢复码后才完成新绑定登录 |
+| POST | `/developer/auth/mfa/cancel` | `api_integration.read` | — | ✓ | 运维双重验证：取消当前挑战并作废本轮绑定/登录材料 |
+| POST | `/developer/auth/mfa/regenerate` | `api_integration.read` | — | ✓ | 运维双重验证：有效会话内凭密码与新 6 位动态码重新生成 10 个恢复码并整批废止旧码 |
+| POST | `/developer/auth/logout-all` | `api_integration.read` | — | ✓ | 运维双重验证：有效会话内退出本人全部设备（不触碰员工会话） |
+| GET | `/developer/auth/security-events` | `api_integration.read` | — | ✓ | 运维双重验证：仅当前账号的脱敏安全提醒（固定类别与时间，最多 20 条） |
 
 ## 在线支付（客户扫码 / 回调）（`payment`，4 个端点）
 
@@ -410,6 +418,7 @@
 | DELETE | `/processor-contacts/{contactId}` | `processor.delete` | 档案页 → 对接人抽屉（推测） |
 | GET | `/billing/subscription` | `billing.read` | 设置中心 → 订阅套餐（推测） |
 | PATCH | `/billing/subscription` | `billing.update` | 设置中心 → 订阅套餐（推测） |
+| POST | `/developer/auth/code` | `api_integration.read` | 未定 |
 | GET | `/developer/business/tenants` | `developer_business.read` | 未定 |
 | POST | `/developer/business/tenant` | `developer_business.read` | 未定 |
 | GET | `/developer/business/companies` | `developer_business.read` | 未定 |

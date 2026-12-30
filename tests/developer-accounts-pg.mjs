@@ -327,12 +327,21 @@ try {
   // 证据 1（HTTP 冒烟，连接身份=迁移角色）：buildApp 的 schema-guard 要读 schema_migrations，
   // qingdan_app 无该表读权限（实测 SQLSTATE 42501）；因此这份 HTTP 冒烟只证明路由与限流行为，
   // 不冒充应用角色。应用角色的真实发码用例见下方证据 2。
+  const legacySmsConfig = testConfig({
+    nodeEnv: "test",
+    publicBaseUrl: "https://admin.example",
+  });
+  const productionSmsConfig = testConfig({
+    nodeEnv: "production",
+    publicBaseUrl: "https://admin.example",
+  });
   const purgeDb = createPgDatabase(conn); // 应用实例用迁移角色起（schema-guard 需读 schema_migrations）；应用角色权限单独用 a 断言
   try {
     assert.equal(await purgeAdminLoginCodes(a), 3); // 应用角色（无表 DELETE）执行无参清理，只删 3 条超 24h 的
     const app = buildApp({
       database: purgeDb.database,
-      config: testConfig({ nodeEnv: "production", publicBaseUrl: "https://admin.example" }),
+      // 旧短信限额/清理/未知号码受理断言移到非生产且未配置 MFA 的旧兼容环境。
+      config: legacySmsConfig,
       logger: false,
       smsSender: { async sendLoginCode() {} },
     });
@@ -352,10 +361,84 @@ try {
       2,
     );
     await app.close();
+
+    // 生产环境两个旧运维短信入口：明确 403，不调用短信、不落码、不发会话。
+    const prodPhone = "13900000407";
+    await b.query(
+      "insert into admin_account(id,name,phone) values($1,'测试生产短信停用',$2)",
+      [randomUUID(), prodPhone],
+    );
+    await insertCode(b, prodPhone, "-1 hour", "198.51.100.31");
+    const prodCodeBefore = (
+      await b.query("SELECT count(*)::int AS n FROM admin_login_code WHERE phone=$1", [prodPhone])
+    ).rows[0].n;
+    const prodUnconsumedBefore = (
+      await b.query(
+        "SELECT count(*)::int AS n FROM admin_login_code WHERE phone=$1 AND consumed_at IS NULL",
+        [prodPhone],
+      )
+    ).rows[0].n;
+    const prodSessionBefore = (
+      await b.query("SELECT count(*)::int AS n FROM admin_session")
+    ).rows[0].n;
+    let productionSmsCalls = 0;
+    const productionApp = buildApp({
+      database: purgeDb.database,
+      config: productionSmsConfig,
+      logger: false,
+      smsSender: {
+        async sendLoginCode() {
+          productionSmsCalls += 1;
+        },
+      },
+    });
+    await productionApp.ready();
+    try {
+      for (const [path, payload] of [
+        ["/api/v1/developer/auth/code", { phone: prodPhone }],
+        ["/api/v1/developer/auth/login", { phone: prodPhone, code: "123456" }],
+      ]) {
+        const res = await productionApp.inject({
+          method: "POST",
+          url: path,
+          headers: { origin: "https://admin.example" },
+          payload,
+        });
+        assert.equal(res.statusCode, 403, `${path} 生产必须明确 403`);
+        assert.equal(res.json().code, "FORBIDDEN");
+      }
+    } finally {
+      await productionApp.close();
+    }
+    assert.equal(productionSmsCalls, 0, "生产停用短信不得调用短信网关");
+    assert.equal(
+      (
+        await b.query("SELECT count(*)::int AS n FROM admin_login_code WHERE phone=$1", [
+          prodPhone,
+        ])
+      ).rows[0].n,
+      prodCodeBefore,
+      "生产停用短信不得落新验证码",
+    );
+    assert.equal(
+      (
+        await b.query(
+          "SELECT count(*)::int AS n FROM admin_login_code WHERE phone=$1 AND consumed_at IS NULL",
+          [prodPhone],
+        )
+      ).rows[0].n,
+      prodUnconsumedBefore,
+      "生产停用短信不得消费既有验证码",
+    );
+    assert.equal(
+      (await b.query("SELECT count(*)::int AS n FROM admin_session")).rows[0].n,
+      prodSessionBefore,
+      "生产停用短信不得签发会话",
+    );
   } finally {
     await purgeDb.database.close();
   }
-  // 证据 2（应用角色真实发码用例，假短信端口）：连接身份必须是 qingdan_app，直接调用生产发码
+  // 证据 2（应用角色真实发码用例，假短信端口）：连接身份必须是 qingdan_app，直接调用旧兼容发码
   // usecase sendAdminCode（routes.ts 的同一处理函数），不启动 buildApp，因而不需要扩大正式库授权、
   // 不绕过也不禁用 schema-guard。清理前后都拒绝已到日上限的号码，窗口内记录不被清掉。
   const appRoleDb = createPgDatabase(runtimeUrl.toString());
@@ -364,8 +447,7 @@ try {
       (await appRoleDb.database.query("SELECT current_user AS u")).rows[0].u,
       "qingdan_app",
     );
-    const { sendAdminCode } = await import("../apps/api/dist/modules/developer/auth.js");
-    const { testConfig } = await import("../apps/api/dist/platform/config.js");
+    const { sendAdminCode, loginAdmin } = await import("../apps/api/dist/modules/developer/auth.js");
     const appPhone = "13900000406";
     await b.query("insert into admin_account(id,name,phone) values($1,'测试应用角色限流',$2)", [
       randomUUID(),
@@ -377,7 +459,8 @@ try {
     const send = (phone) =>
       sendAdminCode({
         database: appRoleDb.database,
-        config: testConfig({ nodeEnv: "production", publicBaseUrl: "https://admin.example" }),
+        // 旧限额/清理/真实低权发码断言在非生产且未配置 MFA 的兼容环境运行。
+        config: legacySmsConfig,
         smsSender,
         request: {
           id: "pg-app-request",
@@ -406,11 +489,86 @@ try {
       (await appRoleDb.database.query("SELECT has_table_privilege('admin_login_code','DELETE') AS d")).rows[0].d,
       false,
     );
+
+    // 低权 qingdan_app 直接调用生产配置的两个旧短信 usecase 也必须在入口被拒绝，
+    // 不调用短信、不落/不消费验证码、不签发运维会话。
+    const prodUsecaseCodeBefore = (
+      await b.query("SELECT count(*)::int AS n FROM admin_login_code WHERE phone=$1", [appPhone])
+    ).rows[0].n;
+    const prodUsecaseUnconsumedBefore = (
+      await b.query(
+        "SELECT count(*)::int AS n FROM admin_login_code WHERE phone=$1 AND consumed_at IS NULL",
+        [appPhone],
+      )
+    ).rows[0].n;
+    const prodUsecaseSessionBefore = (
+      await b.query("SELECT count(*)::int AS n FROM admin_session")
+    ).rows[0].n;
+    let prodUsecaseSmsCalls = 0;
+    const prodUsecaseSmsSender = {
+      async sendLoginCode() {
+        prodUsecaseSmsCalls += 1;
+      },
+    };
+    const prodRequest = (body) => ({
+      id: "pg-app-prod-request",
+      requestId: "pg-app-prod-request",
+      body,
+      ip: "198.51.100.9",
+      headers: {},
+      auditSource: "api",
+      log: { error() {} },
+    });
+    const prodReply = { header() {}, raw: { once() {} } };
+    await assert.rejects(
+      sendAdminCode({
+        database: appRoleDb.database,
+        config: productionSmsConfig,
+        smsSender: prodUsecaseSmsSender,
+        request: prodRequest({ phone: appPhone }),
+        reply: prodReply,
+      }),
+      (e) => e.code === "FORBIDDEN",
+    );
+    await assert.rejects(
+      loginAdmin({
+        database: appRoleDb.database,
+        config: productionSmsConfig,
+        request: prodRequest({ phone: appPhone, code: "123456" }),
+        reply: prodReply,
+      }),
+      (e) => e.code === "FORBIDDEN",
+    );
+    assert.equal(prodUsecaseSmsCalls, 0, "低权生产 usecase 不得调用短信");
+    assert.equal(
+      (
+        await b.query("SELECT count(*)::int AS n FROM admin_login_code WHERE phone=$1", [
+          appPhone,
+        ])
+      ).rows[0].n,
+      prodUsecaseCodeBefore,
+      "低权生产 usecase 不得落新验证码",
+    );
+    assert.equal(
+      (
+        await b.query(
+          "SELECT count(*)::int AS n FROM admin_login_code WHERE phone=$1 AND consumed_at IS NULL",
+          [appPhone],
+        )
+      ).rows[0].n,
+      prodUsecaseUnconsumedBefore,
+      "低权生产 usecase 不得消费既有验证码",
+    );
+    assert.equal(
+      (await b.query("SELECT count(*)::int AS n FROM admin_session")).rows[0].n,
+      prodUsecaseSessionBefore,
+      "低权生产 usecase 不得签发运维会话",
+    );
   } finally {
     await appRoleDb.database.close();
   }
   console.log(
-    "PG18: phone collisions, runtime grants, concurrent last-maintainer protection, revocation, verification-code 24h purge (boundary, PUBLIC/grant checks, rate-limit after purge, employee tables untouched), app-role (qingdan_app) send-code usecase rejects daily limit before and after purge (fake SMS; HTTP smoke uses migration role due to schema-guard 42501) passed",
+    "PG18: phone collisions, runtime grants, concurrent last-maintainer protection, revocation, verification-code 24h purge (boundary, PUBLIC/grant checks, rate-limit after purge, employee tables untouched), legacy non-prod/non-MFA SMS rate-limit/unknown-phone acceptance, app-role (qingdan_app) send-code usecase rejects daily limit before/after purge, production code+login endpoints 403 with no SMS/code/session and low-priv sendAdminCode/loginAdmin production rejection passed",
   );
 } finally {
   await Promise.allSettled([a.end(), b.end()]);

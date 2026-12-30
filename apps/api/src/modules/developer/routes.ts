@@ -42,6 +42,20 @@ import {
 } from './employee-password.js';
 import { getDeveloperOverview } from './overview.js';
 import { listDeveloperAuditEvents } from './audit.js';
+import {
+  ackDeveloperMfa,
+  cancelDeveloperMfa,
+  getDeveloperMfaSecurityEvents,
+  logoutAllDeveloperMfa,
+  recoverDeveloperMfa,
+  regenerateDeveloperMfa,
+  setupDeveloperMfa,
+  verifyDeveloperMfa,
+} from './mfa-auth.js';
+import {
+  assertDeveloperStepUpRegistry,
+  enforceDeveloperStepUp,
+} from './mfa-step-up.js';
 
 function validate<T>(schema: z.ZodType<T>, raw: unknown): T {
   const result = schema.safeParse(raw);
@@ -111,11 +125,35 @@ const NO_STORE_DEVELOPER_OPERATIONS = new Set([
   'developer_employee_password.employee.issue',
   'developer_overview.workbench.read',
   'developer_audit.event.list',
+  'api_integration.admin_auth.password_login',
+  'api_integration.admin_auth.password_change',
+  'api_integration.admin_auth.mfa_setup',
+  'api_integration.admin_auth.mfa_verify',
+  'api_integration.admin_auth.mfa_recover',
+  'api_integration.admin_auth.mfa_ack',
+  'api_integration.admin_auth.mfa_cancel',
+  'api_integration.admin_auth.mfa_regenerate',
+  'api_integration.admin_auth.logout_all',
+  'api_integration.admin_auth.security_events',
 ]);
 
 export function registerDeveloperRoutes(app: FastifyInstance, options: {config: AppConfig; smsSender: SmsSender}): void {
   const database = app.database;
   const { config, smsSender } = options;
+  const developerRoutes = routesOfModule(ROUTES, 'developer');
+  assertDeveloperStepUpRegistry(developerRoutes);
+  app.addHook('preHandler', async (request) => {
+    const policy = request.routeOptions?.config as
+      | { module?: string; operationId?: string }
+      | undefined;
+    if (policy?.module !== 'developer' || typeof policy.operationId !== 'string') return;
+    await enforceDeveloperStepUp({
+      database,
+      config,
+      request,
+      operationId: policy.operationId,
+    });
+  });
   // 敏感读响应统一禁缓存（含同请求的 4xx/5xx 错误响应）；只作用于本阶段新增两条只读端点。
   app.addHook('onSend', async (request, reply, payload) => {
     const operationId = (
@@ -128,13 +166,21 @@ export function registerDeveloperRoutes(app: FastifyInstance, options: {config: 
     return payload;
   });
   mountRoutes(app, {
-    routes: routesOfModule(ROUTES, 'developer'),
+    routes: developerRoutes,
     failureObjectTypes: {
       'api_integration.admin_auth.code': 'admin_login_code',
       'api_integration.admin_auth.login': 'admin_session',
       'api_integration.admin_auth.password_login': 'admin_session',
       'api_integration.admin_auth.password_change': 'admin_session',
       'api_integration.admin_auth.logout': 'admin_session',
+      'api_integration.admin_auth.mfa_setup': 'admin_session',
+      'api_integration.admin_auth.mfa_verify': 'admin_session',
+      'api_integration.admin_auth.mfa_recover': 'admin_session',
+      'api_integration.admin_auth.mfa_ack': 'admin_session',
+      'api_integration.admin_auth.mfa_cancel': 'admin_session',
+      'api_integration.admin_auth.mfa_regenerate': 'admin_session',
+      'api_integration.admin_auth.logout_all': 'admin_session',
+      'api_integration.admin_auth.security_events': 'admin_account',
       'api_integration.admin_account.list': 'admin_account',
       'api_integration.admin_account.create': 'admin_account',
       'api_integration.admin_account.update': 'admin_account',
@@ -170,6 +216,22 @@ export function registerDeveloperRoutes(app: FastifyInstance, options: {config: 
         changeDeveloperPassword({ database, config, request, reply }),
       'api_integration.admin_auth.me': ({ request }) => getAdminMe({ database, request }),
       'api_integration.admin_auth.logout': ({ request, reply }) => logoutAdmin({ database, config, request, reply }),
+      'api_integration.admin_auth.mfa_setup': ({ request, reply }) =>
+        setupDeveloperMfa({ database, config, request, reply }),
+      'api_integration.admin_auth.mfa_verify': ({ request, reply }) =>
+        verifyDeveloperMfa({ database, config, request, reply }),
+      'api_integration.admin_auth.mfa_recover': ({ request, reply }) =>
+        recoverDeveloperMfa({ database, config, request, reply }),
+      'api_integration.admin_auth.mfa_ack': ({ request, reply }) =>
+        ackDeveloperMfa({ database, config, request, reply }),
+      'api_integration.admin_auth.mfa_cancel': ({ request, reply }) =>
+        cancelDeveloperMfa({ database, config, request, reply }),
+      'api_integration.admin_auth.mfa_regenerate': ({ request, reply }) =>
+        regenerateDeveloperMfa({ database, config, request, reply }),
+      'api_integration.admin_auth.logout_all': ({ request, reply }) =>
+        logoutAllDeveloperMfa({ database, config, request, reply }),
+      'api_integration.admin_auth.security_events': ({ request, reply }) =>
+        getDeveloperMfaSecurityEvents({ database, config, request, reply }),
       'api_integration.admin_account.list': async (ctx) => {
         const { db, actor } = await directory(ctx, 'read');
         const query = validate(PageQuerySchema, ctx.request.query);

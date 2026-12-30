@@ -13,7 +13,10 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = join(ROOT, 'apps/web/dist');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 const PHONE = '18900000001';
-const CODE = '123456';
+const OPS_PASSWORD = 'synthetic-ops-password';
+const LOGIN_TOTP = '000123';
+const WRONG_TOTP = '000000';
+const STEP_UP_LABEL = '身份验证器 6 位动态码';
 
 const ID_MAIN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
 const ID_LEGACY = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
@@ -26,6 +29,7 @@ const ID_SUB_STALE_EDIT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9';
 const ID_SUB_STALE_GRANT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ID_SUB_STALE_ENABLE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab';
 const ID_SUB_FORBIDDEN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaac';
+const ID_CREATED = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa7';
 
 const MAIN_IDENTITY = {
   id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
@@ -62,8 +66,14 @@ const NO_ACCESS_IDENTITY = {
 let loggedIn = false;
 let currentIdentity = null;
 let nextLoginIdentity = null;
+let pendingLoginIdentity = null;
 let summaryMode = 'healthy';
 let nextFailure = null; // { kind: 'status'|'permissions'|'grant', status: 409|428, code: string }
+let nextStepUpFailure = null; // { status, code, message, details?, invalidateSession?, abort? }
+let writeHold = null; // { method, pathPattern, promise }
+let meFailureMode = null; // '503'
+let adminAccountsFailOnce = false;
+const usedTotpCodes = new Set();
 let auditSecondPageHold = null;
 let logoutMode = 'ok'; // 'ok' | 'network' | '401' | '403' | '500'
 const permissionsForbiddenIds = new Set();
@@ -434,6 +444,46 @@ const bad = [];
 const json = (route, status, body) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
+async function guardSensitiveWrite(route, request, path) {
+  if (
+    writeHold &&
+    writeHold.method === request.method() &&
+    writeHold.pathPattern.test(path)
+  ) {
+    await writeHold.promise;
+  }
+  const forced = nextStepUpFailure;
+  if (forced) {
+    nextStepUpFailure = null;
+    if (forced.abort) {
+      await route.abort('failed');
+      return false;
+    }
+    if (forced.invalidateSession) {
+      loggedIn = false;
+      currentIdentity = null;
+    }
+    await json(route, forced.status, {
+      code: forced.code,
+      message: forced.message,
+      ...(forced.details ? { details: forced.details } : {}),
+    });
+    return false;
+  }
+  const totp = request.headers()['x-developer-totp'];
+  const interaction = request.headers()['x-developer-interaction'];
+  if (typeof totp !== 'string' || !/^\d{6}$/.test(totp) || interaction !== 'manual') {
+    await json(route, 422, { code: 'VALIDATION_FAILED', message: '动态码格式错误' });
+    return false;
+  }
+  if (totp === WRONG_TOTP || usedTotpCodes.has(totp)) {
+    await json(route, 401, { code: 'UNAUTHENTICATED', message: '动态码无效' });
+    return false;
+  }
+  usedTotpCodes.add(totp);
+  return true;
+}
+
 await context.route('**/api/**', async (route) => {
   const request = route.request();
   const url = new URL(request.url());
@@ -447,6 +497,8 @@ await context.route('**/api/**', async (route) => {
     search: url.search,
     body: parsedBody,
     ifMatch: request.headers()['if-match'],
+    totp: request.headers()['x-developer-totp'],
+    interaction: request.headers()['x-developer-interaction'] ?? null,
   });
 
   if (path.startsWith('/api/v1/auth/')) {
@@ -463,20 +515,35 @@ await context.route('**/api/**', async (route) => {
   }
 
   if (path === '/api/v1/developer/auth/login-options' && method === 'GET') {
-    return json(route, 200, { passwordLoginEnabled: false });
+    return json(route, 200, { passwordLoginEnabled: true });
   }
   if (path === '/api/v1/developer/auth/code' && method === 'POST') {
-    assert.deepEqual(parsedBody, { phone: PHONE });
-    return json(route, 200, { sent: true });
+    bad.push('旧运维短信发码入口被调用');
+    return json(route, 403, { code: 'FORBIDDEN', message: '旧运维短信登录已停用' });
   }
   if (path === '/api/v1/developer/auth/login' && method === 'POST') {
-    assert.deepEqual(parsedBody, { phone: PHONE, code: CODE });
+    bad.push('旧运维短信登录入口被调用');
+    return json(route, 403, { code: 'FORBIDDEN', message: '旧运维短信登录已停用' });
+  }
+  if (path === '/api/v1/developer/auth/password/login' && method === 'POST') {
+    assert.deepEqual(parsedBody, { phone: PHONE, password: OPS_PASSWORD });
     assert.ok(nextLoginIdentity, '登录前必须指定合成身份');
+    pendingLoginIdentity = nextLoginIdentity;
+    return json(route, 200, { status: 'totp_required' });
+  }
+  if (path === '/api/v1/developer/auth/mfa/verify' && method === 'POST') {
+    assert.deepEqual(parsedBody, { code: LOGIN_TOTP });
+    assert.ok(pendingLoginIdentity, '密码验证通过后才能校验动态码');
     loggedIn = true;
-    currentIdentity = nextLoginIdentity;
-    return json(route, 200, currentIdentity);
+    currentIdentity = pendingLoginIdentity;
+    pendingLoginIdentity = null;
+    usedTotpCodes.clear();
+    return json(route, 200, { status: 'ok', ...currentIdentity });
   }
   if (path === '/api/v1/developer/auth/me' && method === 'GET') {
+    if (meFailureMode === '503') {
+      return json(route, 503, { code: 'INTERNAL_ERROR', message: '服务暂不可用' });
+    }
     return loggedIn ? json(route, 200, currentIdentity) : json(route, 401, { code: 'UNAUTHENTICATED', message: 'no session' });
   }
   if (path === '/api/v1/developer/auth/logout' && method === 'POST') {
@@ -490,10 +557,12 @@ await context.route('**/api/**', async (route) => {
     if (logoutMode === '401') {
       loggedIn = false;
       currentIdentity = null;
+      pendingLoginIdentity = null;
       return json(route, 401, { code: 'UNAUTHENTICATED', message: '会话已失效' });
     }
     loggedIn = false;
     currentIdentity = null;
+    pendingLoginIdentity = null;
     return json(route, 200, { ok: true });
   }
 
@@ -555,13 +624,18 @@ await context.route('**/api/**', async (route) => {
   if (path === '/api/v1/admin-accounts' && method === 'GET') {
     if (!loggedIn) return json(route, 401, { code: 'UNAUTHENTICATED', message: 'no session' });
     assert.equal(url.search, '?limit=100', '账号列表只允许 limit=100');
+    if (adminAccountsFailOnce) {
+      adminAccountsFailOnce = false;
+      return json(route, 503, { code: 'INTERNAL_ERROR', message: '合成暂时不可用' });
+    }
     return json(route, 200, { items: accounts, nextCursor: null });
   }
   if (path === '/api/v1/admin-accounts' && method === 'POST') {
     if (!loggedIn) return json(route, 401, { code: 'UNAUTHENTICATED', message: 'no session' });
+    if (!(await guardSensitiveWrite(route, request, path))) return;
     assert.deepEqual(Object.keys(parsedBody).sort(), ['name', 'phone']);
     const created = {
-      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa7',
+      id: ID_CREATED,
       name: parsedBody.name,
       phone: `138****${String(parsedBody.phone).slice(-4)}`,
       status: 'active',
@@ -590,10 +664,14 @@ await context.route('**/api/**', async (route) => {
       return json(route, 200, snapshotOf(account));
     }
     if (method === 'PATCH') {
+      if (!(await guardSensitiveWrite(route, request, path))) return;
       if (nextFailure?.kind === 'permissions') {
         const failure = nextFailure;
         nextFailure = null;
-        return json(route, failure.status, { code: failure.code, message: '合成版本冲突' });
+        return json(route, failure.status, {
+          code: failure.code,
+          message: failure.message ?? '合成版本冲突',
+        });
       }
       assert.equal(request.headers()['if-match'], `"${account.version}"`, '权限 PATCH If-Match 必须是当前强版本');
       assert.deepEqual(Object.keys(parsedBody).sort(), ['permissions'], '权限 PATCH 只能发送 permissions');
@@ -612,10 +690,14 @@ await context.route('**/api/**', async (route) => {
     if (!loggedIn) return json(route, 401, { code: 'UNAUTHENTICATED', message: 'no session' });
     const id = grantMatch[1];
     const account = accountById(id);
+    if (!(await guardSensitiveWrite(route, request, path))) return;
     if (nextFailure?.kind === 'grant') {
       const failure = nextFailure;
       nextFailure = null;
-      return json(route, failure.status, { code: failure.code, message: '合成版本冲突' });
+      return json(route, failure.status, {
+        code: failure.code,
+        message: failure.message ?? '合成版本冲突',
+      });
     }
     assert.equal(request.headers()['if-match'], `"${account.version}"`, '签发权 PATCH If-Match 必须是当前强版本');
     assert.deepEqual(Object.keys(parsedBody).sort(), ['granted'], '签发权 PATCH 只能发送 granted');
@@ -633,10 +715,14 @@ await context.route('**/api/**', async (route) => {
     if (!loggedIn) return json(route, 401, { code: 'UNAUTHENTICATED', message: 'no session' });
     const id = accountMatch[1];
     const account = accountById(id);
+    if (!(await guardSensitiveWrite(route, request, path))) return;
     if (nextFailure?.kind === 'status') {
       const failure = nextFailure;
       nextFailure = null;
-      return json(route, failure.status, { code: failure.code, message: '合成版本冲突' });
+      return json(route, failure.status, {
+        code: failure.code,
+        message: failure.message ?? '合成版本冲突',
+      });
     }
     assert.equal(request.headers()['if-match'], `"${account.version}"`, '启停 PATCH If-Match 必须是当前强版本');
     assert.deepEqual(Object.keys(parsedBody).sort(), ['status'], '启停 PATCH 只能发送 status');
@@ -658,21 +744,43 @@ await context.route('**/api/**', async (route) => {
 const page = await context.newPage();
 page.setDefaultTimeout(10_000);
 const external = [];
+const consoleMessages = [];
 page.on('request', (r) => {
   if (!r.url().startsWith(base) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) external.push(r.url());
 });
+page.on('console', (message) => consoleMessages.push(message.text()));
+await page.addInitScript(() => {
+  window.__copiedStepUp = [];
+  try {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText = async (text) => {
+        window.__copiedStepUp.push(String(text));
+      };
+    }
+  } catch {
+    // 合成脚本不依赖剪贴板权限；未定义时也无法写入。
+  }
+});
 
 async function fillLogin() {
-  await page.getByLabel('手机号').fill(PHONE);
-  await page.getByLabel('验证码').fill(CODE);
+  await page.locator('input[name="phone"]').fill(PHONE);
+  await page.locator('input[name="password"]').fill(OPS_PASSWORD);
+}
+
+async function submitLogin() {
+  await fillLogin();
+  await page.getByRole('button', { name: '下一步' }).click();
+  await page.getByRole('heading', { name: '验证身份验证器' }).waitFor();
+  await page.locator('input[name="code"]').fill(LOGIN_TOTP);
+  await page.getByRole('button', { name: '验证并进入后台' }).click();
 }
 
 async function loginAs(identity) {
   nextLoginIdentity = identity;
   await page.goto(`${base}/developer/login`);
   await page.getByRole('heading', { name: '开发者登录' }).waitFor();
-  await fillLogin();
-  await page.getByRole('button', { name: '登录并进入后台' }).click();
+  await page.locator('input[name="phone"]').waitFor();
+  await submitLogin();
 }
 
 function requestsSince(index) {
@@ -681,6 +789,38 @@ function requestsSince(index) {
 
 function rowOf(name) {
   return page.getByRole('row').filter({ hasText: name });
+}
+
+async function fillStepUpCode(dialog, code) {
+  const input = dialog.getByLabel(STEP_UP_LABEL);
+  await input.fill(code);
+  return input;
+}
+
+async function assertStepUpCleared(dialog) {
+  const input = dialog.getByLabel(STEP_UP_LABEL);
+  assert.equal(await input.inputValue(), '', '目标/版本/取消/响应后动态码输入必须清空');
+  assert.equal(await input.isDisabled(), false, '清码后应可手动输入下一码');
+}
+
+async function assertNoStepUpLeak(label, codes) {
+  const state = await page.evaluate(() => ({
+    href: location.href,
+    localStorage: JSON.stringify(localStorage),
+    sessionStorage: JSON.stringify(sessionStorage),
+    cookie: document.cookie,
+    body: document.body.innerText,
+    copied: window.__copiedStepUp || [],
+  }));
+  for (const marker of new Set(codes)) {
+    assert.ok(!state.href.includes(marker), `${label}: URL 不得包含动态码`);
+    assert.ok(!state.localStorage.includes(marker), `${label}: localStorage 不得包含动态码`);
+    assert.ok(!state.sessionStorage.includes(marker), `${label}: sessionStorage 不得包含动态码`);
+    assert.ok(!state.cookie.includes(marker), `${label}: Cookie 不得包含动态码`);
+    assert.ok(!state.body.includes(marker), `${label}: 页面文本不得残留动态码`);
+    assert.ok(!consoleMessages.some((text) => text.includes(marker)), `${label}: 控制台不得输出动态码`);
+  }
+  assert.deepEqual(state.copied, [], `${label}: 不得写入剪贴板`);
 }
 
 function logoutRequestCount() {
@@ -828,12 +968,31 @@ try {
   assert.equal(await page.getByText('v2026.12.29').count(), 0, '缺失摘要不得残留旧发布版本');
   await page.getByText('缺失', { exact: true }).first().waitFor();
   assert.ok((await page.locator('body').innerText()).includes('摘要不可用，不能视为健康'));
+  const overviewGets = requests.filter(
+    (r) => r.method === 'GET' && r.path === '/api/v1/developer/overview',
+  );
+  assert.equal(overviewGets[0].interaction, null, '初始工作台加载不得带手动保活头');
+  assert.ok(overviewGets.length >= 5, '应包含初始加载与 4 次手动刷新');
+  for (const refreshReq of overviewGets.slice(1)) {
+    assert.equal(refreshReq.interaction, 'manual', '手动刷新工作台必须带手动保活头');
+  }
 
   // ===== 3. 管理员名册：能力位 + scope 双门禁、逐项确认、强版本与冲突重载 =====
+  adminAccountsFailOnce = true;
   await page.getByRole('link', { name: '管理员名册' }).click();
   await page.waitForURL('**/developer');
   await page.getByRole('heading', { name: '管理员账号' }).waitFor();
+  await page.getByText('账号列表加载失败').waitFor();
+  const failedListReq = requests.filter(
+    (r) => r.method === 'GET' && r.path === '/api/v1/admin-accounts',
+  ).at(-1);
+  assert.equal(failedListReq.interaction, null, '初始名册加载不得带手动保活头');
+  await page.getByRole('button', { name: '重试', exact: true }).click();
   await page.getByText('主账号甲').waitFor();
+  const retriedListReq = requests.filter(
+    (r) => r.method === 'GET' && r.path === '/api/v1/admin-accounts',
+  ).at(-1);
+  assert.equal(retriedListReq.interaction, 'manual', '手动重试名册必须带手动保活头');
   const accountsGetCountBefore = requests.filter(
     (r) => r.method === 'GET' && r.path === '/api/v1/admin-accounts',
   ).length;
@@ -869,6 +1028,7 @@ try {
   );
   assert.equal(activePermGet.length, 1);
   assert.equal(activePermGet[0].ifMatch, undefined);
+  assert.equal(activePermGet[0].interaction, 'manual', '手动查看权限快照必须带保活头');
   await readDialog.getByRole('button', { name: '关闭', exact: true }).click();
   await readDialog.waitFor({ state: 'detached' });
 
@@ -879,7 +1039,28 @@ try {
   await expectStaleSnapshotAborted('陈旧开关子账号', ID_SUB_STALE_GRANT, '配置签发权');
   await expectStaleSnapshotAborted('陈旧启用子账号', ID_SUB_STALE_ENABLE, '启用');
 
-  // 3b) 停用态编辑七项权限：严格权限体、强 If-Match、保存后刷新列表与版本，不联动其他开关。
+  // 3b) 停用态编辑七项权限：取消零写入 → 目标变化清码 → 动态码仅本次请求头 →
+  // 严格权限体、强 If-Match、保存后刷新列表与版本，不联动其他开关。
+  await rowOf('子账号丁').getByRole('button', { name: '编辑权限', exact: true }).click();
+  const cancelledEditDialog = page.getByRole('dialog', { name: '编辑账号权限' });
+  await cancelledEditDialog.waitFor();
+  await cancelledEditDialog.getByRole('checkbox', { name: /developer_customer_accounts\.read/ }).waitFor();
+  const permissionPatchBefore = requests.filter(
+    (r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`),
+  ).length;
+  await fillStepUpCode(cancelledEditDialog, '000555');
+  assert.equal(
+    await cancelledEditDialog.getByRole('button', { name: '确认保存权限', exact: true }).isDisabled(),
+    false,
+  );
+  await cancelledEditDialog.getByRole('button', { name: '取消', exact: true }).click();
+  await cancelledEditDialog.waitFor({ state: 'detached' });
+  assert.equal(
+    requests.filter((r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`)).length,
+    permissionPatchBefore,
+    '取消动态码确认后必须零写入',
+  );
+
   await rowOf('子账号丁').getByRole('button', { name: '编辑权限', exact: true }).click();
   const editDialog = page.getByRole('dialog', { name: '编辑账号权限' });
   await editDialog.waitFor();
@@ -889,12 +1070,23 @@ try {
   const checkTenantUpdate = editDialog.getByRole('checkbox', { name: /developer_tenants\.update/ });
   await checkRead.click();
   await checkTenantUpdate.click();
-  const permissionPatchBefore = requests.filter(
-    (r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`),
-  ).length;
+  await fillStepUpCode(editDialog, '000999');
+  assert.equal(
+    await editDialog.getByRole('button', { name: '确认保存权限', exact: true }).isDisabled(),
+    false,
+  );
+  await checkTenantUpdate.click();
+  await assertStepUpCleared(editDialog);
+  assert.equal(
+    await editDialog.getByRole('button', { name: '确认保存权限', exact: true }).isDisabled(),
+    true,
+    '目标权限变化后必须清码并禁用确认',
+  );
+  await checkTenantUpdate.click();
   const listRefresh1 = page.waitForResponse(
     (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v1/admin-accounts',
   );
+  await fillStepUpCode(editDialog, '000456');
   await editDialog.getByRole('button', { name: '确认保存权限', exact: true }).click();
   await editDialog.waitFor({ state: 'detached' });
   await listRefresh1;
@@ -904,9 +1096,13 @@ try {
   assert.equal(permPatches.length, permissionPatchBefore + 1);
   const permPatch = permPatches.at(-1);
   assert.equal(permPatch.ifMatch, '"7"');
+  assert.equal(permPatch.totp, '000456');
+  assert.equal(permPatch.interaction, 'manual');
+  assert.equal(permPatch.search, '');
   assert.deepEqual(permPatch.body, {
     permissions: ['api_integration.create', 'developer_tenants.update'],
   });
+  assert.ok(!JSON.stringify(permPatch.body).includes('000456'));
   assert.equal(
     requests.filter((r) => r.method === 'PATCH' && r.path === `/api/v1/admin-accounts/${ID_SUB_DISABLED}`).length,
     0,
@@ -920,12 +1116,29 @@ try {
     '保存权限不得隐式联动签发权开关',
   );
   await page.getByText(/已保存账号「子账号丁」的七项权限/).waitFor();
+  await assertNoStepUpLeak('权限保存后', ['000555', '000999', '000456']);
 
-  // 3c) 独立签发权开关：读取当前状态后确认，只发 granted；强 If-Match 用最新版本。
+  // 3c) 独立签发权开关：取消零写入 → 防重复点击仅一次写 → 只发 granted；强 If-Match 用最新版本。
+  await rowOf('子账号丁').getByRole('button', { name: '配置签发权', exact: true }).click();
+  const cancelledGrantDialog = page.getByRole('dialog', { name: '配置员工临时密码签发权' });
+  await cancelledGrantDialog.waitFor();
+  await cancelledGrantDialog.getByText('未开启').waitFor();
+  await fillStepUpCode(cancelledGrantDialog, '000556');
+  await cancelledGrantDialog.getByRole('button', { name: '取消', exact: true }).click();
+  await cancelledGrantDialog.waitFor({ state: 'detached' });
+  assert.equal(
+    requests.filter(
+      (r) => r.method === 'PATCH' && r.path === `/api/v1/admin-accounts/${ID_SUB_DISABLED}/employee-password-grant`,
+    ).length,
+    0,
+    '取消签发权动态码确认后必须零写入',
+  );
+
   await rowOf('子账号丁').getByRole('button', { name: '配置签发权', exact: true }).click();
   const grantDialog = page.getByRole('dialog', { name: '配置员工临时密码签发权' });
   await grantDialog.waitFor();
   await grantDialog.getByText('未开启').waitFor();
+  await assertStepUpCleared(grantDialog);
   assert.equal(
     requests.filter(
       (r) => r.method === 'PATCH' && r.path === `/api/v1/admin-accounts/${ID_SUB_DISABLED}/employee-password-grant`,
@@ -936,7 +1149,49 @@ try {
   const listRefresh2 = page.waitForResponse(
     (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v1/admin-accounts',
   );
-  await grantDialog.getByRole('button', { name: '确认开启签发权', exact: true }).click();
+  await fillStepUpCode(grantDialog, '000789');
+  const grantHold = deferred();
+  writeHold = {
+    method: 'PATCH',
+    pathPattern: new RegExp(`/api/v1/admin-accounts/${ID_SUB_DISABLED}/employee-password-grant$`),
+    promise: grantHold.promise,
+  };
+  const grantPatchCountBefore = requests.filter(
+    (r) => r.method === 'PATCH' && r.path === `/api/v1/admin-accounts/${ID_SUB_DISABLED}/employee-password-grant`,
+  ).length;
+  await grantDialog
+    .getByRole('button', { name: '确认开启签发权', exact: true })
+    .evaluate((button) => {
+      button.click();
+      button.click();
+    });
+  for (
+    let i = 0;
+    i < 100 &&
+    requests.filter(
+      (r) => r.method === 'PATCH' && r.path === `/api/v1/admin-accounts/${ID_SUB_DISABLED}/employee-password-grant`,
+    ).length === grantPatchCountBefore;
+    i += 1
+  ) {
+    await page.waitForTimeout(20);
+  }
+  assert.equal(
+    requests.filter(
+      (r) => r.method === 'PATCH' && r.path === `/api/v1/admin-accounts/${ID_SUB_DISABLED}/employee-password-grant`,
+    ).length,
+    grantPatchCountBefore + 1,
+    '重复点击确认只允许发出一次敏感写请求',
+  );
+  await page.waitForTimeout(150);
+  assert.equal(
+    requests.filter(
+      (r) => r.method === 'PATCH' && r.path === `/api/v1/admin-accounts/${ID_SUB_DISABLED}/employee-password-grant`,
+    ).length,
+    grantPatchCountBefore + 1,
+    '挂起期间重复点击不得重发',
+  );
+  writeHold = null;
+  grantHold.resolve();
   await grantDialog.waitFor({ state: 'detached' });
   await listRefresh2;
   const grantPatches = requests.filter(
@@ -944,13 +1199,18 @@ try {
   );
   assert.equal(grantPatches.length, 1);
   assert.equal(grantPatches[0].ifMatch, '"8"');
+  assert.equal(grantPatches[0].totp, '000789');
+  assert.equal(grantPatches[0].interaction, 'manual');
+  assert.equal(grantPatches[0].search, '');
   assert.deepEqual(grantPatches[0].body, { granted: true });
+  assert.ok(!JSON.stringify(grantPatches[0].body).includes('000789'));
   assert.equal(
     requests.filter((r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`)).length,
     permissionPatchBefore + 1,
     '签发权开关不得隐式修改七项权限',
   );
   await page.getByText(/已开启账号「子账号丁」的员工临时密码签发权/).waitFor();
+  await assertNoStepUpLeak('签发权保存后', ['000556', '000789']);
 
   // 3d) 空集允许保存撤权，但绝不能被启用：首次加载空快照后点击启停不再发 PATCH。
   await rowOf('子账号己').getByRole('button', { name: '编辑权限', exact: true }).click();
@@ -960,6 +1220,7 @@ try {
   const listRefresh3 = page.waitForResponse(
     (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v1/admin-accounts',
   );
+  await fillStepUpCode(emptyDialog, '000111');
   await emptyDialog.getByRole('button', { name: '确认保存权限', exact: true }).click();
   await emptyDialog.waitFor({ state: 'detached' });
   await listRefresh3;
@@ -968,7 +1229,10 @@ try {
   );
   assert.equal(emptyPatches.length, 1);
   assert.equal(emptyPatches[0].ifMatch, '"11"');
+  assert.equal(emptyPatches[0].totp, '000111');
+  assert.equal(emptyPatches[0].interaction, 'manual');
   assert.deepEqual(emptyPatches[0].body, { permissions: [] });
+  await assertNoStepUpLeak('空权限保存后', ['000111']);
   await rowOf('子账号己').getByRole('button', { name: '启用', exact: true }).click();
   await page.getByText(/当前权限集为空，允许撤权但不能启用/).waitFor();
   assert.equal(
@@ -990,6 +1254,7 @@ try {
   const listRefresh4 = page.waitForResponse(
     (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v1/admin-accounts',
   );
+  await fillStepUpCode(confirmEnable, '001234');
   await confirmEnable.getByRole('button', { name: '确认启用', exact: true }).click();
   await confirmEnable.waitFor({ state: 'detached' });
   await listRefresh4;
@@ -998,12 +1263,16 @@ try {
   );
   assert.equal(enablePatches.length, 1);
   assert.equal(enablePatches[0].ifMatch, '"9"');
+  assert.equal(enablePatches[0].totp, '001234');
+  assert.equal(enablePatches[0].interaction, 'manual');
+  assert.equal(enablePatches[0].search, '');
   assert.deepEqual(enablePatches[0].body, { status: 'active' });
   assert.equal(
     requests.filter((r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_CONFLICT}/`)).length,
     0,
     '启停不得隐式修改权限或签发权',
   );
+  await assertNoStepUpLeak('启用保存后', ['001234']);
 
   // 3f) 409 / 428：只发一次 PATCH，不自动重送；重新加载最新列表并提示核对。
   nextFailure = { kind: 'status', status: 409, code: 'VERSION_CONFLICT' };
@@ -1013,6 +1282,7 @@ try {
   const conflictRefresh1 = page.waitForResponse(
     (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v1/admin-accounts',
   );
+  await fillStepUpCode(confirmDisable, '001235');
   await confirmDisable.getByRole('button', { name: '确认停用', exact: true }).click();
   await confirmDisable.waitFor({ state: 'detached' });
   await conflictRefresh1;
@@ -1022,6 +1292,10 @@ try {
     1,
     '409 后不得自动重送',
   );
+  assert.equal(
+    requests.filter((r) => r.method === 'PATCH' && r.path === `/api/v1/admin-accounts/${ID_LEGACY}`)[0].totp,
+    '001235',
+  );
 
   await rowOf('子账号丁').getByRole('button', { name: '编辑权限', exact: true }).click();
   const editConflictDialog = page.getByRole('dialog', { name: '编辑账号权限' });
@@ -1030,6 +1304,7 @@ try {
   const conflictRefresh2 = page.waitForResponse(
     (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v1/admin-accounts',
   );
+  await fillStepUpCode(editConflictDialog, '001236');
   await editConflictDialog.getByRole('button', { name: '确认保存权限', exact: true }).click();
   await editConflictDialog.waitFor({ state: 'detached' });
   await conflictRefresh2;
@@ -1038,24 +1313,87 @@ try {
     permissionPatchBefore + 2,
     '428 后不得自动重送权限 PATCH',
   );
+  assert.equal(
+    requests.filter((r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`)).at(-1).totp,
+    '001236',
+  );
+  await rowOf('子账号丁').getByRole('button', { name: '编辑权限', exact: true }).click();
+  const reopenAfterConflict = page.getByRole('dialog', { name: '编辑账号权限' });
+  await reopenAfterConflict.waitFor();
+  await reopenAfterConflict.getByRole('checkbox', { name: /developer_customer_accounts\.read/ }).waitFor();
+  await assertStepUpCleared(reopenAfterConflict);
+  assert.equal(
+    await reopenAfterConflict.getByRole('button', { name: '确认保存权限', exact: true }).isDisabled(),
+    true,
+    '冲突关闭后重开不得保留旧动态码',
+  );
+  await reopenAfterConflict.getByRole('button', { name: '取消', exact: true }).click();
+  await reopenAfterConflict.waitFor({ state: 'detached' });
+  assert.equal(
+    requests.filter((r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`)).length,
+    permissionPatchBefore + 2,
+    '重开核对并取消不得产生新 PATCH',
+  );
+  await assertNoStepUpLeak('冲突后', ['001235', '001236']);
 
-  // 3g) 新建普通账号兼容：严格 name/phone，成功后刷新列表。
+  // 3g) 新建普通账号：取消零写入 → 目标姓名变化清码 → 前导零动态码仅本次请求头 →
+  // 严格 name/phone，成功后刷新列表。
+  await page.getByRole('button', { name: '新建账号', exact: true }).click();
+  const cancelledCreateDialog = page.getByRole('dialog', { name: '新建账号' });
+  await cancelledCreateDialog.waitFor();
+  await cancelledCreateDialog.locator('input[name="account-name"]').fill('取消账号');
+  await cancelledCreateDialog.locator('input[name="account-phone"]').fill('13800009002');
+  await fillStepUpCode(cancelledCreateDialog, '000121');
+  await cancelledCreateDialog.getByRole('button', { name: '取消', exact: true }).click();
+  await cancelledCreateDialog.waitFor({ state: 'detached' });
+  assert.equal(
+    requests.filter((r) => r.method === 'POST' && r.path === '/api/v1/admin-accounts').length,
+    0,
+    '取消新建动态码确认后必须零写入',
+  );
+
   await page.getByRole('button', { name: '新建账号', exact: true }).click();
   const createDialog = page.getByRole('dialog', { name: '新建账号' });
   await createDialog.waitFor();
+  await assertStepUpCleared(createDialog);
+  assert.equal(
+    await createDialog.getByRole('button', { name: '保存', exact: true }).isDisabled(),
+    true,
+    '未输入 6 位动态码前不得提交新建',
+  );
   await createDialog.locator('input[name="account-name"]').fill('新账号庚');
   await createDialog.locator('input[name="account-phone"]').fill('13800009001');
+  await fillStepUpCode(createDialog, '000122');
+  assert.equal(
+    await createDialog.getByRole('button', { name: '保存', exact: true }).isDisabled(),
+    false,
+  );
+  await createDialog.locator('input[name="account-name"]').fill('新账号庚改');
+  await assertStepUpCleared(createDialog);
+  assert.equal(
+    await createDialog.getByRole('button', { name: '保存', exact: true }).isDisabled(),
+    true,
+    '新建目标变化后必须清码并禁用保存',
+  );
+  await createDialog.locator('input[name="account-name"]').fill('新账号庚');
   const createRefresh = page.waitForResponse(
     (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v1/admin-accounts',
   );
+  await fillStepUpCode(createDialog, '000124');
   await createDialog.getByRole('button', { name: '保存', exact: true }).click();
   await createDialog.waitFor({ state: 'detached' });
   await createRefresh;
   await rowOf('新账号庚').waitFor();
   const createPosts = requests.filter((r) => r.method === 'POST' && r.path === '/api/v1/admin-accounts');
   assert.equal(createPosts.length, 1);
+  assert.equal(createPosts[0].totp, '000124');
+  assert.equal(createPosts[0].interaction, 'manual');
+  assert.equal(createPosts[0].ifMatch, undefined);
+  assert.equal(createPosts[0].search, '');
   assert.deepEqual(createPosts[0].body, { name: '新账号庚', phone: '13800009001' });
+  assert.ok(!JSON.stringify(createPosts[0].body).includes('000124'));
   assert.ok(accountsGetCountBefore >= 1);
+  await assertNoStepUpLeak('新建后', ['000121', '000122', '000124']);
 
   // 3h) 打开权限弹窗时遇到 403：关停弹窗、清空旧名册/创建表单/提示，不残留可操作内容，零 PATCH。
   permissionsForbiddenIds.add(ID_SUB_FORBIDDEN);
@@ -1073,6 +1411,383 @@ try {
   );
   permissionsForbiddenIds.delete(ID_SUB_FORBIDDEN);
   await page.goto(`${base}/developer`);
+  await page.getByRole('heading', { name: '管理员账号' }).waitFor();
+  await rowOf('主账号甲').waitFor();
+
+  // 3i) 启停失败只手动重试：取消零写入 → 动态码错误但 /me 暂时不可用不清屏 →
+  // 同一步复用 + /me 正常提示等待下一码 → 429 保留等待语义 → 重复点击仅一次成功。
+  const createdAccountPatches = () =>
+    requests.filter((r) => r.method === 'PATCH' && r.path === `/api/v1/admin-accounts/${ID_CREATED}`).length;
+  await rowOf('新账号庚').getByRole('button', { name: '停用', exact: true }).click();
+  const cancelledStopDialog = page.getByRole('dialog', { name: '停用账号' });
+  await cancelledStopDialog.waitFor();
+  await assertStepUpCleared(cancelledStopDialog);
+  await fillStepUpCode(cancelledStopDialog, '000321');
+  assert.equal(
+    await cancelledStopDialog.getByRole('button', { name: '确认停用', exact: true }).isDisabled(),
+    false,
+  );
+  await cancelledStopDialog.getByRole('button', { name: '取消', exact: true }).click();
+  await cancelledStopDialog.waitFor({ state: 'detached' });
+  assert.equal(createdAccountPatches(), 0, '取消停用动态码确认后必须零写入');
+
+  await rowOf('新账号庚').getByRole('button', { name: '停用', exact: true }).click();
+  const stopDialog = page.getByRole('dialog', { name: '停用账号' });
+  await stopDialog.waitFor();
+  const meRechecksBefore = requests.filter(
+    (r) => r.method === 'GET' && r.path === '/api/v1/developer/auth/me',
+  ).length;
+  meFailureMode = '503';
+  await fillStepUpCode(stopDialog, WRONG_TOTP);
+  await stopDialog.getByRole('button', { name: '确认停用', exact: true }).click();
+  await stopDialog
+    .getByRole('alert')
+    .filter({ hasText: '无法确认当前开发者会话状态，请检查网络后重试；本页不会自动重试。' })
+    .waitFor();
+  assert.equal(page.url(), `${base}/developer`, '/me 非 401 不得清屏退出');
+  await assertStepUpCleared(stopDialog);
+  assert.equal(
+    await stopDialog.getByRole('button', { name: '确认停用', exact: true }).isDisabled(),
+    true,
+    '错误后必须等待手动输入下一码',
+  );
+  assert.equal(createdAccountPatches(), 1, '动态码错误只发一次写请求');
+  await page.waitForTimeout(180);
+  assert.equal(createdAccountPatches(), 1, '动态码错误不得自动重试');
+  meFailureMode = null;
+  assert.equal(
+    requests.filter((r) => r.method === 'GET' && r.path === '/api/v1/developer/auth/me').length,
+    meRechecksBefore + 1,
+    '401 必须结合 /me 复核',
+  );
+
+  await fillStepUpCode(stopDialog, '001234');
+  await stopDialog.getByRole('button', { name: '确认停用', exact: true }).click();
+  await stopDialog
+    .getByRole('alert')
+    .filter({ hasText: '动态码不正确或该时间步已使用，请等待下一码后再试。' })
+    .waitFor();
+  assert.equal(page.url(), `${base}/developer`, '同一步已用不得当成整页会话退出');
+  await assertStepUpCleared(stopDialog);
+  assert.equal(
+    await stopDialog.getByRole('button', { name: '确认停用', exact: true }).isDisabled(),
+    true,
+  );
+  assert.equal(createdAccountPatches(), 2);
+  await page.waitForTimeout(180);
+  assert.equal(createdAccountPatches(), 2, '同一步复用不得自动重试');
+  assert.equal(
+    requests.filter((r) => r.method === 'GET' && r.path === '/api/v1/developer/auth/me').length,
+    meRechecksBefore + 2,
+    '每次 401 均需 /me 复核',
+  );
+
+  nextStepUpFailure = {
+    status: 429,
+    code: 'RATE_LIMITED',
+    message: '尝试次数过多',
+    details: { retryAfterSeconds: 37 },
+  };
+  await fillStepUpCode(stopDialog, '000322');
+  await stopDialog.getByRole('button', { name: '确认停用', exact: true }).click();
+  await stopDialog
+    .getByRole('alert')
+    .filter({ hasText: '动态码尝试次数过多，请等待 37 秒后再试；本页不会自动重试。' })
+    .waitFor();
+  assert.equal(page.url(), `${base}/developer`, '429 不得当成整页会话退出');
+  await assertStepUpCleared(stopDialog);
+  assert.equal(
+    await stopDialog.getByRole('button', { name: '确认停用', exact: true }).isDisabled(),
+    true,
+  );
+  assert.equal(createdAccountPatches(), 3);
+  await page.waitForTimeout(180);
+  assert.equal(createdAccountPatches(), 3, '429 不得自动重试');
+
+  const listRefresh5 = page.waitForResponse(
+    (r) => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/v1/admin-accounts',
+  );
+  await fillStepUpCode(stopDialog, '000323');
+  const stopHold = deferred();
+  writeHold = {
+    method: 'PATCH',
+    pathPattern: new RegExp(`/api/v1/admin-accounts/${ID_CREATED}$`),
+    promise: stopHold.promise,
+  };
+  await stopDialog
+    .getByRole('button', { name: '确认停用', exact: true })
+    .evaluate((button) => {
+      button.click();
+      button.click();
+    });
+  for (let i = 0; i < 100 && createdAccountPatches() === 3; i += 1) {
+    await page.waitForTimeout(20);
+  }
+  assert.equal(createdAccountPatches(), 4, '重复点击确认只允许发出一次敏感写请求');
+  await page.waitForTimeout(150);
+  assert.equal(createdAccountPatches(), 4, '挂起期间重复点击不得重发');
+  writeHold = null;
+  stopHold.resolve();
+  await stopDialog.waitFor({ state: 'detached' });
+  await listRefresh5;
+  const stopPatches = requests.filter(
+    (r) => r.method === 'PATCH' && r.path === `/api/v1/admin-accounts/${ID_CREATED}`,
+  );
+  assert.equal(stopPatches.length, 4);
+  const stopSuccess = stopPatches.at(-1);
+  assert.equal(stopSuccess.ifMatch, '"1"');
+  assert.equal(stopSuccess.totp, '000323');
+  assert.equal(stopSuccess.interaction, 'manual');
+  assert.equal(stopSuccess.search, '');
+  assert.deepEqual(stopSuccess.body, { status: 'disabled' });
+  await page.getByText(/账号「新账号庚」已停用/).waitFor();
+  await assertNoStepUpLeak('停用失败重试后', [
+    '000321',
+    '000000',
+    '001234',
+    '000322',
+    '000323',
+  ]);
+
+  // 3j) 敏感写 403 保留原权限拒绝语义：清屏关闭弹窗、不残留名册，只发一次且不自动重试。
+  const permissionPatchesBefore403 = requests.filter(
+    (r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`),
+  ).length;
+  await rowOf('子账号丁').getByRole('button', { name: '编辑权限', exact: true }).click();
+  const forbiddenWriteDialog = page.getByRole('dialog', { name: '编辑账号权限' });
+  await forbiddenWriteDialog.waitFor();
+  await forbiddenWriteDialog
+    .getByRole('checkbox', { name: /developer_customer_accounts\.read/ })
+    .waitFor();
+  nextFailure = {
+    kind: 'permissions',
+    status: 403,
+    code: 'FORBIDDEN',
+    message: '当前账号没有执行该操作的权限',
+  };
+  await fillStepUpCode(forbiddenWriteDialog, '000777');
+  await forbiddenWriteDialog.getByRole('button', { name: '确认保存权限', exact: true }).click();
+  await page.getByText('未获操作权限').waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0, '写 403 后不得残留弹窗');
+  assert.equal(await page.getByText('主账号甲').count(), 0, '写 403 后不得残留旧名册数据');
+  const forbiddenWritePatches = requests.filter(
+    (r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`),
+  );
+  assert.equal(forbiddenWritePatches.length, permissionPatchesBefore403 + 1);
+  assert.equal(forbiddenWritePatches.at(-1).totp, '000777');
+  await page.waitForTimeout(150);
+  assert.equal(
+    requests.filter(
+      (r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`),
+    ).length,
+    permissionPatchesBefore403 + 1,
+    '写 403 不得自动重试',
+  );
+  await assertNoStepUpLeak('写 403 后', ['000777']);
+  await page.goto(`${base}/developer`);
+  await page.getByRole('heading', { name: '管理员账号' }).waitFor();
+  await rowOf('主账号甲').waitFor();
+
+  // 3k) 320px 窄屏：4 个确认框均可输入动态码且不横向溢出；取消全部零写入。
+  await page.setViewportSize({ width: 320, height: 800 });
+  const assertNarrowStepUp = async (dialog, label) => {
+    const metrics = await dialog.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const input = element.querySelector('input[name="step-up-code"]');
+      const inputRect = input?.getBoundingClientRect() ?? null;
+      return {
+        dialogLeft: rect.left,
+        dialogRight: rect.right,
+        dialogScrollWidth: element.scrollWidth,
+        dialogClientWidth: element.clientWidth,
+        inputLeft: inputRect?.left ?? null,
+        inputRight: inputRect?.right ?? null,
+        viewportWidth: window.innerWidth,
+        docScrollWidth: document.documentElement.scrollWidth,
+      };
+    });
+    assert.ok(
+      metrics.docScrollWidth <= metrics.viewportWidth + 1,
+      `${label}: 320px 页面不得横向溢出（${metrics.docScrollWidth} > ${metrics.viewportWidth}）`,
+    );
+    assert.ok(
+      metrics.dialogLeft >= 0 && metrics.dialogRight <= metrics.viewportWidth + 1,
+      `${label}: 确认框必须在 320px 视口内`,
+    );
+    assert.ok(
+      metrics.dialogScrollWidth <= metrics.dialogClientWidth + 1,
+      `${label}: 确认框内容不得横向溢出`,
+    );
+    assert.ok(
+      metrics.inputLeft !== null &&
+        metrics.inputRight !== null &&
+        metrics.inputLeft >= metrics.dialogLeft &&
+        metrics.inputRight <= metrics.dialogRight + 1,
+      `${label}: 动态码输入必须完整可见`,
+    );
+  };
+  const countAllSensitiveWrites = () =>
+    requests.filter(
+      (r) =>
+        (r.method === 'POST' && r.path === '/api/v1/admin-accounts') ||
+        (r.method === 'PATCH' && r.path.startsWith('/api/v1/admin-accounts/')),
+    ).length;
+  const writesBefore320 = countAllSensitiveWrites();
+
+  await page.getByRole('button', { name: '新建账号', exact: true }).click();
+  const narrowCreate = page.getByRole('dialog', { name: '新建账号' });
+  await narrowCreate.waitFor();
+  await assertNarrowStepUp(narrowCreate, '新建账号');
+  await fillStepUpCode(narrowCreate, '000220');
+  assert.equal(
+    await narrowCreate.getByRole('button', { name: '保存', exact: true }).isDisabled(),
+    false,
+  );
+  await narrowCreate.getByRole('button', { name: '取消', exact: true }).click();
+  await narrowCreate.waitFor({ state: 'detached' });
+
+  await rowOf('子账号丁').getByRole('button', { name: '编辑权限', exact: true }).click();
+  const narrowEdit = page.getByRole('dialog', { name: '编辑账号权限' });
+  await narrowEdit.waitFor();
+  await narrowEdit.getByRole('checkbox', { name: /developer_customer_accounts\.read/ }).waitFor();
+  await assertNarrowStepUp(narrowEdit, '编辑账号权限');
+  await narrowEdit.getByRole('button', { name: '取消', exact: true }).click();
+  await narrowEdit.waitFor({ state: 'detached' });
+
+  await rowOf('子账号丁').getByRole('button', { name: '配置签发权', exact: true }).click();
+  const narrowGrant = page.getByRole('dialog', { name: '配置员工临时密码签发权' });
+  await narrowGrant.waitFor();
+  await narrowGrant.getByText('已开启').first().waitFor();
+  await assertNarrowStepUp(narrowGrant, '配置签发权');
+  await narrowGrant.getByRole('button', { name: '取消', exact: true }).click();
+  await narrowGrant.waitFor({ state: 'detached' });
+
+  await rowOf('子账号丁').getByRole('button', { name: '启用', exact: true }).click();
+  const narrowEnable = page.getByRole('dialog', { name: '启用账号' });
+  await narrowEnable.waitFor();
+  await assertNarrowStepUp(narrowEnable, '启用账号');
+  await narrowEnable.getByRole('button', { name: '取消', exact: true }).click();
+  await narrowEnable.waitFor({ state: 'detached' });
+  assert.equal(countAllSensitiveWrites(), writesBefore320, '320px 四个确认框取消后必须零写入');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await assertNoStepUpLeak('320px 取消后', ['000220']);
+
+  // 3l) 切人：确认期间 /me 返回另一操作者 → 零业务写入、清码清屏回独立登录。
+  const lockedAccount = accountById(ID_SUB_DISABLED);
+  const versionBeforeSwitch = lockedAccount.version;
+  const statusBeforeSwitch = lockedAccount.status;
+  const permissionPatchesBeforeSwitch = requests.filter(
+    (r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`),
+  ).length;
+  await rowOf('子账号丁').getByRole('button', { name: '编辑权限', exact: true }).click();
+  const switchDialog = page.getByRole('dialog', { name: '编辑账号权限' });
+  await switchDialog.waitFor();
+  await switchDialog.getByRole('checkbox', { name: /developer_customer_accounts\.read/ }).waitFor();
+  await fillStepUpCode(switchDialog, '000778');
+  nextStepUpFailure = { status: 401, code: 'UNAUTHENTICATED', message: '动态码无效' };
+  currentIdentity = DIRECTORY_IDENTITY;
+  await switchDialog.getByRole('button', { name: '确认保存权限', exact: true }).click();
+  await page.waitForURL('**/developer/login');
+  await page.getByRole('heading', { name: '开发者登录' }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0, '切人后不得残留确认弹窗');
+  assert.equal(await page.getByText('主账号甲').count(), 0, '切人后不得残留旧名册');
+  assert.equal(
+    requests.filter(
+      (r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`),
+    ).length,
+    permissionPatchesBeforeSwitch + 1,
+    '切人后拒绝写且只发一次',
+  );
+  assert.equal(
+    requests.filter(
+      (r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`),
+    ).at(-1).totp,
+    '000778',
+  );
+  assert.equal(lockedAccount.version, versionBeforeSwitch, '切人拒绝后业务版本不得变化');
+  assert.equal(lockedAccount.status, statusBeforeSwitch);
+  await page.waitForTimeout(150);
+  assert.equal(
+    requests.filter(
+      (r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`),
+    ).length,
+    permissionPatchesBeforeSwitch + 1,
+    '切人后不得自动重试',
+  );
+  await assertNoStepUpLeak('切人后', ['000778']);
+
+  await loginAs(MAIN_IDENTITY);
+  await page.waitForURL('**/developer/overview');
+  await page.getByRole('link', { name: '管理员名册' }).click();
+  await page.waitForURL('**/developer');
+  await page.getByRole('heading', { name: '管理员账号' }).waitFor();
+  await rowOf('主账号甲').waitFor();
+
+  const adminListGets = requests.filter(
+    (r) => r.method === 'GET' && r.path === '/api/v1/admin-accounts',
+  );
+  assert.equal(adminListGets[0].interaction, null, '初始名册 GET 不得带保活头');
+  assert.equal(adminListGets[1].interaction, 'manual', '手动重试名册 GET 必须带保活头');
+  for (const autoListReq of adminListGets.slice(2)) {
+    assert.equal(autoListReq.interaction, null, '自动刷新名册 GET 不得带保活头');
+  }
+  for (const permissionGetReq of requests.filter(
+    (r) =>
+      r.method === 'GET' &&
+      /^\/api\/v1\/admin-accounts\/[^/]+\/permissions$/.test(r.path),
+  )) {
+    assert.equal(permissionGetReq.interaction, 'manual', '手动打开权限快照 GET 必须带保活头');
+  }
+
+  // 3m) 真实会话失效：写 401 且 /me 明确 401 → 清屏回独立登录，不残留名册/弹窗，不自动重试。
+  const permissionPatchesBeforeInvalid = requests.filter(
+    (r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`),
+  ).length;
+  await rowOf('子账号丁').getByRole('button', { name: '编辑权限', exact: true }).click();
+  const invalidDialog = page.getByRole('dialog', { name: '编辑账号权限' });
+  await invalidDialog.waitFor();
+  await invalidDialog.getByRole('checkbox', { name: /developer_customer_accounts\.read/ }).waitFor();
+  await fillStepUpCode(invalidDialog, '000779');
+  nextStepUpFailure = {
+    status: 401,
+    code: 'UNAUTHENTICATED',
+    message: '动态码无效',
+    invalidateSession: true,
+  };
+  await invalidDialog.getByRole('button', { name: '确认保存权限', exact: true }).click();
+  await page.waitForURL('**/developer/login');
+  await page.getByRole('heading', { name: '开发者登录' }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0, '真实会话失效后不得残留弹窗');
+  assert.equal(await page.getByText('主账号甲').count(), 0, '真实会话失效后不得残留名册');
+  assert.equal(
+    requests.filter(
+      (r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`),
+    ).length,
+    permissionPatchesBeforeInvalid + 1,
+    '真实会话失效只发一次写请求',
+  );
+  assert.equal(
+    requests.filter(
+      (r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`),
+    ).at(-1).totp,
+    '000779',
+  );
+  assert.equal(lockedAccount.version, versionBeforeSwitch);
+  assert.equal(lockedAccount.status, statusBeforeSwitch);
+  await page.waitForTimeout(150);
+  assert.equal(
+    requests.filter(
+      (r) => r.method === 'PATCH' && r.path.includes(`/${ID_SUB_DISABLED}/permissions`),
+    ).length,
+    permissionPatchesBeforeInvalid + 1,
+    '真实会话失效不得自动重试',
+  );
+  await assertNoStepUpLeak('真实失效后', ['000779']);
+
+  await loginAs(MAIN_IDENTITY);
+  await page.waitForURL('**/developer/overview');
+  await page.getByRole('link', { name: '管理员名册' }).click();
+  await page.waitForURL('**/developer');
   await page.getByRole('heading', { name: '管理员账号' }).waitFor();
   await rowOf('主账号甲').waitFor();
 
@@ -1117,8 +1832,7 @@ try {
   // ===== 4b. 无入口账户的退出同样不得假成功，失败警告 + 重试成功才回登录表单 =====
   mark = requests.length;
   nextLoginIdentity = NO_ACCESS_IDENTITY;
-  await fillLogin();
-  await page.getByRole('button', { name: '登录并进入后台' }).click();
+  await submitLogin();
   await page.getByRole('heading', { name: '无可访问功能' }).waitFor();
   await page.getByText(/当前开发者账号没有可访问的运维功能/).waitFor();
   const noAccessRequests = requestsSince(mark).filter(
@@ -1170,6 +1884,10 @@ try {
       r.path !== '/api/v1/developer/customers',
   );
   assert.deepEqual(directoryRequests, [], '仅目录读者不得请求其他无权数据');
+  const directoryListReq = requestsSince(mark)
+    .filter((r) => r.method === 'GET' && r.path === '/api/v1/developer/customers')
+    .at(-1);
+  assert.equal(directoryListReq.interaction, null, '目录首次自动加载不得带保活头');
   const directoryLogoutBefore = logoutRequestCount();
   logoutMode = '401';
   await page.getByRole('button', { name: '退出开发者登录', exact: true }).click();
@@ -1191,6 +1909,7 @@ try {
   const auditFirst = requestsSince(mark).filter((r) => r.path === '/api/v1/developer/audit-logs');
   assert.equal(auditFirst.length, 1);
   assert.equal(auditFirst[0].method, 'GET');
+  assert.equal(auditFirst[0].interaction, null, '审计首次自动加载不得带保活头');
   const auditUrl = new URL(`http://x${auditFirst[0].search}`);
   assert.equal(auditUrl.searchParams.get('limit'), '20');
   assert.equal(auditUrl.searchParams.get('result'), null);
@@ -1214,6 +1933,7 @@ try {
   assert.equal(await page.getByText('运维甲').count(), 0);
   const failReq = requests.filter((r) => r.path === '/api/v1/developer/audit-logs').at(-1);
   assert.equal(failReq.search, '?limit=20&result=fail');
+  assert.equal(failReq.interaction, 'manual', '手动筛选失败结果必须带保活头');
 
   // 回到全部：第 1 批有下一页；挂起第 2 批响应时旧页行必须立即清掉，响应后不串页。
   await Promise.all([
@@ -1235,8 +1955,12 @@ try {
   assert.equal(await page.getByText('运维 CLI').count(), 0);
   const secondReq = requests.filter((r) => r.path === '/api/v1/developer/audit-logs').at(-1);
   assert.equal(secondReq.search, '?cursor=audit-cursor-2&limit=20');
+  assert.equal(secondReq.interaction, 'manual', '手动下一批分页必须带保活头');
   await page.getByRole('button', { name: '上一批', exact: true }).click();
   await page.getByText('运维甲').waitFor();
+  const prevReq = requests.filter((r) => r.path === '/api/v1/developer/audit-logs').at(-1);
+  assert.equal(prevReq.search, '?limit=20');
+  assert.equal(prevReq.interaction, 'manual', '手动上一批分页必须带保活头');
 
   // 无审计权限的私有页：不请求工作台/名册数据；直接访问工作台/名册也零越权请求。
   mark = requests.length;
@@ -1255,8 +1979,16 @@ try {
 
   assert.deepEqual(bad, [], `越界请求: ${bad.join('; ')}`);
   assert.deepEqual(external, [], `发生外站请求: ${external.join('; ')}`);
+  for (const authReq of requests.filter((r) => r.path.startsWith('/api/v1/developer/auth/'))) {
+    assert.equal(authReq.interaction, null, `认证端点不得带保活头: ${authReq.method} ${authReq.path}`);
+  }
+  for (const nonWriteReq of requests.filter(
+    (r) => r.method === 'GET' || r.path.startsWith('/api/v1/developer/auth/'),
+  )) {
+    assert.equal(nonWriteReq.totp ?? null, null, `读取/认证/退出不得携带动态码头: ${nonWriteReq.method} ${nonWriteReq.path}`);
+  }
   console.log(
-    'developer-ops e2e passed: overview states/refresh → accounts capability+scope gates, permissions/grant/status confirms, empty-permission enable block, 409/428 reload no retry, create, logout/identity isolation → directory landing isolation → audit filter/cursor pagination/no leakage/forbidden zero requests',
+    'developer-ops e2e passed: overview states/refresh → 6A roster step-up (4 sensitive writes with leading-zero TOTP header + manual interaction, unchanged bodies/If-Match, cancel/target-change/duplicate-click zero-write or once, wrong/reused code /me recheck wait-next without logout, 429/403/409/428 semantics, identity switch and real session invalid clear-screen no retry, 320px, no URL/storage/clipboard/log leak) → logout/identity isolation → directory landing isolation → audit filter/cursor pagination/no leakage/forbidden zero requests',
   );
 } finally {
   await context.close();

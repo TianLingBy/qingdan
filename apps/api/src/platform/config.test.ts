@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { inspect } from 'node:util';
+import { afterEach, describe, expect, it } from 'vitest';
 
-import { ConfigError, loadConfig } from './config.js';
+import { ConfigError, loadConfig, testConfig } from './config.js';
 
 /**
  * `PUBLIC_BASE_URL` 启动校验（2026-11-10 负责人拍板）。
@@ -149,5 +154,101 @@ describe('DEVELOPER_BASE_URL 私有 Origin 校验（#659 第二阶段）', () =>
     expect(() =>
       loadConfig({ NODE_ENV: 'development', DEVELOPER_BASE_URL: value }),
     ).toThrow(/DEVELOPER_BASE_URL/);
+  });
+});
+
+describe('#659 运维双重验证密钥文件配置（密钥不进序列化，异常不影响员工）', () => {
+  const tempDirs: string[] = [];
+
+  function writeKeyFile(content: unknown): string {
+    const dir = mkdtempSync(join(tmpdir(), 'qingdan-mfa-config-'));
+    tempDirs.push(dir);
+    const file = join(dir, 'keys.json');
+    writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    return file;
+  }
+
+  function keyFile(keys: readonly { version: number; key: Buffer }[], activeVersion: number) {
+    return {
+      schemaVersion: 1,
+      activeVersion,
+      keys: keys.map(({ version, key }) => ({ version, key: key.toString('base64') })),
+    };
+  }
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('未配置为空值/not_configured/null，不改变原有配置默认行为', () => {
+    for (const env of [{}, { DEVELOPER_MFA_KEY_FILE: '' }, { DEVELOPER_MFA_KEY_FILE: '   ' }]) {
+      const config = loadConfig(env);
+      expect(config.developerMfaKeyFile).toBe('');
+      expect(config.developerMfaKeyStatus).toBe('not_configured');
+      expect(config.developerMfaKeyRing).toBeNull();
+      expect(config.employeePasswordLoginEnabled).toBe(false);
+      expect(config.publicBaseUrl).toBe('');
+    }
+    const defaults = testConfig();
+    expect(defaults.developerMfaKeyFile).toBe('');
+    expect(defaults.developerMfaKeyStatus).toBe('not_configured');
+    expect(defaults.developerMfaKeyRing).toBeNull();
+  });
+
+  it('有效版本化密钥文件在启动时加载，配置对象与密钥对象均不可序列化出密钥材料', () => {
+    const keyA = randomBytes(32);
+    const keyB = randomBytes(32);
+    const file = writeKeyFile(keyFile([{ version: 1, key: keyA }, { version: 2, key: keyB }], 2));
+    const config = loadConfig({ DEVELOPER_MFA_KEY_FILE: file });
+    expect(config.developerMfaKeyFile).toBe(file);
+    expect(config.developerMfaKeyStatus).toBe('ready');
+    expect(config.developerMfaKeyRing).not.toBeNull();
+    expect(config.developerMfaKeyRing?.activeVersion).toBe(2);
+    expect(config.developerMfaKeyRing?.keyVersions).toEqual([1, 2]);
+
+    const serialized = JSON.stringify(config);
+    expect(serialized.includes(keyA.toString('base64'))).toBe(false);
+    expect(serialized.includes(keyB.toString('base64'))).toBe(false);
+    expect(serialized.includes(keyA.toString('hex'))).toBe(false);
+    expect(serialized.includes(keyB.toString('hex'))).toBe(false);
+    expect(Object.keys(config).includes('developerMfaKeyRing')).toBe(false);
+    const ringJson = JSON.stringify(config.developerMfaKeyRing);
+    expect(ringJson.includes(keyA.toString('base64'))).toBe(false);
+    expect(ringJson.includes(keyB.toString('base64'))).toBe(false);
+    expect(ringJson).toBe(JSON.stringify({ activeVersion: 2 }));
+    const inspected = inspect(config, { depth: 4 });
+    expect(inspected.includes(keyA.toString('base64'))).toBe(false);
+    expect(inspected.includes(keyB.toString('base64'))).toBe(false);
+  });
+
+  it('密钥文件缺失/无效/超限时运维不可用但配置加载不抛错，员工相关配置仍可用', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'qingdan-mfa-config-'));
+    tempDirs.push(dir);
+    const missing = join(dir, 'missing.json');
+    const invalid = writeKeyFile('{not-json');
+    const oversized = writeKeyFile('x'.repeat(20 * 1024));
+    for (const [label, path] of [
+      ['missing', missing],
+      ['invalid', invalid],
+      ['oversized', oversized],
+    ] as const) {
+      let config: ReturnType<typeof loadConfig> | null = null;
+      expect(() => {
+        config = loadConfig({
+          NODE_ENV: 'production',
+          PUBLIC_BASE_URL: 'https://qingdan.example.com',
+          EMPLOYEE_PASSWORD_LOGIN_ENABLED: 'true',
+          DEVELOPER_MFA_KEY_FILE: path,
+        });
+      }, label).not.toThrow();
+      expect(config?.developerMfaKeyRing).toBeNull();
+      expect(config?.developerMfaKeyStatus).toBe(label === 'missing' ? 'missing' : 'invalid');
+      expect(config?.employeePasswordLoginEnabled).toBe(true);
+      expect(config?.publicBaseUrl).toBe('https://qingdan.example.com');
+      expect(JSON.stringify(config)).toBeTypeOf('string');
+    }
   });
 });

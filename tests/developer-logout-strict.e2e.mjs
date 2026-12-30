@@ -174,7 +174,12 @@ try {
   assert.equal(await page.getByText('旧人账号严格模式').count(), 0, '退出后旧数据必须消失');
   assert.equal(await page.getByText(/未确认退出，请勿离开设备/).count(), 0);
   assert.equal(await page.getByText(/正在退出开发者登录/).count(), 0);
-  await page.getByLabel('手机号').waitFor();
+  // 5A/5C：开关关闭时登录页不显示密码表单，也不得提供短信或员工登录降级。
+  await page.getByText('运维密码登录未开启').waitFor();
+  assert.equal(await page.locator('input[name="phone"]').count(), 0, '密码登录未开启不得出现手机号输入');
+  assert.equal(await page.locator('input[name="password"]').count(), 0, '密码登录未开启不得出现密码输入');
+  assert.equal(await page.getByRole('button', { name: '发送验证码' }).count(), 0, '不得出现短信发码入口');
+  assert.equal(await page.getByText('员工登录').count(), 0, '不得出现员工登录降级');
 
   assert.deepEqual(bad, [], `越界请求: ${bad.join('; ')}`);
   assert.deepEqual(external, [], `发生外站请求: ${external.join('; ')}`);

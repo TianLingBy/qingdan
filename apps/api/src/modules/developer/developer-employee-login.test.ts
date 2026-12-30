@@ -170,6 +170,16 @@ async function insertAdmin(input: {
   return { id, sessionId, cookie: 'qingdan_admin_session=' + token, token };
 }
 
+async function rotateAdminSession(ref: { id: string; cookie: string; sessionId: string }) {
+  const token = randomBytes(32).toString('hex');
+  const sessionId = randomUUID();
+  await test.database.query(
+    "INSERT INTO admin_session(id,account_id,token_hash,expires_at) VALUES ($1,$2,$3,now()+interval '1 day')",
+    [sessionId, ref.id, hashSessionToken(token)],
+  );
+  return { ...ref, sessionId, cookie: 'qingdan_admin_session=' + token };
+}
+
 function get(url: string, cookie?: string, requestId?: string) {
   return app.inject({
     method: 'GET',
@@ -466,13 +476,20 @@ describe('权限、身份与缓存边界', () => {
       expect(denied.headers['cache-control']).toBe('no-store');
       expect((await get(recordsUrl(TA, E.noPassword!.id), cookie)).statusCode).toBe(403);
     }
-    // 显式 CLI 授予/撤销下一请求生效；不改变可委派七项。
-    expect((await get(statusUrl(TA), ADMIN.dynamic!.cookie)).statusCode).toBe(403);
+    // 显式 CLI 授予/撤销撤销旧会话且不复活；用最终权限下的新会话验证实际 scope。
+    const initialDynamic = ADMIN.dynamic!;
+    expect((await get(statusUrl(TA), initialDynamic.cookie)).statusCode).toBe(403);
     await changeScopeGrant(test.database, ADMIN.dynamic!.id, 'developer_employee_login.read', true);
+    expect((await get(statusUrl(TA), initialDynamic.cookie)).statusCode).toBe(401);
+    ADMIN.dynamic = await rotateAdminSession(initialDynamic);
     expect((await get(statusUrl(TA), ADMIN.dynamic!.cookie)).statusCode).toBe(200);
     expect((await get(recordsUrl(TA, E.noPassword!.id), ADMIN.dynamic!.cookie)).statusCode).toBe(200);
+    const grantedDynamic = ADMIN.dynamic!;
     await changeScopeGrant(test.database, ADMIN.dynamic!.id, 'developer_employee_login.read', false);
+    expect((await get(statusUrl(TA), grantedDynamic.cookie)).statusCode).toBe(401);
+    ADMIN.dynamic = await rotateAdminSession(grantedDynamic);
     expect((await get(statusUrl(TA), ADMIN.dynamic!.cookie)).statusCode).toBe(403);
+    expect((await get(statusUrl(TA), initialDynamic.cookie)).statusCode).toBe(401);
 
     // 身份隔离：匿名/员工 Cookie/Bearer/过期或已撤销管理员会话。
     const anonymous = await get(statusUrl(TA));

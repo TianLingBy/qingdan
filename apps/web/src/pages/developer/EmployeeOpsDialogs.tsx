@@ -1,6 +1,7 @@
 import type { DeveloperEmployeeLoginRecord } from '@qingdan/contracts';
 import { formatShanghaiDateTime } from '../../lib/date';
 import { Alert, Button, LoadingState, Modal, ModalActs, Status } from '../../ui';
+import { DeveloperStepUp, isStepUpCodeValid } from './DeveloperStepUp';
 import {
   loginRecordStatusLabel,
   loginRecordStatusTone,
@@ -102,11 +103,17 @@ export function EmployeeLoginRecordsDialog({
 export function EmployeePasswordIssueConfirmDialog({
   target,
   pending,
+  stepUpCode,
+  onStepUpCodeChange,
+  stepUpError,
   onCancel,
   onConfirm,
 }: {
   readonly target: EmployeePasswordIssueTarget;
   readonly pending: boolean;
+  readonly stepUpCode: string;
+  readonly onStepUpCodeChange: (raw: string) => void;
+  readonly stepUpError: string | null;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
@@ -131,11 +138,26 @@ export function EmployeePasswordIssueConfirmDialog({
         首次登录必须强制修改密码；明文仅成功后在本次交付弹窗展示一次，关闭即销毁，
         请通过安全渠道交付。系统不会自动重试或自动再签发。
       </p>
+      <DeveloperStepUp
+        target={{
+          action: '签发员工临时密码',
+          target: `客户：${target.tenantName} · 员工：${target.employeeName}（${target.phoneMasked}）`,
+          detail: `员工当前版本：v${target.version}（强 If-Match）；原请求体仅提交 confirm:true，临时密码固定 24 小时有效。`,
+        }}
+        code={stepUpCode}
+        onChange={onStepUpCodeChange}
+        error={stepUpError}
+        pending={pending}
+      />
       <ModalActs>
         <Button onClick={onCancel} disabled={pending}>
           取消
         </Button>
-        <Button variant="pri" onClick={onConfirm} disabled={pending}>
+        <Button
+          variant="pri"
+          onClick={onConfirm}
+          disabled={pending || !isStepUpCodeValid(stepUpCode)}
+        >
           {pending ? '签发中…' : '确认签发临时密码'}
         </Button>
       </ModalActs>

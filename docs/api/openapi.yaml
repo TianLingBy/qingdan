@@ -10637,7 +10637,7 @@ paths:
   /api/v1/developer/auth/password/login:
     post:
       operationId: api_integration.admin_auth.password_login
-      summary: 开发者内测密码登录（临时密码首次必须改密，改密前不发业务会话）
+      summary: 开发者密码登录第一步（只返回首改/绑定验证器/动态码下一步，不直接签发会话）
       tags:
         - api_integration
       security: []
@@ -10651,46 +10651,25 @@ paths:
                 oneOf:
                   - type: object
                     properties:
-                      id:
-                        type: string
-                        format: uuid
-                        pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
-                      name:
-                        type: string
-                      scopes:
-                        type: array
-                        items:
-                          type: string
-                          enum:
-                            - api_integration.read
-                            - api_integration.create
-                            - api_integration.update
-                            - developer_customer_accounts.read
-                            - developer_customer_accounts.create
-                            - developer_customer_accounts.update
-                            - developer_tenants.create
-                            - developer_tenants.update
-                            - developer_access.read
-                            - developer_access.update
-                            - developer_employee_login.read
-                            - developer_employee_password.update
-                            - developer_overview.read
-                            - developer_audit.read
-                            - developer_business.read
                       status:
                         type: string
-                        const: ok
+                        const: password_change_required
                     required:
-                      - id
-                      - name
-                      - scopes
                       - status
                     additionalProperties: false
                   - type: object
                     properties:
                       status:
                         type: string
-                        const: password_change_required
+                        const: enrollment_required
+                    required:
+                      - status
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      status:
+                        type: string
+                        const: totp_required
                     required:
                       - status
                     additionalProperties: false
@@ -10730,7 +10709,7 @@ paths:
   /api/v1/developer/auth/password/change:
     post:
       operationId: api_integration.admin_auth.password_change
-      summary: 开发者内测密码首次/重置后改密（成功后签发独立会话）
+      summary: 开发者密码首次/重置后强改（只轮换挑战并返回下一步，不直接签发会话）
       tags:
         - api_integration
       security: []
@@ -10741,39 +10720,31 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  id:
-                    type: string
-                    format: uuid
-                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
-                  name:
-                    type: string
-                  scopes:
-                    type: array
-                    items:
-                      type: string
-                      enum:
-                        - api_integration.read
-                        - api_integration.create
-                        - api_integration.update
-                        - developer_customer_accounts.read
-                        - developer_customer_accounts.create
-                        - developer_customer_accounts.update
-                        - developer_tenants.create
-                        - developer_tenants.update
-                        - developer_access.read
-                        - developer_access.update
-                        - developer_employee_login.read
-                        - developer_employee_password.update
-                        - developer_overview.read
-                        - developer_audit.read
-                        - developer_business.read
-                required:
-                  - id
-                  - name
-                  - scopes
-                additionalProperties: false
+                oneOf:
+                  - type: object
+                    properties:
+                      status:
+                        type: string
+                        const: password_change_required
+                    required:
+                      - status
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      status:
+                        type: string
+                        const: enrollment_required
+                    required:
+                      - status
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      status:
+                        type: string
+                        const: totp_required
+                    required:
+                      - status
+                    additionalProperties: false
         default:
           description: 错误（统一错误体）
           content:
@@ -10796,20 +10767,11 @@ paths:
             schema:
               type: object
               properties:
-                phone:
-                  type: string
-                  pattern: ^1\d{10}$
-                currentPassword:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
                 newPassword:
                   type: string
                   minLength: 8
                   maxLength: 128
               required:
-                - phone
-                - currentPassword
                 - newPassword
               additionalProperties: false
   /api/v1/developer/auth/me:
@@ -11024,7 +10986,14 @@ paths:
         - api_integration
       security:
         - adminCookieAuth: []
-      parameters: []
+      parameters:
+        - name: X-Developer-TOTP
+          in: header
+          required: true
+          description: 敏感写操作二次确认：当前运维账号 6 位动态码
+          schema:
+            type: string
+            pattern: ^\d{6}$
       responses:
         "201":
           description: 成功
@@ -11125,6 +11094,13 @@ paths:
           required: true
           schema:
             type: string
+        - name: X-Developer-TOTP
+          in: header
+          required: true
+          description: 敏感写操作二次确认：当前运维账号 6 位动态码
+          schema:
+            type: string
+            pattern: ^\d{6}$
       responses:
         "200":
           description: 成功
@@ -11209,6 +11185,473 @@ paths:
               required:
                 - status
               additionalProperties: false
+  /api/v1/developer/auth/mfa/setup:
+    post:
+      operationId: api_integration.admin_auth.mfa_setup
+      summary: 运维双重验证：仅为当前挑战返回验证器绑定信息（不返回身份/会话/恢复码）
+      tags:
+        - api_integration
+      security: []
+      parameters: []
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret:
+                    type: string
+                    minLength: 16
+                    maxLength: 128
+                    pattern: ^[A-Z2-7]+=*$
+                  otpauthUri:
+                    type: string
+                    pattern: "^otpauth:\\/\\/totp\\/"
+                required:
+                  - secret
+                  - otpauthUri
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: api_integration.read
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_api_integration_admin_auth_mfa_setup
+  /api/v1/developer/auth/mfa/verify:
+    post:
+      operationId: api_integration.admin_auth.mfa_verify
+      summary: 运维双重验证：只收 6 位动态码，返回已验证身份或新绑定的一次性 10 个恢复码批次
+      tags:
+        - api_integration
+      security: []
+      parameters: []
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                        pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                      name:
+                        type: string
+                      scopes:
+                        type: array
+                        items:
+                          type: string
+                          enum:
+                            - api_integration.read
+                            - api_integration.create
+                            - api_integration.update
+                            - developer_customer_accounts.read
+                            - developer_customer_accounts.create
+                            - developer_customer_accounts.update
+                            - developer_tenants.create
+                            - developer_tenants.update
+                            - developer_access.read
+                            - developer_access.update
+                            - developer_employee_login.read
+                            - developer_employee_password.update
+                            - developer_overview.read
+                            - developer_audit.read
+                            - developer_business.read
+                      status:
+                        type: string
+                        const: ok
+                    required:
+                      - id
+                      - name
+                      - scopes
+                      - status
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      status:
+                        type: string
+                        const: enrollment_ack_required
+                      recoveryCodes:
+                        minItems: 10
+                        maxItems: 10
+                        type: array
+                        items:
+                          type: string
+                          minLength: 8
+                          maxLength: 64
+                          pattern: ^[A-Za-z0-9-]+$
+                    required:
+                      - status
+                      - recoveryCodes
+                    additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: api_integration.read
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_api_integration_admin_auth_mfa_verify
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+                  pattern: ^\d{6}$
+              required:
+                - code
+              additionalProperties: false
+  /api/v1/developer/auth/mfa/recover:
+    post:
+      operationId: api_integration.admin_auth.mfa_recover
+      summary: 运维双重验证：正确密码挑战内提交未用恢复码，只消费一码并进入强制重新绑定
+      tags:
+        - api_integration
+      security: []
+      parameters: []
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: enrollment_required
+                required:
+                  - status
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: api_integration.read
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_api_integration_admin_auth_mfa_recover
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                recoveryCode:
+                  type: string
+                  minLength: 8
+                  maxLength: 64
+                  pattern: ^[A-Za-z0-9-]+$
+              required:
+                - recoveryCode
+              additionalProperties: false
+  /api/v1/developer/auth/mfa/ack:
+    post:
+      operationId: api_integration.admin_auth.mfa_ack
+      summary: 运维双重验证：确认已离线保存 10 个恢复码后才完成新绑定登录
+      tags:
+        - api_integration
+      security: []
+      parameters: []
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                    pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+                  name:
+                    type: string
+                  scopes:
+                    type: array
+                    items:
+                      type: string
+                      enum:
+                        - api_integration.read
+                        - api_integration.create
+                        - api_integration.update
+                        - developer_customer_accounts.read
+                        - developer_customer_accounts.create
+                        - developer_customer_accounts.update
+                        - developer_tenants.create
+                        - developer_tenants.update
+                        - developer_access.read
+                        - developer_access.update
+                        - developer_employee_login.read
+                        - developer_employee_password.update
+                        - developer_overview.read
+                        - developer_audit.read
+                        - developer_business.read
+                  status:
+                    type: string
+                    const: ok
+                required:
+                  - id
+                  - name
+                  - scopes
+                  - status
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: api_integration.read
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_api_integration_admin_auth_mfa_ack
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirmed:
+                  type: boolean
+                  const: true
+              required:
+                - confirmed
+              additionalProperties: false
+  /api/v1/developer/auth/mfa/cancel:
+    post:
+      operationId: api_integration.admin_auth.mfa_cancel
+      summary: 运维双重验证：取消当前挑战并作废本轮绑定/登录材料
+      tags:
+        - api_integration
+      security: []
+      parameters: []
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                required:
+                  - ok
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: api_integration.read
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_api_integration_admin_auth_mfa_cancel
+  /api/v1/developer/auth/mfa/regenerate:
+    post:
+      operationId: api_integration.admin_auth.mfa_regenerate
+      summary: 运维双重验证：有效会话内凭密码与新 6 位动态码重新生成 10 个恢复码并整批废止旧码
+      tags:
+        - api_integration
+      security:
+        - adminCookieAuth: []
+      parameters: []
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  recoveryCodes:
+                    minItems: 10
+                    maxItems: 10
+                    type: array
+                    items:
+                      type: string
+                      minLength: 8
+                      maxLength: 64
+                      pattern: ^[A-Za-z0-9-]+$
+                required:
+                  - recoveryCodes
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: api_integration.read
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_api_integration_admin_auth_mfa_regenerate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                code:
+                  type: string
+                  pattern: ^\d{6}$
+              required:
+                - password
+                - code
+              additionalProperties: false
+  /api/v1/developer/auth/logout-all:
+    post:
+      operationId: api_integration.admin_auth.logout_all
+      summary: 运维双重验证：有效会话内退出本人全部设备（不触碰员工会话）
+      tags:
+        - api_integration
+      security:
+        - adminCookieAuth: []
+      parameters: []
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+                required:
+                  - ok
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: api_integration.read
+      x-module: developer
+      x-audit:
+        kind: write
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_api_integration_admin_auth_logout_all
+  /api/v1/developer/auth/security-events:
+    get:
+      operationId: api_integration.admin_auth.security_events
+      summary: 运维双重验证：仅当前账号的脱敏安全提醒（固定类别与时间，最多 20 条）
+      tags:
+        - api_integration
+      security:
+        - adminCookieAuth: []
+      parameters: []
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    maxItems: 20
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        category:
+                          type: string
+                          enum:
+                            - login_failure_burst
+                            - new_device_login
+                            - recovery_code_used
+                            - factor_rebound
+                            - recovery_codes_regenerated
+                            - all_sessions_revoked
+                        occurredAt:
+                          type: string
+                          format: date-time
+                          pattern: "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      required:
+                        - category
+                        - occurredAt
+                      additionalProperties: false
+                required:
+                  - items
+                additionalProperties: false
+        default:
+          description: 错误（统一错误体）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorBody"
+      x-scope: api_integration.read
+      x-module: developer
+      x-audit:
+        kind: sensitive-read
+        required: true
+      x-ai-policy:
+        policy: forbid
+        reasonRequired: false
+      x-mcp-tool: qingdan_api_integration_admin_auth_security_events
   /api/v1/developer/customers:
     get:
       operationId: developer_customer_accounts.directory.read
@@ -11333,7 +11776,14 @@ paths:
         - developer_tenants
       security:
         - adminCookieAuth: []
-      parameters: []
+      parameters:
+        - name: X-Developer-TOTP
+          in: header
+          required: true
+          description: 敏感写操作二次确认：当前运维账号 6 位动态码
+          schema:
+            type: string
+            pattern: ^\d{6}$
       responses:
         "201":
           description: 成功
@@ -11598,6 +12048,13 @@ paths:
           required: true
           schema:
             type: string
+        - name: X-Developer-TOTP
+          in: header
+          required: true
+          description: 敏感写操作二次确认：当前运维账号 6 位动态码
+          schema:
+            type: string
+            pattern: ^\d{6}$
       responses:
         "201":
           description: 成功
@@ -11709,6 +12166,13 @@ paths:
           required: true
           schema:
             type: string
+        - name: X-Developer-TOTP
+          in: header
+          required: true
+          description: 敏感写操作二次确认：当前运维账号 6 位动态码
+          schema:
+            type: string
+            pattern: ^\d{6}$
       responses:
         "200":
           description: 成功
@@ -11861,6 +12325,13 @@ paths:
           required: true
           schema:
             type: string
+        - name: X-Developer-TOTP
+          in: header
+          required: true
+          description: 敏感写操作二次确认：当前运维账号 6 位动态码
+          schema:
+            type: string
+            pattern: ^\d{6}$
       responses:
         "200":
           description: 成功
@@ -11937,6 +12408,13 @@ paths:
           required: true
           schema:
             type: string
+        - name: X-Developer-TOTP
+          in: header
+          required: true
+          description: 敏感写操作二次确认：当前运维账号 6 位动态码
+          schema:
+            type: string
+            pattern: ^\d{6}$
       responses:
         "200":
           description: 成功
@@ -12011,6 +12489,13 @@ paths:
           required: true
           schema:
             type: string
+        - name: X-Developer-TOTP
+          in: header
+          required: true
+          description: 敏感写操作二次确认：当前运维账号 6 位动态码
+          schema:
+            type: string
+            pattern: ^\d{6}$
       responses:
         "200":
           description: 成功
@@ -13101,6 +13586,13 @@ paths:
           required: true
           schema:
             type: string
+        - name: X-Developer-TOTP
+          in: header
+          required: true
+          description: 敏感写操作二次确认：当前运维账号 6 位动态码
+          schema:
+            type: string
+            pattern: ^\d{6}$
       responses:
         "200":
           description: 成功
@@ -13412,6 +13904,13 @@ paths:
           required: true
           schema:
             type: string
+        - name: X-Developer-TOTP
+          in: header
+          required: true
+          description: 敏感写操作二次确认：当前运维账号 6 位动态码
+          schema:
+            type: string
+            pattern: ^\d{6}$
       responses:
         "200":
           description: 成功
@@ -13508,6 +14007,13 @@ paths:
           required: true
           schema:
             type: string
+        - name: X-Developer-TOTP
+          in: header
+          required: true
+          description: 敏感写操作二次确认：当前运维账号 6 位动态码
+          schema:
+            type: string
+            pattern: ^\d{6}$
       responses:
         "200":
           description: 成功
@@ -13886,6 +14392,14 @@ paths:
                             - api_integration.admin_auth.password_options
                             - api_integration.admin_auth.password_login
                             - api_integration.admin_auth.password_change
+                            - api_integration.admin_auth.mfa_setup
+                            - api_integration.admin_auth.mfa_verify
+                            - api_integration.admin_auth.mfa_recover
+                            - api_integration.admin_auth.mfa_ack
+                            - api_integration.admin_auth.mfa_cancel
+                            - api_integration.admin_auth.mfa_regenerate
+                            - api_integration.admin_auth.logout_all
+                            - api_integration.admin_auth.security_events
                             - api_integration.admin_account.list
                             - api_integration.admin_account.create
                             - api_integration.admin_account.update
@@ -13896,6 +14410,7 @@ paths:
                             - api_integration.admin_account.grant_business_company
                             - api_integration.admin_account.grant_dual_identity
                             - api_integration.admin_account.password_reset
+                            - api_integration.admin_account.mfa_reset
                             - api_integration.admin_account.provision_disabled
                             - api_integration.admin_account.provision_ops
                             - developer_access.account.permissions.read
@@ -13983,6 +14498,7 @@ paths:
                             - company_grant_changed
                             - dual_identity_granted
                             - password_reset
+                            - mfa_reset
                             - accounts_provisioned
                             - auth_event
                             - permission_snapshot_read

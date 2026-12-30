@@ -8,7 +8,8 @@ import { hashLoginCode } from '../platform/usecases/send-code.js';
 import { randomUUID } from 'node:crypto';
 
 const origin = 'https://admin.example';
-const config = testConfig({ nodeEnv: 'production', publicBaseUrl: origin });
+// 非生产环境保留原短信登录回归；生产环境的两入口停用在本文件末尾单独断言。
+const config = testConfig({ nodeEnv: 'test', publicBaseUrl: origin });
 const phones = Array.from({ length: 8 }, (_, i) => `1390000000${i}`);
 const path = '/api/v1/developer/auth';
 
@@ -103,7 +104,7 @@ describe('开发者专属登录凭证', () => {
     expect(logged.json()).toEqual({ id: expect.any(String), name: '测试', scopes: ['api_integration.read'] });
     const raw = String(logged.headers['set-cookie']);
     expect(raw).toMatch(/^qingdan_admin_session=[0-9a-f]{64};/);
-    for (const attr of ['HttpOnly', 'Secure', 'SameSite=']) expect(raw).toContain(attr);
+    for (const attr of ['HttpOnly', 'SameSite=']) expect(raw).toContain(attr);
     const cookie = raw.split(';')[0]!;
     expect((await app.inject({ url: path + '/me', headers: { cookie } })).statusCode).toBe(200);
     expect((await app.inject({ url: '/api/v1/auth/me', headers: { cookie } })).statusCode).toBe(401);
@@ -175,5 +176,45 @@ describe('开发者专属登录凭证', () => {
     }
     expect(JSON.stringify(rows)).not.toContain(phone);
     expect(JSON.stringify(rows)).not.toContain(cookie.split('=')[1]);
+  });
+
+  it('生产环境运维短信发送与登录两入口一律停用（403、无 Cookie、不落码）', async () => {
+    const prodApp = buildApp({
+      database: db,
+      config: testConfig({ nodeEnv: 'production', publicBaseUrl: origin }),
+      logger: false,
+    });
+    await prodApp.ready();
+    const prodPhone = '13900000019';
+    const sessionsBefore = (
+      await db.query<{ n: number }>('SELECT count(*)::int AS n FROM admin_session')
+    ).rows[0]!.n;
+    try {
+      const send = await prodApp.inject({
+        method: 'POST',
+        url: path + '/code',
+        headers: { origin },
+        payload: { phone: prodPhone },
+      });
+      expect(send.statusCode).toBe(403);
+      expect(send.json()).toMatchObject({ code: 'FORBIDDEN' });
+      expect(
+        (await db.query('SELECT 1 FROM admin_login_code WHERE phone=$1', [prodPhone])).rows,
+      ).toHaveLength(0);
+      const smsLogin = await prodApp.inject({
+        method: 'POST',
+        url: path + '/login',
+        headers: { origin },
+        payload: { phone: prodPhone, code: '000000' },
+      });
+      expect(smsLogin.statusCode).toBe(403);
+      expect(smsLogin.json()).toMatchObject({ code: 'FORBIDDEN' });
+      expect(smsLogin.headers['set-cookie']).toBeUndefined();
+      expect(
+        (await db.query<{ n: number }>('SELECT count(*)::int AS n FROM admin_session')).rows[0]!.n,
+      ).toBe(sessionsBefore);
+    } finally {
+      await prodApp.close();
+    }
   });
 });

@@ -1,10 +1,19 @@
-// 开发者后台独立内测密码登录（本地候选，默认关闭）：
-//   - 只认开发者 admin_account / admin_password / admin_session；与员工密码、会话、Cookie 完全隔离；
-//   - 只对已存在的启用中开发者账号开放；不自动注册、不自动绑定、不授予权限；
-//   - 临时密码有期限，首次/重置后强制改密，改密前不签发业务会话；
-//   - 失败统一 401 不枚举；登录/改密限流按开发者侧独立计数；审计脱敏不写手机号/密码。
-import { randomBytes, randomUUID } from 'node:crypto';
-import { AppError } from '@qingdan/contracts';
+// 开发者后台独立密码入口（#659 公网运维 MFA）：
+//   - 只认开发者 admin_account / admin_password / admin_mfa_state；与员工密码、会话、Cookie 完全隔离；
+//   - 密码登录与首次/重置后强改只返回下一步（password_change_required / enrollment_required / totp_required），
+//     绝不返回身份或签发 admin_session；
+//   - 通过第一步后仅建立 5 分钟、绑定账号/凭据版本/用途/浏览器的独立 HttpOnly/Secure/SameSite=Strict 挑战 Cookie；
+//     原始挑战令牌与浏览器绑定值只放 Cookie，数据库只存摘要；
+//   - 未绑定账号必须保有受控初始化且未过原截止；普通改密推进 credential_version 但不改变初始化截止，
+//     已绑定/暂停恢复账号保留原验证器密文、绑定版本、暂停标记与恢复码；
+//   - 密码尝试失败与审计在独立事务内实际提交（抛错前已落库）；成功路径与脱敏审计同事务，审计失败整笔回滚。
+import { randomUUID } from 'node:crypto';
+import {
+  AppError,
+  DeveloperPasswordChangeInputSchema,
+  DeveloperPasswordLoginInputSchema,
+  type DeveloperMfaNext,
+} from '@qingdan/contracts';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { markFailureAuditRecorded } from '../../platform/audit/writer.js';
 import {
@@ -12,20 +21,39 @@ import {
   hashPassword,
   verifyPassword,
 } from '../../platform/auth/password.js';
-import { hashSessionToken } from '../../platform/auth/session-store.js';
 import type { AppConfig } from '../../platform/config.js';
 import type { Database, SqlClient } from '../../platform/db/client.js';
 import { requestIdFor } from '../../platform/http/request-id.js';
 import { auditDeveloper } from './accounts.js';
-import { ADMIN_SESSION_COOKIE_NAME } from './auth.js';
-import { projectDeveloperIdentity } from './identity-projection.js';
+import {
+  findMfaChallengeByToken,
+  findUsableMfaInitialization,
+  markMfaNoStore,
+  readMfaRequestBinding,
+  requireDeveloperMfaKeyRing,
+  resolveMfaBrowserBinding,
+  rethrowMfaStateError,
+  setMfaChallengeCookies,
+} from './mfa-challenge.js';
+import {
+  advanceCredentialVersion,
+  createChallenge,
+  getMfaState,
+  recordPasswordLoginFailure,
+  validateChallenge,
+  type MfaChallengePurpose,
+} from './mfa-state.js';
+import {
+  authSourceRateLimitedError,
+  gateAuthSource,
+  recordAuthSourceFailure,
+} from './mfa-rate-limit.js';
 
 const AUTH = 'api_integration.admin_auth';
 const PASSWORD_LOGIN_ACTION = AUTH + '.password_login';
 const PASSWORD_CHANGE_ACTION = AUTH + '.password_change';
 const FAILURE_LIMIT = 5;
 const FAILURE_WINDOW_MINUTES = 15;
-const DAY_SECONDS = 86400;
 
 export interface DeveloperPasswordContext {
   readonly database: Database | null;
@@ -36,22 +64,8 @@ export interface DeveloperPasswordContext {
 
 interface AccountRow {
   id: string;
-  name: string;
   phone: string;
   status: 'active' | 'disabled';
-  can_create: boolean;
-  can_update: boolean;
-  can_read_customer_accounts: boolean;
-  can_create_customer_accounts: boolean;
-  can_update_customer_accounts: boolean;
-  can_create_tenants: boolean;
-  can_update_tenants: boolean;
-  can_read_developer_access: boolean;
-  can_update_developer_access: boolean;
-  can_read_employee_login: boolean;
-  can_issue_employee_password: boolean;
-  can_read_developer_overview: boolean;
-  can_read_developer_audit: boolean;
 }
 
 interface PasswordRow {
@@ -59,22 +73,6 @@ interface PasswordRow {
   must_change_password: boolean;
   expired: boolean;
 }
-
-export interface DeveloperPasswordIdentity {
-  id: string;
-  name: string;
-  scopes: string[];
-}
-
-export type DeveloperPasswordLoginResponse =
-  | ({ status: 'ok' } & DeveloperPasswordIdentity)
-  | { status: 'password_change_required' };
-
-const ACCOUNT_FIELDS =
-  'id,name,phone,status,can_create,can_update,can_read_customer_accounts,' +
-  'can_create_customer_accounts,can_update_customer_accounts,can_create_tenants,can_update_tenants,' +
-  'can_read_developer_access,can_update_developer_access,can_read_employee_login,' +
-  'can_issue_employee_password,can_read_developer_overview,can_read_developer_audit';
 
 function requireDb(database: Database | null): Database {
   if (!database) throw new AppError('NOT_IMPLEMENTED', '数据库未配置');
@@ -89,53 +87,27 @@ function featureDisabled() {
   return new AppError('FORBIDDEN', '开发者内测密码登录未开启');
 }
 
-function parseObject(body: unknown): Record<string, unknown> {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-    throw new AppError('VALIDATION_FAILED', '请求体必须是 JSON 对象');
-  }
-  return body as Record<string, unknown>;
-}
-
 function parseLoginBody(body: unknown): { phone: string; password: string } {
-  const { phone, password } = parseObject(body);
-  if (typeof phone !== 'string' || !/^1[0-9]{10}$/.test(phone)) {
-    throw new AppError('VALIDATION_FAILED', '手机号格式错误', { field: 'phone' });
+  const parsed = DeveloperPasswordLoginInputSchema.safeParse(body);
+  if (!parsed.success) {
+    throw new AppError('VALIDATION_FAILED', '手机号或密码格式错误');
   }
-  if (typeof password !== 'string' || password.length < 1 || password.length > 128) {
-    throw new AppError('VALIDATION_FAILED', '密码格式错误', { field: 'password' });
-  }
-  return { phone, password };
+  return parsed.data;
 }
 
-function parseChangeBody(body: unknown): {
-  phone: string;
-  currentPassword: string;
-  newPassword: string;
-} {
-  const { phone, currentPassword, newPassword } = parseObject(body);
-  if (typeof phone !== 'string' || !/^1[0-9]{10}$/.test(phone)) {
-    throw new AppError('VALIDATION_FAILED', '手机号格式错误', { field: 'phone' });
-  }
-  if (
-    typeof currentPassword !== 'string' ||
-    currentPassword.length < 1 ||
-    currentPassword.length > 128
-  ) {
-    throw new AppError('VALIDATION_FAILED', '当前密码格式错误', { field: 'currentPassword' });
-  }
-  if (
-    typeof newPassword !== 'string' ||
-    newPassword.length < 8 ||
-    newPassword.length > 128 ||
-    newPassword.trim().length < 8
-  ) {
+function parseChangeBody(body: unknown): { newPassword: string } {
+  const parsed = DeveloperPasswordChangeInputSchema.safeParse(body);
+  if (!parsed.success) {
     throw new AppError('VALIDATION_FAILED', '新密码需为 8–128 位', { field: 'newPassword' });
   }
-  return { phone, currentPassword, newPassword };
+  if (parsed.data.newPassword.trim().length < 8) {
+    throw new AppError('VALIDATION_FAILED', '新密码需为 8–128 位', { field: 'newPassword' });
+  }
+  return parsed.data;
 }
 
-async function assertNotRateLimited(database: Database, phone: string): Promise<void> {
-  const result = await database.query<{ total: number }>(
+async function isPhoneRateLimited(client: SqlClient, phone: string): Promise<boolean> {
+  const result = await client.query<{ total: number }>(
     `SELECT count(*)::int AS total
        FROM admin_password_login_attempt
       WHERE phone = $1
@@ -143,11 +115,7 @@ async function assertNotRateLimited(database: Database, phone: string): Promise<
         AND created_at > now() - ($2 || ' minutes')::interval`,
     [phone, String(FAILURE_WINDOW_MINUTES)],
   );
-  if ((result.rows[0]?.total ?? 0) >= FAILURE_LIMIT) {
-    throw new AppError('RATE_LIMITED', '尝试次数过多，请稍后再试', {
-      retryAfterSeconds: FAILURE_WINDOW_MINUTES * 60,
-    });
-  }
+  return (result.rows[0]?.total ?? 0) >= FAILURE_LIMIT;
 }
 
 async function insertAttempt(
@@ -166,14 +134,16 @@ async function auditFailure(
   ctx: DeveloperPasswordContext,
   action: string,
   actorId: string,
+  errorCode = 'UNAUTHENTICATED',
 ): Promise<void> {
   await auditDeveloper(tx, {
     actorId,
     requestId: requestIdFor(ctx.request),
     action,
-    objectType: 'admin_session',
+    objectType: 'admin_account',
+    objectId: actorId === 'anonymous' ? undefined : actorId,
     result: 'fail',
-    errorCode: 'UNAUTHENTICATED',
+    errorCode,
     source: ctx.request.auditSource,
   });
 }
@@ -183,27 +153,26 @@ async function auditSuccess(
   ctx: DeveloperPasswordContext,
   action: string,
   accountId: string,
-  sessionId: string | null,
 ): Promise<void> {
   await auditDeveloper(tx, {
     actorId: accountId,
-    sessionId: sessionId ?? undefined,
     requestId: requestIdFor(ctx.request),
     action,
-    objectType: 'admin_session',
-    objectId: sessionId ?? undefined,
-    changes: sessionId === null ? { mustChange: true } : undefined,
+    objectType: 'admin_account',
+    objectId: accountId,
     source: ctx.request.auditSource,
   });
 }
 
-function setAdminCookie(ctx: DeveloperPasswordContext, token: string): void {
-  const maxAge = token ? ctx.config.sessionTtlDays * DAY_SECONDS : 0;
-  const secure = ctx.config.nodeEnv === 'production' ? '; Secure' : '';
-  ctx.reply.header(
-    'Set-Cookie',
-    `${ADMIN_SESSION_COOKIE_NAME}=${token}; Path=/api/v1; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure}`,
-  );
+function nextResponse(status: DeveloperMfaNext['status']): DeveloperMfaNext {
+  switch (status) {
+    case 'password_change_required':
+      return { status: 'password_change_required' };
+    case 'enrollment_required':
+      return { status: 'enrollment_required' };
+    case 'totp_required':
+      return { status: 'totp_required' };
+  }
 }
 
 export function developerPasswordLoginOptions(config: AppConfig) {
@@ -212,31 +181,55 @@ export function developerPasswordLoginOptions(config: AppConfig) {
 
 export async function developerPasswordLogin(
   ctx: DeveloperPasswordContext,
-): Promise<DeveloperPasswordLoginResponse> {
+): Promise<DeveloperMfaNext> {
   if (!ctx.config.developerPasswordLoginEnabled) throw featureDisabled();
   const database = requireDb(ctx.database);
+  markMfaNoStore(ctx.reply);
   const { phone, password } = parseLoginBody(ctx.request.body);
-  await assertNotRateLimited(database, phone);
+  requireDeveloperMfaKeyRing(ctx.config);
+  const browser = resolveMfaBrowserBinding(ctx.request);
 
   type TxResult =
     | {
-        readonly kind: 'ok';
-        readonly token: string;
-        readonly identity: DeveloperPasswordIdentity;
+        readonly kind: 'success';
+        readonly status: DeveloperMfaNext['status'];
+        readonly challengeToken: string;
       }
-    | { readonly kind: 'must_change' }
-    | { readonly kind: 'invalid' };
+    | { readonly kind: 'invalid' }
+    | { readonly kind: 'rate_limited'; readonly retryAfterSeconds: number };
 
   const result = await database.transaction(async (tx): Promise<TxResult> => {
+    const source = await gateAuthSource(tx, { config: ctx.config, request: ctx.request });
+    if (source.blocked) {
+      await auditFailure(tx, ctx, PASSWORD_LOGIN_ACTION, 'anonymous', 'RATE_LIMITED');
+      return { kind: 'rate_limited', retryAfterSeconds: source.retryAfterSeconds };
+    }
     const {
       rows: [account],
-    } = await tx.query<AccountRow>(`SELECT ${ACCOUNT_FIELDS} FROM admin_account WHERE phone = $1 FOR UPDATE`, [
-      phone,
-    ]);
+    } = await tx.query<AccountRow>(
+      'SELECT id, phone, status FROM admin_account WHERE phone = $1 FOR UPDATE',
+      [phone],
+    );
+    if (await isPhoneRateLimited(tx, phone)) {
+      await auditFailure(tx, ctx, PASSWORD_LOGIN_ACTION, account?.id ?? 'anonymous', 'RATE_LIMITED');
+      return {
+        kind: 'rate_limited',
+        retryAfterSeconds: FAILURE_WINDOW_MINUTES * 60,
+      };
+    }
+
+    const failKnown = async (accountId: string): Promise<TxResult> => {
+      await insertAttempt(tx, { phone, ip: ctx.request.ip, succeeded: false });
+      await recordAuthSourceFailure(tx, { config: ctx.config, request: ctx.request });
+      await recordPasswordLoginFailure(tx, accountId);
+      await auditFailure(tx, ctx, PASSWORD_LOGIN_ACTION, accountId);
+      return { kind: 'invalid' };
+    };
 
     if (!account) {
       await verifyPassword(password, DUMMY_PASSWORD_HASH);
       await insertAttempt(tx, { phone, ip: ctx.request.ip, succeeded: false });
+      await recordAuthSourceFailure(tx, { config: ctx.config, request: ctx.request });
       await auditFailure(tx, ctx, PASSWORD_LOGIN_ACTION, 'anonymous');
       return { kind: 'invalid' };
     }
@@ -255,75 +248,167 @@ export async function developerPasswordLogin(
 
     if (!passwordRow) {
       await verifyPassword(password, DUMMY_PASSWORD_HASH);
-      await insertAttempt(tx, { phone, ip: ctx.request.ip, succeeded: false });
-      await auditFailure(tx, ctx, PASSWORD_LOGIN_ACTION, account.id);
-      return { kind: 'invalid' };
+      return failKnown(account.id);
     }
 
     const matched = await verifyPassword(password, passwordRow.password_hash);
     if (!matched || passwordRow.expired || account.status !== 'active') {
-      await insertAttempt(tx, { phone, ip: ctx.request.ip, succeeded: false });
-      await auditFailure(tx, ctx, PASSWORD_LOGIN_ACTION, account.id);
-      return { kind: 'invalid' };
+      return failKnown(account.id);
     }
 
-    if (passwordRow.must_change_password) {
-      await insertAttempt(tx, { phone, ip: ctx.request.ip, succeeded: true });
-      await auditSuccess(tx, ctx, PASSWORD_LOGIN_ACTION, account.id, null);
-      return { kind: 'must_change' };
+    const mfaState = await getMfaState(tx, account.id);
+    if (!mfaState) {
+      return failKnown(account.id);
     }
 
-    const token = randomBytes(32).toString('hex');
-    const sessionId = randomUUID();
-    await tx.query(
-      `INSERT INTO admin_session (id, account_id, token_hash, expires_at)
-       VALUES ($1, $2, $3, now() + $4 * interval '1 day')`,
-      [sessionId, account.id, hashSessionToken(token), ctx.config.sessionTtlDays],
-    );
+    let nextStatus: DeveloperMfaNext['status'];
+    let purpose: MfaChallengePurpose;
+    if (mfaState.totpEnabledAt !== null) {
+      if (passwordRow.must_change_password) {
+        nextStatus = 'password_change_required';
+        purpose = 'password_change';
+      } else {
+        nextStatus = 'totp_required';
+        purpose = mfaState.totpSuspendedAt !== null ? 'recovery' : 'totp_verify';
+      }
+    } else {
+      const usableInit = await findUsableMfaInitialization(
+        tx,
+        account.id,
+        mfaState.credentialVersion,
+      );
+      if (!usableInit) {
+        return failKnown(account.id);
+      }
+      if (passwordRow.must_change_password) {
+        nextStatus = 'password_change_required';
+        purpose = 'password_change';
+      } else {
+        nextStatus = 'enrollment_required';
+        purpose = 'enrollment';
+      }
+    }
+
+    let challenge: Awaited<ReturnType<typeof createChallenge>>;
+    try {
+      challenge = await createChallenge(tx, {
+        accountId: account.id,
+        credentialVersion: mfaState.credentialVersion,
+        purpose,
+        browserHash: browser.browserHash,
+      });
+    } catch (error) {
+      rethrowMfaStateError(error, '当前账号状态不允许继续验证');
+    }
     await insertAttempt(tx, { phone, ip: ctx.request.ip, succeeded: true });
-    await auditSuccess(tx, ctx, PASSWORD_LOGIN_ACTION, account.id, sessionId);
-    const projected = await projectDeveloperIdentity(tx, account, sessionId);
-    return { kind: 'ok', token, identity: projected };
+    await auditSuccess(tx, ctx, PASSWORD_LOGIN_ACTION, account.id);
+    return { kind: 'success', status: nextStatus, challengeToken: challenge.token };
   });
 
   if (result.kind === 'invalid') {
     markFailureAuditRecorded(ctx.request);
     throw unauthenticated();
   }
-  if (result.kind === 'must_change') return { status: 'password_change_required' };
-
-  setAdminCookie(ctx, result.token);
-  return { status: 'ok', ...result.identity };
+  if (result.kind === 'rate_limited') {
+    markFailureAuditRecorded(ctx.request);
+    throw authSourceRateLimitedError(result.retryAfterSeconds);
+  }
+  // 仅按 session_user 走同事务审计；绝不签发 admin_session 或返回身份字段。
+  // 浏览器绑定明文只经响应 Cookie 返回，数据库已存摘要。
+  setMfaChallengeCookies(ctx.reply, {
+    challengeToken: result.challengeToken,
+    browserToken: browser.browserToken,
+  });
+  return nextResponse(result.status);
 }
 
 export async function changeDeveloperPassword(
   ctx: DeveloperPasswordContext,
-): Promise<DeveloperPasswordIdentity> {
+): Promise<DeveloperMfaNext> {
   if (!ctx.config.developerPasswordLoginEnabled) throw featureDisabled();
   const database = requireDb(ctx.database);
-  const input = parseChangeBody(ctx.request.body);
-  await assertNotRateLimited(database, input.phone);
+  markMfaNoStore(ctx.reply);
+  const { newPassword } = parseChangeBody(ctx.request.body);
+  requireDeveloperMfaKeyRing(ctx.config);
+  const binding = readMfaRequestBinding(ctx.request);
+  if (!binding.challengeToken || !binding.browserToken || !binding.browserHash) {
+    const outcome = await database.transaction(async (tx) => {
+      const source = await gateAuthSource(tx, { config: ctx.config, request: ctx.request });
+      if (source.blocked) {
+        await auditFailure(tx, ctx, PASSWORD_CHANGE_ACTION, 'anonymous', 'RATE_LIMITED');
+        return { kind: 'rate_limited' as const, retryAfterSeconds: source.retryAfterSeconds };
+      }
+      await recordAuthSourceFailure(tx, { config: ctx.config, request: ctx.request });
+      await auditFailure(tx, ctx, PASSWORD_CHANGE_ACTION, 'anonymous');
+      return { kind: 'invalid' as const };
+    });
+    markFailureAuditRecorded(ctx.request);
+    if (outcome.kind === 'rate_limited') {
+      throw authSourceRateLimitedError(outcome.retryAfterSeconds);
+    }
+    throw unauthenticated();
+  }
+  const passwordHash = await hashPassword(newPassword);
 
   type TxResult =
     | {
-        readonly kind: 'ok';
-        readonly token: string;
-        readonly identity: DeveloperPasswordIdentity;
+        readonly kind: 'success';
+        readonly status: DeveloperMfaNext['status'];
+        readonly challengeToken: string;
+        readonly browserToken: string;
       }
     | { readonly kind: 'invalid' }
-    | { readonly kind: 'same_password' };
+    | { readonly kind: 'init_expired' }
+    | { readonly kind: 'same_password' }
+    | { readonly kind: 'rate_limited'; readonly retryAfterSeconds: number };
 
   const result = await database.transaction(async (tx): Promise<TxResult> => {
+    const source = await gateAuthSource(tx, { config: ctx.config, request: ctx.request });
+    if (source.blocked) {
+      await auditFailure(tx, ctx, PASSWORD_CHANGE_ACTION, 'anonymous', 'RATE_LIMITED');
+      return { kind: 'rate_limited', retryAfterSeconds: source.retryAfterSeconds };
+    }
+    const challenge = await findMfaChallengeByToken(tx, binding.challengeToken!);
+    if (!challenge) {
+      await recordAuthSourceFailure(tx, { config: ctx.config, request: ctx.request });
+      await auditFailure(tx, ctx, PASSWORD_CHANGE_ACTION, 'anonymous');
+      return { kind: 'invalid' };
+    }
     const {
       rows: [account],
-    } = await tx.query<AccountRow>(`SELECT ${ACCOUNT_FIELDS} FROM admin_account WHERE phone = $1 FOR UPDATE`, [
-      input.phone,
-    ]);
-
+    } = await tx.query<AccountRow>(
+      'SELECT id, phone, status FROM admin_account WHERE id = $1 FOR UPDATE',
+      [challenge.accountId],
+    );
     if (!account) {
-      await verifyPassword(input.currentPassword, DUMMY_PASSWORD_HASH);
-      await insertAttempt(tx, { phone: input.phone, ip: ctx.request.ip, succeeded: false });
+      await recordAuthSourceFailure(tx, { config: ctx.config, request: ctx.request });
       await auditFailure(tx, ctx, PASSWORD_CHANGE_ACTION, 'anonymous');
+      return { kind: 'invalid' };
+    }
+    if (account.status !== 'active' || challenge.purpose !== 'password_change') {
+      await recordAuthSourceFailure(tx, { config: ctx.config, request: ctx.request });
+      await auditFailure(tx, ctx, PASSWORD_CHANGE_ACTION, account.id);
+      return { kind: 'invalid' };
+    }
+    if (await isPhoneRateLimited(tx, account.phone)) {
+      await auditFailure(tx, ctx, PASSWORD_CHANGE_ACTION, account.id, 'RATE_LIMITED');
+      return {
+        kind: 'rate_limited',
+        retryAfterSeconds: FAILURE_WINDOW_MINUTES * 60,
+      };
+    }
+
+    const validated = await validateChallenge(tx, {
+      token: binding.challengeToken!,
+      accountId: account.id,
+      credentialVersion: challenge.credentialVersion,
+      purpose: 'password_change',
+      browserHash: binding.browserHash!,
+      consume: false,
+    });
+    if (!validated) {
+      await recordAuthSourceFailure(tx, { config: ctx.config, request: ctx.request });
+      await auditFailure(tx, ctx, PASSWORD_CHANGE_ACTION, account.id);
       return { kind: 'invalid' };
     }
 
@@ -338,27 +423,34 @@ export async function changeDeveloperPassword(
         FOR UPDATE`,
       [account.id],
     );
-
-    if (!passwordRow) {
-      await verifyPassword(input.currentPassword, DUMMY_PASSWORD_HASH);
-      await insertAttempt(tx, { phone: input.phone, ip: ctx.request.ip, succeeded: false });
+    if (!passwordRow || !passwordRow.must_change_password || passwordRow.expired) {
+      await recordAuthSourceFailure(tx, { config: ctx.config, request: ctx.request });
       await auditFailure(tx, ctx, PASSWORD_CHANGE_ACTION, account.id);
       return { kind: 'invalid' };
     }
-
-    const matched = await verifyPassword(input.currentPassword, passwordRow.password_hash);
-    if (!matched || passwordRow.expired || account.status !== 'active') {
-      await insertAttempt(tx, { phone: input.phone, ip: ctx.request.ip, succeeded: false });
-      await auditFailure(tx, ctx, PASSWORD_CHANGE_ACTION, account.id);
-      return { kind: 'invalid' };
-    }
-
-    if (input.newPassword === input.currentPassword) {
-      await insertAttempt(tx, { phone: input.phone, ip: ctx.request.ip, succeeded: true });
+    if (await verifyPassword(newPassword, passwordRow.password_hash)) {
       return { kind: 'same_password' };
     }
 
-    const newHash = await hashPassword(input.newPassword);
+    const state = await getMfaState(tx, account.id);
+    if (!state || state.credentialVersion !== validated.credentialVersion) {
+      await recordAuthSourceFailure(tx, { config: ctx.config, request: ctx.request });
+      await auditFailure(tx, ctx, PASSWORD_CHANGE_ACTION, account.id);
+      return { kind: 'invalid' };
+    }
+    if (state.totpEnabledAt === null) {
+      const usableInit = await findUsableMfaInitialization(
+        tx,
+        account.id,
+        state.credentialVersion,
+      );
+      if (!usableInit) {
+        await recordAuthSourceFailure(tx, { config: ctx.config, request: ctx.request });
+        await auditFailure(tx, ctx, PASSWORD_CHANGE_ACTION, account.id, 'STATE_CONFLICT');
+        return { kind: 'init_expired' };
+      }
+    }
+
     await tx.query(
       `UPDATE admin_password
           SET password_hash = $1,
@@ -367,37 +459,85 @@ export async function changeDeveloperPassword(
               password_changed_at = now(),
               updated_at = now()
         WHERE admin_account_id = $2`,
-      [newHash, account.id],
+      [passwordHash, account.id],
     );
-    // 只撤销开发者侧旧会话；员工会话/密码完全不受影响。
-    await tx.query(
-      `UPDATE admin_session SET revoked_at = now()
-        WHERE account_id = $1 AND revoked_at IS NULL`,
-      [account.id],
-    );
-    const token = randomBytes(32).toString('hex');
-    const sessionId = randomUUID();
-    await tx.query(
-      `INSERT INTO admin_session (id, account_id, token_hash, expires_at)
-       VALUES ($1, $2, $3, now() + $4 * interval '1 day')`,
-      [sessionId, account.id, hashSessionToken(token), ctx.config.sessionTtlDays],
-    );
-    await insertAttempt(tx, { phone: input.phone, ip: ctx.request.ip, succeeded: true });
-    await auditSuccess(tx, ctx, PASSWORD_CHANGE_ACTION, account.id, sessionId);
-    const projected = await projectDeveloperIdentity(tx, account, sessionId);
-    return { kind: 'ok', token, identity: projected };
+    let advanced: Awaited<ReturnType<typeof advanceCredentialVersion>>;
+    try {
+      advanced = await advanceCredentialVersion(tx, {
+        accountId: account.id,
+        expectedVersion: state.credentialVersion,
+      });
+    } catch (error) {
+      rethrowMfaStateError(error, '受控初始化已失效');
+    }
+    const nextState = await getMfaState(tx, account.id);
+    if (!nextState || nextState.credentialVersion !== advanced.credentialVersion) {
+      throw new AppError('STATE_CONFLICT', '凭据版本已变化，请重新验证');
+    }
+
+    let nextStatus: DeveloperMfaNext['status'];
+    let nextPurpose: MfaChallengePurpose;
+    if (nextState.totpEnabledAt !== null) {
+      nextStatus = 'totp_required';
+      nextPurpose = nextState.totpSuspendedAt !== null ? 'recovery' : 'totp_verify';
+    } else {
+      const usableInit = await findUsableMfaInitialization(
+        tx,
+        account.id,
+        nextState.credentialVersion,
+      );
+      if (!usableInit) {
+        throw new AppError('STATE_CONFLICT', '受控初始化已失效');
+      }
+      nextStatus = 'enrollment_required';
+      nextPurpose = 'enrollment';
+    }
+
+    let nextChallenge: Awaited<ReturnType<typeof createChallenge>>;
+    try {
+      nextChallenge = await createChallenge(tx, {
+        accountId: account.id,
+        credentialVersion: nextState.credentialVersion,
+        purpose: nextPurpose,
+        browserHash: binding.browserHash!,
+      });
+    } catch (error) {
+      rethrowMfaStateError(error, '当前账号状态不允许继续验证');
+    }
+    await insertAttempt(tx, {
+      phone: account.phone,
+      ip: ctx.request.ip,
+      succeeded: true,
+    });
+    await auditSuccess(tx, ctx, PASSWORD_CHANGE_ACTION, account.id);
+    return {
+      kind: 'success',
+      status: nextStatus,
+      challengeToken: nextChallenge.token,
+      browserToken: binding.browserToken!,
+    };
   });
 
   if (result.kind === 'invalid') {
     markFailureAuditRecorded(ctx.request);
     throw unauthenticated();
   }
+  if (result.kind === 'rate_limited') {
+    markFailureAuditRecorded(ctx.request);
+    throw authSourceRateLimitedError(result.retryAfterSeconds);
+  }
+  if (result.kind === 'init_expired') {
+    markFailureAuditRecorded(ctx.request);
+    throw new AppError('STATE_CONFLICT', '受控初始化已失效');
+  }
   if (result.kind === 'same_password') {
     throw new AppError('VALIDATION_FAILED', '新密码不能与当前密码相同', {
       field: 'newPassword',
     });
   }
-
-  setAdminCookie(ctx, result.token);
-  return result.identity;
+  setMfaChallengeCookies(ctx.reply, {
+    challengeToken: result.challengeToken,
+    browserToken: result.browserToken,
+  });
+  return nextResponse(result.status);
 }

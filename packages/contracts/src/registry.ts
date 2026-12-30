@@ -8,6 +8,13 @@ export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 /** 审计策略：写操作全量；普通读不记；敏感读必记（D54 ②）。 */
 export type AuditKind = 'write' | 'read' | 'sensitive-read' | 'none';
 
+/** 显式声明的必填/可选请求头契约（OpenAPI parameters in=header）。 */
+export interface RequestHeaderDef {
+  readonly schema: z.ZodTypeAny;
+  readonly required?: boolean;
+  readonly description?: string;
+}
+
 export interface RouteDef {
   /** 审计 action 与 MCP 工具的源键，格式 `domain.资源.动作`（D54 缺口 1）。 */
   readonly operationId: string;
@@ -35,6 +42,8 @@ export interface RouteDef {
   readonly request?: {
     readonly body?: z.ZodTypeAny;
     readonly query?: z.ZodTypeAny;
+    /** 路由显式声明的请求头；仅按声明的头生成 OpenAPI header 参数。 */
+    readonly headers?: Readonly<Record<string, RequestHeaderDef>>;
   };
   readonly response?: {
     readonly status: number;
@@ -97,6 +106,16 @@ export function validateRegistry(routes: readonly RouteDef[]): string[] {
     }
     if (r.audit.kind !== 'none' && !r.publicAccess && r.method === 'GET' && r.audit.kind === 'write') {
       errors.push(`${r.operationId}: GET 不应是审计 write`);
+    }
+    if (r.request?.headers) {
+      for (const [name, def] of Object.entries(r.request.headers)) {
+        if (!/^[A-Za-z0-9-]+$/.test(name)) {
+          errors.push(`${r.operationId}: 请求头名称不合法 ${name}`);
+        }
+        if (!def || !def.schema) {
+          errors.push(`${r.operationId}: 请求头 ${name} 缺少 schema`);
+        }
+      }
     }
     if (ids.has(r.operationId)) errors.push(`${r.operationId}: operationId 重复`);
     ids.add(r.operationId);

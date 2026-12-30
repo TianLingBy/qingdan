@@ -291,6 +291,15 @@ describe('运维审计白名单与脱敏契约', () => {
       'developer_employee_password.grant.update',
       'developer_employee_login.status.list',
       'developer_overview.workbench.read',
+      'api_integration.admin_auth.mfa_setup',
+      'api_integration.admin_auth.mfa_verify',
+      'api_integration.admin_auth.mfa_recover',
+      'api_integration.admin_auth.mfa_ack',
+      'api_integration.admin_auth.mfa_cancel',
+      'api_integration.admin_auth.mfa_regenerate',
+      'api_integration.admin_auth.logout_all',
+      'api_integration.admin_auth.security_events',
+      'api_integration.admin_account.mfa_reset',
       'developer_audit.event.list',
     ]) {
       expect(OPS_AUDIT_ACTIONS).toContain(action);
@@ -303,6 +312,10 @@ describe('运维审计白名单与脱敏契约', () => {
     expect(OPS_AUDIT_SUMMARY_CODES).toContain('employee_password_issued');
     expect(OPS_AUDIT_SUMMARY_CODES).toContain('overview_read');
     expect(OPS_AUDIT_SUMMARY_CODES).toContain('audit_read');
+    expect(OPS_AUDIT_SUMMARY_CODES).toContain('auth_event');
+    expect(OPS_AUDIT_SUMMARY_CODES).toContain('mfa_reset');
+    expect(OPS_AUDIT_TARGET_TYPES).toContain('admin_account');
+    expect(OPS_AUDIT_TARGET_TYPES).toContain('admin_session');
   });
 
   it('审计事件只含必要字段，严格拒绝原始 changes/actor_id/会话标识/IP/UA/reason/手机号/目标 id', () => {
@@ -344,6 +357,52 @@ describe('运维审计白名单与脱敏契约', () => {
     ).toBe(false);
     expect(
       DeveloperAuditEventSchema.safeParse({ ...event, action: 'platform.secret.event' }).success,
+    ).toBe(false);
+  });
+
+  it('MFA 认证动作与人工重置使用有限摘要和受控目标类型，拒绝任意新动作或摘要', () => {
+    const authEvent = DeveloperAuditEventSchema.parse({
+      occurredAt: '2026-12-29T10:00:00.000Z',
+      action: 'api_integration.admin_auth.mfa_setup',
+      result: 'success',
+      operator: { kind: 'admin', displayName: '合成主账号' },
+      targetType: 'admin_account',
+      summaryCode: 'auth_event',
+    });
+    expect(authEvent.action).toBe('api_integration.admin_auth.mfa_setup');
+    const resetEvent = DeveloperAuditEventSchema.parse({
+      occurredAt: '2026-12-29T10:00:00.000Z',
+      action: 'api_integration.admin_account.mfa_reset',
+      result: 'success',
+      operator: { kind: 'ops_cli', displayName: '运维 CLI' },
+      targetType: 'admin_account',
+      summaryCode: 'mfa_reset',
+    });
+    expect(resetEvent.summaryCode).toBe('mfa_reset');
+    for (const action of [
+      'api_integration.admin_auth.mfa_setup',
+      'api_integration.admin_auth.mfa_verify',
+      'api_integration.admin_auth.mfa_recover',
+      'api_integration.admin_auth.mfa_ack',
+      'api_integration.admin_auth.mfa_cancel',
+      'api_integration.admin_auth.mfa_regenerate',
+      'api_integration.admin_auth.logout_all',
+      'api_integration.admin_auth.security_events',
+      'api_integration.admin_account.mfa_reset',
+    ]) {
+      expect(
+        DeveloperAuditEventSchema.safeParse({ ...authEvent, action }).success,
+        action,
+      ).toBe(true);
+    }
+    expect(
+      DeveloperAuditEventSchema.safeParse({
+        ...authEvent,
+        action: 'api_integration.admin_auth.mfa_unknown',
+      }).success,
+    ).toBe(false);
+    expect(
+      DeveloperAuditEventSchema.safeParse({ ...resetEvent, summaryCode: 'mfa_reset_free' }).success,
     ).toBe(false);
   });
 

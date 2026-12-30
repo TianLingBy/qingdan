@@ -367,13 +367,15 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
     [cancelSelect, clearBusinessData, clearScope, invalidate],
   );
 
-  const loadTenants = useCallback(async () => {
+  const loadTenants = useCallback(async (manual = false) => {
     if (switchingRef.current) return;
     const epoch = ++epochRef.current;
     setTenantsLoading(true);
     setTenantsError(null);
     try {
-      const data = await clientRef.current.listTenants();
+      const data = await clientRef.current.listTenants(
+        manual ? { interaction: 'manual' } : undefined,
+      );
       if (epoch !== epochRef.current) return;
       setTenants(data.items);
       setTenantsLoading(false);
@@ -390,16 +392,22 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
   }, [failAuth]);
 
   const loadCompanies = useCallback(
-    async (scope: { readonly tenantId: string; readonly selectionId: string }) => {
+    async (
+      scope: { readonly tenantId: string; readonly selectionId: string },
+      manual = false,
+    ) => {
       if (switchingRef.current) return;
       const epoch = ++epochRef.current;
       setCompaniesLoading(true);
       setCompaniesError(null);
       try {
-        const data = await clientRef.current.listCompanies({
-          tenantId: scope.tenantId,
-          selectionId: scope.selectionId,
-        });
+        const data = await clientRef.current.listCompanies(
+          {
+            tenantId: scope.tenantId,
+            selectionId: scope.selectionId,
+          },
+          manual ? { interaction: 'manual' } : undefined,
+        );
         if (epoch !== epochRef.current) return;
         setCompanies(data.items);
         setCompaniesLoading(false);
@@ -423,6 +431,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
       targetTab: DeveloperBusinessTab,
       reset: boolean,
       after?: string,
+      manual = false,
     ) => {
       const usable = usableCompanyScope(switchingRef.current, scope);
       if (usable === null) return;
@@ -445,12 +454,13 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
         ...(after === undefined ? {} : { after }),
       };
       try {
+        const options = manual ? { interaction: 'manual' as const } : undefined;
         const data =
           targetTab === 'sales'
-            ? await clientRef.current.listSales(query)
+            ? await clientRef.current.listSales(query, options)
             : targetTab === 'purchase'
-              ? await clientRef.current.listPurchase(query)
-              : await clientRef.current.listBatches(query);
+              ? await clientRef.current.listPurchase(query, options)
+              : await clientRef.current.listBatches(query, options);
         if (epoch !== epochRef.current || local !== listRef.current) return;
         const next = data.items.map(rowOf);
         setRows((previous) => {
@@ -480,7 +490,12 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
   );
 
   const loadDetail = useCallback(
-    async (scope: BusinessScope, targetTab: DeveloperBusinessTab, id: string) => {
+    async (
+      scope: BusinessScope,
+      targetTab: DeveloperBusinessTab,
+      id: string,
+      manual = false,
+    ) => {
       const usable = usableCompanyScope(switchingRef.current, scope);
       if (usable === null) return;
       const epoch = epochRef.current;
@@ -494,10 +509,15 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
         companyId: usable.companyId,
         selectionId: usable.selectionId,
       };
+      const options = manual ? { interaction: 'manual' as const } : undefined;
       try {
         // 迟到响应已按 epoch / local 丢弃；返回 id 与请求不一致时也拒绝显示。
         if (targetTab === 'batches') {
-          const data: DeveloperBusinessBatchDetail = await clientRef.current.getBatch(id, query);
+          const data: DeveloperBusinessBatchDetail = await clientRef.current.getBatch(
+            id,
+            query,
+            options,
+          );
           if (epoch !== epochRef.current || local !== detailRef.current) return;
           if (!detailMatchesRequest(id, data)) throw new BusinessDetailMismatchError();
           setDetail({
@@ -510,8 +530,8 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
         } else {
           const data: DeveloperBusinessOrderDetail =
             targetTab === 'sales'
-              ? await clientRef.current.getSale(id, query)
-              : await clientRef.current.getPurchase(id, query);
+              ? await clientRef.current.getSale(id, query, options)
+              : await clientRef.current.getPurchase(id, query, options);
           if (epoch !== epochRef.current || local !== detailRef.current) return;
           if (!detailMatchesRequest(id, data)) throw new BusinessDetailMismatchError();
           setDetail({
@@ -559,10 +579,13 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
     const previousSelectionId = lastSelectionIdRef.current;
     const token = beginSelect('tenant');
     try {
-      const result = await clientRef.current.selectTenant({
-        tenantId: tenant.id,
-        ...(previousSelectionId === null ? {} : { selectionId: previousSelectionId }),
-      });
+      const result = await clientRef.current.selectTenant(
+        {
+          tenantId: tenant.id,
+          ...(previousSelectionId === null ? {} : { selectionId: previousSelectionId }),
+        },
+        { interaction: 'manual' },
+      );
       // 被更新的尝试 / 清屏取代：直接丢弃，不做任何收尾（新尝试自会收尾）。
       if (token !== selectTokenRef.current) return;
       if (result.tenantId !== tenant.id || result.companyId !== null) {
@@ -584,7 +607,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
       finishSelect(token);
       setNotice(`已选择客户「${tenant.name}」，请继续选择该客户内已授权的公司。`);
       broadcast();
-      void loadCompanies(next);
+      void loadCompanies(next, true);
     } catch (error) {
       if (token !== selectTokenRef.current) return;
       finishSelect(token);
@@ -603,11 +626,14 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
     if (scope === null || company === undefined) return;
     const token = beginSelect('company');
     try {
-      const result = await clientRef.current.selectCompany({
-        tenantId: scope.tenantId,
-        companyId: company.id,
-        selectionId: scope.selectionId,
-      });
+      const result = await clientRef.current.selectCompany(
+        {
+          tenantId: scope.tenantId,
+          companyId: company.id,
+          selectionId: scope.selectionId,
+        },
+        { interaction: 'manual' },
+      );
       if (token !== selectTokenRef.current) return;
       if (result.tenantId !== scope.tenantId || result.companyId !== company.id) {
         // 服务端范围与所选不一致同样结束本次尝试并保持清屏，不能回显上一家公司。
@@ -627,7 +653,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
       finishSelect(token);
       setNotice(`当前范围：客户「${scope.tenantName}」· 公司「${company.name}」。`);
       broadcast();
-      void loadList(next, tabRef.current, true);
+      void loadList(next, tabRef.current, true, undefined, true);
     } catch (error) {
       if (token !== selectTokenRef.current) return;
       finishSelect(token);
@@ -647,7 +673,10 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
     if (selectionId === null) return;
     const token = beginSelect('clear');
     try {
-      await clientRef.current.clearSelection({ selectionId });
+      await clientRef.current.clearSelection(
+        { selectionId },
+        { interaction: 'manual' },
+      );
       if (token !== selectTokenRef.current) return;
       lastSelectionIdRef.current = null;
       finishSelect(token);
@@ -676,7 +705,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
       setTab(value);
       tabRef.current = value;
       if (scope !== null && scope.companyId !== null) {
-        void loadList(scope, value, true);
+        void loadList(scope, value, true, undefined, true);
       }
     },
     [clearBusinessData, invalidate, loadList],
@@ -688,7 +717,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
     if (scope === null || scope.companyId === null) return;
     invalidate();
     clearBusinessData();
-    void loadList(scope, tabRef.current, true);
+    void loadList(scope, tabRef.current, true, undefined, true);
   }, [clearBusinessData, invalidate, loadList]);
 
   const loadMore = useCallback(() => {
@@ -696,7 +725,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
     const scope = selectionRef.current;
     const last = rows[rows.length - 1];
     if (scope === null || scope.companyId === null || last === undefined || loadingMore) return;
-    void loadList(scope, tabRef.current, false, last.id);
+    void loadList(scope, tabRef.current, false, last.id, true);
   }, [loadList, loadingMore, rows]);
 
   const openDetail = useCallback(
@@ -704,7 +733,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
       if (switchingRef.current) return;
       const scope = selectionRef.current;
       if (scope === null || scope.companyId === null) return;
-      void loadDetail(scope, tabRef.current, row.id);
+      void loadDetail(scope, tabRef.current, row.id, true);
     },
     [loadDetail],
   );
@@ -713,7 +742,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
     if (switchingRef.current) return;
     const scope = selectionRef.current;
     if (scope === null || scope.companyId === null || activeId === null) return;
-    void loadDetail(scope, tabRef.current, activeId);
+    void loadDetail(scope, tabRef.current, activeId, true);
   }, [activeId, loadDetail]);
 
   const retryAll = useCallback(() => {
@@ -723,7 +752,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
     invalidate();
     clearBusinessData();
     clearScope();
-    void loadTenants();
+    void loadTenants(true);
   }, [cancelSelect, clearBusinessData, clearScope, invalidate, loadTenants]);
 
   useEffect(() => {
@@ -766,11 +795,11 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
     const refreshVisibleScope = () => {
       const scope = selectionRef.current;
       if (scope !== null && scope.companyId !== null) {
-        void loadList(scope, tabRef.current, true);
+        void loadList(scope, tabRef.current, true, undefined, false);
       } else if (scope !== null) {
-        void loadCompanies(scope);
+        void loadCompanies(scope, false);
       } else {
-        void loadTenants();
+        void loadTenants(false);
       }
     };
     /** 返回 true 表示在途选择已按“会话未确认”收尾，不再刷新。 */
@@ -904,7 +933,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
                   <ErrorState
                     title="客户选项加载失败"
                     desc={tenantsView.desc}
-                    onRetry={() => void loadTenants()}
+                    onRetry={() => void loadTenants(true)}
                   />
                 ) : tenants.length === 0 ? (
                   <EmptyState
@@ -945,7 +974,7 @@ export function DeveloperBusinessReadPage({ api }: DeveloperBusinessReadPageProp
                     <ErrorState
                       title="公司选项加载失败"
                       desc={companiesView.desc}
-                      onRetry={() => void loadCompanies(selection)}
+                      onRetry={() => void loadCompanies(selection, true)}
                     />
                   ) : companies.length === 0 ? (
                     <EmptyState

@@ -1,6 +1,6 @@
 import type { DeveloperAuditEvent, DeveloperAuditQuery } from '@qingdan/contracts';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError } from '../../api/client';
 import { adminAccountKeys } from '../../api/admin-accounts';
 import { createDeveloperAuthApi } from '../../api/developer-auth';
@@ -78,6 +78,12 @@ export function DeveloperAuditPage() {
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [pageIndex, setPageIndex] = useState(0);
   const currentCursor = cursors[pageIndex] ?? null;
+  const [events, setEvents] = useState<readonly DeveloperAuditEvent[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [auditLoaded, setAuditLoaded] = useState(false);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState<unknown>(null);
+  const auditEpochRef = useRef(0);
 
   const meQuery = useQuery({
     queryKey: adminAccountKeys.me,
@@ -90,34 +96,60 @@ export function DeveloperAuditPage() {
   const identity = meQuery.isSuccess ? meQuery.data : null;
   const canRead = identity !== null && canReadDeveloperAudit(identity.scopes);
 
+  const resetAuditView = useCallback(() => {
+    auditEpochRef.current += 1;
+    setEvents([]);
+    setNextCursor(null);
+    setAuditLoaded(false);
+    setAuditLoading(false);
+    setAuditError(null);
+  }, []);
+
+  /** 初始/身份加载不带保活头；只有筛选/翻页/重试等明确点击才传 manual。 */
+  const loadAudit = useCallback(
+    async (filter: ResultFilter, cursor: string | null, manual: boolean) => {
+      const epoch = ++auditEpochRef.current;
+      setEvents([]);
+      setNextCursor(null);
+      setAuditError(null);
+      setAuditLoading(true);
+      const query: DeveloperAuditQuery = { limit: PAGE_LIMIT };
+      if (cursor !== null) query.cursor = cursor;
+      if (filter !== 'all') query.result = filter;
+      try {
+        const data = await developerOpsApi.listAuditEvents(
+          query,
+          manual ? { interaction: 'manual' } : undefined,
+        );
+        if (epoch !== auditEpochRef.current) return;
+        setEvents(data.items);
+        setNextCursor(data.nextCursor);
+        setAuditLoaded(true);
+      } catch (error) {
+        if (epoch !== auditEpochRef.current) return;
+        setEvents([]);
+        setNextCursor(null);
+        setAuditError(error);
+        setAuditLoaded(true);
+      } finally {
+        if (epoch === auditEpochRef.current) setAuditLoading(false);
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     setResultFilter('all');
     setCursors([null]);
     setPageIndex(0);
-  }, [identity?.id]);
-
-  const auditQuery = useQuery({
-    queryKey: [
-      'developer-ops',
-      'audit',
-      identity?.id ?? 'none',
-      resultFilter,
-      currentCursor ?? 'first',
-    ],
-    queryFn: () => {
-      const query: DeveloperAuditQuery = { limit: PAGE_LIMIT };
-      if (currentCursor !== null) query.cursor = currentCursor;
-      if (resultFilter !== 'all') query.result = resultFilter;
-      return developerOpsApi.listAuditEvents(query);
-    },
-    enabled: canRead && logoutStatus === 'idle',
-    retry: false,
-    staleTime: 0,
-    gcTime: 0,
-  });
-  const page = auditQuery.isSuccess && !auditQuery.isError ? auditQuery.data : null;
-  const events = page?.items ?? [];
-  const nextCursor = page?.nextCursor ?? null;
+    resetAuditView();
+    if (identity !== null && canRead && logoutStatus === 'idle') {
+      void loadAudit('all', null, false);
+    }
+    return () => {
+      auditEpochRef.current += 1;
+    };
+  }, [identity?.id, canRead, logoutStatus, loadAudit, resetAuditView]);
 
   const rows: AuditRow[] = events.map((event, index) => ({
     key: `${event.occurredAt}-${index}`,
@@ -125,7 +157,7 @@ export function DeveloperAuditPage() {
   }));
 
   const meProblem = meQuery.isError ? loginProblem(meQuery.error) : null;
-  const auditProblem = auditQuery.isError ? loginProblem(auditQuery.error) : null;
+  const auditProblem = auditError !== null && auditLoaded ? loginProblem(auditError) : null;
 
   const toLogin = () => {
     if (typeof window !== 'undefined') window.location.assign('/developer/login');
@@ -133,20 +165,25 @@ export function DeveloperAuditPage() {
 
   const changeResult = (key: string) => {
     if (key !== 'all' && key !== 'success' && key !== 'fail') return;
+    if (key === resultFilter && pageIndex === 0 && cursors.length === 1) return;
     setResultFilter(key);
     setCursors([null]);
     setPageIndex(0);
+    void loadAudit(key, null, true);
   };
 
   const goNext = () => {
-    if (nextCursor === null || auditQuery.isFetching) return;
+    if (nextCursor === null || auditLoading) return;
     setCursors((current) => [...current.slice(0, pageIndex + 1), nextCursor]);
     setPageIndex(pageIndex + 1);
+    void loadAudit(resultFilter, nextCursor, true);
   };
 
   const goPrev = () => {
-    if (pageIndex <= 0 || auditQuery.isFetching) return;
+    if (pageIndex <= 0 || auditLoading) return;
+    const targetCursor = cursors[pageIndex - 1] ?? null;
     setPageIndex(pageIndex - 1);
+    void loadAudit(resultFilter, targetCursor, true);
   };
 
   const columns: readonly Column<AuditRow>[] = [
@@ -201,9 +238,9 @@ export function DeveloperAuditPage() {
   ];
 
   const state: 'filled' | 'empty' | 'loading' | 'error' =
-    auditQuery.isPending
+    auditLoading || !auditLoaded
       ? 'loading'
-      : auditQuery.isError
+      : auditError !== null
         ? 'error'
         : rows.length === 0
           ? 'empty'
@@ -248,13 +285,17 @@ export function DeveloperAuditPage() {
         />
       </Card>
     );
-  } else if (auditQuery.isError && auditProblem) {
+  } else if (auditError !== null && auditProblem) {
     content = (
       <Card>
         <ErrorState
           title={auditProblem.title}
           desc={auditProblem.desc}
-          onRetry={auditProblem.kind === 'login' ? undefined : () => void auditQuery.refetch()}
+          onRetry={
+            auditProblem.kind === 'login'
+              ? undefined
+              : () => void loadAudit(resultFilter, currentCursor, true)
+          }
         />
         {auditProblem.kind === 'login' && (
           <div className="dev-ops__callout">
@@ -276,7 +317,7 @@ export function DeveloperAuditPage() {
         chipValue={resultFilter}
         onChipChange={changeResult}
         columns={columns}
-        rows={auditQuery.isPending ? [] : rows}
+        rows={rows}
         rowKey={(row) => row.key}
         state={state}
         empty={
@@ -296,11 +337,11 @@ export function DeveloperAuditPage() {
         error={
           <ListError
             title="运维审计加载失败"
-            error={auditQuery.error}
-            onRetry={() => void auditQuery.refetch()}
+            error={auditError}
+            onRetry={() => void loadAudit(resultFilter, currentCursor, true)}
           />
         }
-        footerLeft={`第 ${pageIndex + 1} 批 · 本批 ${auditQuery.isPending ? 0 : rows.length} 条`}
+        footerLeft={`第 ${pageIndex + 1} 批 · 本批 ${auditLoading || !auditLoaded ? 0 : rows.length} 条`}
         footerRight={
           <BatchPager
             batch={pageIndex + 1}
@@ -308,7 +349,7 @@ export function DeveloperAuditPage() {
             hasNext={nextCursor !== null}
             onPrev={goPrev}
             onNext={goNext}
-            disabled={auditQuery.isFetching}
+            disabled={auditLoading}
           />
         }
       />

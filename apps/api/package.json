@@ -8,6 +8,7 @@
     "@qingdan/contracts": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.8",
+    "otpauth": "9.6.0",
     "pg": "^8.23.1",
     "uuid": "^14.0.3",
     "zod": "^4.6.7"

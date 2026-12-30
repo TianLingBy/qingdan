@@ -3,9 +3,11 @@ import {
   ADMIN_ACCOUNT_ROUTES,
   AdminIdentitySchema,
   DeveloperPasswordChangeInputSchema,
+  DeveloperPasswordChangeOutputSchema,
   DeveloperPasswordLoginInputSchema,
   DeveloperPasswordLoginOptionsSchema,
   DeveloperPasswordLoginOutputSchema,
+  DeveloperMfaNextSchema,
 } from './admin-accounts.js';
 
 describe('开发者内测密码登录契约', () => {
@@ -43,26 +45,29 @@ describe('开发者内测密码登录契约', () => {
     expect(serialized).not.toContain('/api/v1/auth/');
   });
 
-  it('登录输出区分成功身份与必须改密；改密输出即开发者身份', () => {
+  it('密码登录与强改只返回下一步，不再返回 ok 身份', () => {
     const identity = {
       id: '00000000-0000-4000-8000-000000000001',
       name: '合成管理员',
       scopes: ['api_integration.read'],
     };
-    expect(
-      DeveloperPasswordLoginOutputSchema.parse({ status: 'ok', ...identity }),
-    ).toMatchObject({ status: 'ok' });
-    expect(
-      DeveloperPasswordLoginOutputSchema.parse({ status: 'password_change_required' }),
-    ).toEqual({ status: 'password_change_required' });
-    expect(() => DeveloperPasswordLoginOutputSchema.parse({ status: 'ok', name: 'x' })).toThrow();
+    const next = DeveloperPasswordLoginOutputSchema;
+    expect(next).toBe(DeveloperPasswordChangeOutputSchema);
+    expect(next).toBe(DeveloperMfaNextSchema);
+    expect(next.safeParse({ status: 'ok' }).success).toBe(false);
+    expect(next.safeParse({ status: 'ok', ...identity }).success).toBe(false);
+    for (const status of ['password_change_required', 'enrollment_required', 'totp_required'] as const) {
+      expect(next.parse({ status })).toEqual({ status });
+      expect(next.safeParse({ status, extra: 1 }).success).toBe(false);
+    }
+    expect(next.safeParse({ status: 'verified' }).success).toBe(false);
     expect(AdminIdentitySchema.parse(identity)).toEqual(identity);
     expect(DeveloperPasswordLoginOptionsSchema.parse({ passwordLoginEnabled: true })).toEqual({
       passwordLoginEnabled: true,
     });
   });
 
-  it('输入严格：手机号 11 位、密码长度受限、改密新密码至少 8 位', () => {
+  it('输入严格：密码登录手机号/密码受限；挑战内改密只收新密码', () => {
     expect(DeveloperPasswordLoginInputSchema.parse({ phone: '13900000001', password: 'x' })).toEqual({
       phone: '13900000001',
       password: 'x',
@@ -71,17 +76,16 @@ describe('开发者内测密码登录契约', () => {
     expect(() => DeveloperPasswordLoginInputSchema.parse({ phone: '13900000001', password: 'x'.repeat(129) })).toThrow();
     expect(() => DeveloperPasswordLoginInputSchema.parse({ phone: '13900000001', password: 'x', extra: 1 })).toThrow();
     expect(
-      DeveloperPasswordChangeInputSchema.parse({
-        phone: '13900000001',
-        currentPassword: 'old',
-        newPassword: '12345678',
-      }),
+      DeveloperPasswordChangeInputSchema.parse({ newPassword: '12345678' }),
     ).toMatchObject({ newPassword: '12345678' });
+    expect(() =>
+      DeveloperPasswordChangeInputSchema.parse({ newPassword: '1234567' }),
+    ).toThrow();
     expect(() =>
       DeveloperPasswordChangeInputSchema.parse({
         phone: '13900000001',
         currentPassword: 'old',
-        newPassword: '1234567',
+        newPassword: '12345678',
       }),
     ).toThrow();
   });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createDeveloperAuthApi } from '../../api/developer-auth';
 import { describeDeveloperLogoutFailure } from './developer-ops-rules';
 
@@ -9,6 +9,105 @@ export interface UseDeveloperLogoutOptions {
   readonly onConfirmed?: () => void | Promise<void>;
   /** 测试/既有注入客户端使用；默认调用真实 `/developer/auth/logout`。 */
   readonly logoutFn?: () => Promise<unknown>;
+}
+
+export interface DeveloperLogoutAllState {
+  readonly status: DeveloperLogoutStatus;
+  readonly errorMessage: string | null;
+}
+
+let logoutAllState: DeveloperLogoutAllState = { status: 'idle', errorMessage: null };
+const logoutAllListeners = new Set<() => void>();
+let logoutAllInFlight = false;
+let logoutAllRequestFn: (() => Promise<unknown>) | undefined;
+const SERVER_LOGOUT_ALL_SNAPSHOT: DeveloperLogoutAllState = {
+  status: 'idle',
+  errorMessage: null,
+};
+
+function updateLogoutAllState(next: DeveloperLogoutAllState): void {
+  logoutAllState = next;
+  for (const listener of logoutAllListeners) listener();
+}
+
+function subscribeLogoutAll(listener: () => void): () => void {
+  logoutAllListeners.add(listener);
+  return () => {
+    logoutAllListeners.delete(listener);
+  };
+}
+
+function getLogoutAllSnapshot(): DeveloperLogoutAllState {
+  return logoutAllState;
+}
+
+function getLogoutAllServerSnapshot(): DeveloperLogoutAllState {
+  return SERVER_LOGOUT_ALL_SNAPSHOT;
+}
+
+async function performDeveloperLogoutAll(): Promise<void> {
+  if (logoutAllInFlight) return;
+  logoutAllInFlight = true;
+  updateLogoutAllState({ status: 'pending', errorMessage: null });
+  const logoutFn = logoutAllRequestFn ?? (() => createDeveloperAuthApi().logoutAll());
+  let confirmed = false;
+  let message: string | null = null;
+  try {
+    await logoutFn();
+    confirmed = true;
+  } catch (error) {
+    const outcome = describeDeveloperLogoutFailure(error);
+    confirmed = outcome.confirmed;
+    message = outcome.message;
+  }
+  if (!confirmed) {
+    logoutAllInFlight = false;
+    updateLogoutAllState({ status: 'failed', errorMessage: message });
+    return;
+  }
+  if (typeof window !== 'undefined') {
+    // 与单设备退出同语义：确认后跳独立登录页；pending 状态保留到整页导航完成，避免旧数据闪回。
+    window.location.assign('/developer/login');
+    return;
+  }
+  logoutAllInFlight = false;
+  updateLogoutAllState({ status: 'idle', errorMessage: null });
+}
+
+/** 登录安全面板发起「退出全部设备」；成功后复用原退出语义跳独立登录页，失败可手动重试。 */
+export function beginDeveloperLogoutAll(logoutFn?: () => Promise<unknown>): void {
+  if (logoutFn) logoutAllRequestFn = logoutFn;
+  if (logoutAllState.status === 'pending') return;
+  void performDeveloperLogoutAll();
+}
+
+export function retryDeveloperLogoutAll(logoutFn?: () => Promise<unknown>): void {
+  if (logoutFn) logoutAllRequestFn = logoutFn;
+  if (logoutAllState.status === 'pending') return;
+  void performDeveloperLogoutAll();
+}
+
+/** 仅测试使用：重置模块级全部下线状态，避免用例间串扰。 */
+export function resetDeveloperLogoutAllStateForTests(): void {
+  logoutAllInFlight = false;
+  logoutAllRequestFn = undefined;
+  updateLogoutAllState({ status: 'idle', errorMessage: null });
+}
+
+export function useDeveloperLogoutAll(logoutFn?: () => Promise<unknown>) {
+  const state = useSyncExternalStore(
+    subscribeLogoutAll,
+    getLogoutAllSnapshot,
+    getLogoutAllServerSnapshot,
+  );
+  const logoutFnRef = useRef(logoutFn);
+  logoutFnRef.current = logoutFn;
+  return {
+    status: state.status,
+    errorMessage: state.errorMessage,
+    logoutAll: () => beginDeveloperLogoutAll(logoutFnRef.current),
+    retryLogoutAll: () => retryDeveloperLogoutAll(logoutFnRef.current),
+  };
 }
 
 /**
@@ -22,6 +121,11 @@ export interface UseDeveloperLogoutOptions {
 export function useDeveloperLogout(options: UseDeveloperLogoutOptions = {}) {
   const [status, setStatus] = useState<DeveloperLogoutStatus>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const logoutAll = useSyncExternalStore(
+    subscribeLogoutAll,
+    getLogoutAllSnapshot,
+    getLogoutAllServerSnapshot,
+  );
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
   const optionsRef = useRef(options);
@@ -89,5 +193,14 @@ export function useDeveloperLogout(options: UseDeveloperLogoutOptions = {}) {
     });
   };
 
+  // 任何页面的「退出全部设备」也走同一清屏/警告/手动重试状态机，避免各页面重复实现。
+  if (logoutAll.status !== 'idle') {
+    return {
+      status: logoutAll.status,
+      errorMessage: logoutAll.errorMessage,
+      logout: attempt,
+      retryLogout: () => retryDeveloperLogoutAll(),
+    };
+  }
   return { status, errorMessage, logout: attempt, retryLogout: attempt };
 }

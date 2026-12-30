@@ -4,6 +4,7 @@ import { defineRoute, type RouteDef } from './registry.js';
 import { ApiTokenCreatedSchema, ApiTokenSchema, EmployeeSummarySchema } from './entities.js';
 import { AuditLogSchema } from './audit.js';
 import { ADMIN_ACCOUNT_ROUTES } from './admin-accounts.js';
+import { DEVELOPER_MFA_ROUTES } from './developer-mfa.js';
 import { DEVELOPER_CUSTOMER_ROUTES } from './developer-customers.js';
 import { DEVELOPER_EMPLOYEE_CREATE_ROUTES } from './developer-employee-create.js';
 import { DEVELOPER_BUSINESS_ROUTES } from './developer-business-read.js';
@@ -388,6 +389,8 @@ export const ROUTES: readonly RouteDef[] = [
   // —— report 模块：利润报表 2 条（D43 / #97，Issue #164）——
   ...PROFIT_REPORT_ROUTES,
   ...ADMIN_ACCOUNT_ROUTES,
+  // #659 公网双重验证：挑战、验证器绑定/验证、恢复码、提醒与本人退出
+  ...DEVELOPER_MFA_ROUTES,
   // #600 B2b-2：轻单客户账号目录两个只读端点（独立域 developer_customer_accounts）
   ...DEVELOPER_CUSTOMER_ROUTES,
   // #600 W3：指定客户下新建普通员工 + 新建表单候选（需独立 create 授予）

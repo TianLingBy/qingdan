@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { defineRoute, type RouteDef } from './registry.js';
 import { DeveloperCustomerEmployeeSchema, type DeveloperCustomerEmployee } from './developer-customers.js';
+import { DEVELOPER_STEP_UP_REQUEST_HEADERS } from './http.js';
 
 /**
  * 开发者后台在「指定轻单客户（tenant）」下新建普通员工（#600 B3b）。
@@ -77,7 +78,10 @@ export const DEVELOPER_EMPLOYEE_CREATE_ROUTES: readonly RouteDef[] = [
     action: 'create',
     summary: '指定轻单客户下新建普通员工（默认非所有者；D48 服务端发工号；独立 create 授予）',
     audit: { kind: 'write' },
-    request: { body: DeveloperCustomerEmployeeCreateInputSchema },
+    request: {
+      body: DeveloperCustomerEmployeeCreateInputSchema,
+      headers: DEVELOPER_STEP_UP_REQUEST_HEADERS,
+    },
     response: { status: 201, schema: DeveloperCustomerEmployeeCreatedSchema },
   }),
   defineRoute({

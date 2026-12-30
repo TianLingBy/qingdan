@@ -159,26 +159,49 @@ describe('运维命令解析（固定 schema，不做任意字段拼接）', () 
 });
 
 describe('独立域白名单授权的授予/撤销与真实会话', () => {
-  it('授权后当前会话下一次请求可用；撤销后下一次请求 403；其他四项保持', async () => {
+  it('夹具最终授权后建立会话可用；授权/撤权使旧会话失效且不复活，新会话按实际 scope 放行或 403', async () => {
     const id = await accountWithScopes(['developer_customer_accounts.read']);
-    const request = await adminSession(id);
     const others = ALL_SCOPES.filter((scope) => scope !== 'developer_customer_accounts.read');
+    const preGrantRequest = await adminSession(id);
     for (const scope of others) {
       await changeScopeGrant(test.database, id, scope, true);
     }
+    // 授权变化撤销旧会话且旧会话不可复活。
+    for (const scope of ALL_SCOPES) {
+      await expect(requireAdminScope(test.database, preGrantRequest, scope)).rejects.toMatchObject({
+        code: 'UNAUTHENTICATED',
+      });
+    }
+    const request = await adminSession(id);
     for (const scope of ALL_SCOPES) {
       await expect(requireAdminScope(test.database, request, scope)).resolves.toMatchObject({ id });
     }
 
-    // 撤销其中一项：同一会话（未重登）下一次请求必须被拒。
+    // 撤销其中一项：先断言旧会话失效且不可复活，再用新会话验证实际 scope。
     await changeScopeGrant(test.database, id, 'developer_customer_accounts.update', false);
     await expect(
       requireAdminScope(test.database, request, 'developer_customer_accounts.update'),
+    ).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+    const afterRevokeRequest = await adminSession(id);
+    await expect(
+      requireAdminScope(test.database, afterRevokeRequest, 'developer_customer_accounts.update'),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    // 其他四项不受影响。
+    // 其他四项保持实际 scope。
     for (const scope of ALL_SCOPES.filter((entry) => entry !== 'developer_customer_accounts.update')) {
-      await expect(requireAdminScope(test.database, request, scope)).resolves.toMatchObject({ id });
+      await expect(requireAdminScope(test.database, afterRevokeRequest, scope)).resolves.toMatchObject({ id });
     }
+    // 重新授予也不复活此前旧会话。
+    await changeScopeGrant(test.database, id, 'developer_customer_accounts.update', true);
+    await expect(
+      requireAdminScope(test.database, request, 'developer_customer_accounts.update'),
+    ).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+    await expect(
+      requireAdminScope(test.database, afterRevokeRequest, 'developer_customer_accounts.update'),
+    ).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+    const regrantedRequest = await adminSession(id);
+    await expect(
+      requireAdminScope(test.database, regrantedRequest, 'developer_customer_accounts.update'),
+    ).resolves.toMatchObject({ id });
     // 旧名册授权没有被连带改动。
     const row = (
       await test.database.query<{ can_create: boolean; can_update: boolean }>(
