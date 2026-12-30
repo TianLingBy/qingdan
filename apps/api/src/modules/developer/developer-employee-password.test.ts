@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../../app.js';
 import { hashSessionToken } from '../../platform/auth/session-store.js';
 import { testConfig } from '../../platform/config.js';
@@ -181,6 +181,11 @@ async function adminSessionFor(accountId: string, opts?: { revoked?: boolean; ex
   return { cookie: 'qingdan_admin_session=' + token, sessionId, token };
 }
 
+async function rotateAdminSession(ref: Adm): Promise<Adm> {
+  const session = await adminSessionFor(ref.id);
+  return { ...ref, ...session };
+}
+
 async function insertEmployeeSession(input: {
   tenantId: string;
   employeeId: string;
@@ -339,6 +344,13 @@ async function auditFor(requestId: string, action = ISSUE_ACTION) {
     )
   ).rows;
 }
+
+beforeEach(async () => {
+  // 权限/状态变化会撤销旧会话：每个用例开始前按夹具最终配置重建共享账号会话。
+  for (const key of Object.keys(A)) {
+    A[key] = await rotateAdminSession(A[key]!);
+  }
+});
 
 async function assertNoIssueSideEffects(requestId: string, employeeId: string, exp: string) {
   const employee = await employeeRow(employeeId);
@@ -824,19 +836,40 @@ describe('签发权限独立开关：主账号逐人授予预置停用子账号'
     expect(targetRow).toEqual({ status: 'disabled', version: 1, can_issue_employee_password: false });
 
     // 主账号缺少 developer_access.update 或该签发权限时不得开关（CLI 撤/补）。
+    let currentMain = A.main!;
     try {
+      const beforeRevoke = currentMain;
       await changeScopeGrant(test.database, A.main!.id, 'developer_access.update', false);
+      // 权限变化撤销旧会话且不可复活；用新会话说实际 403。
       expect(
-        (await grantIssuePermission(A.main!.cookie, target.id, '"1"', true)).statusCode,
+        (await grantIssuePermission(beforeRevoke.cookie, target.id, '"1"', true)).statusCode,
+      ).toBe(401);
+      currentMain = await rotateAdminSession(beforeRevoke);
+      expect(
+        (await grantIssuePermission(currentMain.cookie, target.id, '"1"', true)).statusCode,
       ).toBe(403);
       await changeScopeGrant(test.database, A.main!.id, 'developer_access.update', true);
+      expect(
+        (await grantIssuePermission(currentMain.cookie, target.id, '"1"', true)).statusCode,
+      ).toBe(401);
+      currentMain = await rotateAdminSession(currentMain);
       await changeScopeGrant(test.database, A.main!.id, 'developer_employee_password.update', false);
       expect(
-        (await grantIssuePermission(A.main!.cookie, target.id, '"1"', true)).statusCode,
+        (await grantIssuePermission(currentMain.cookie, target.id, '"1"', true)).statusCode,
+      ).toBe(401);
+      currentMain = await rotateAdminSession(currentMain);
+      expect(
+        (await grantIssuePermission(currentMain.cookie, target.id, '"1"', true)).statusCode,
       ).toBe(403);
     } finally {
       await changeScopeGrant(test.database, A.main!.id, 'developer_employee_password.update', true);
       await changeScopeGrant(test.database, A.main!.id, 'developer_access.update', true);
+      // 恢复权限也会撤销旧会话；重建最终配置下的新会话并确认旧会话不可复活。
+      const stale = currentMain;
+      A.main = await rotateAdminSession(stale);
+      expect(
+        (await grantIssuePermission(stale.cookie, target.id, '"1"', true)).statusCode,
+      ).toBe(401);
     }
     const still = (
       await test.database.query('SELECT status, version, can_issue_employee_password FROM admin_account WHERE id=$1', [
@@ -973,12 +1006,25 @@ describe('普通员工临时密码签发：权限、校验、目标拒绝与原�
     const first = await postIssue(A.dynamic!.cookie, T1, E.dynamic!.id, '"1"', { confirm: true });
     expect(first.statusCode, first.body).toBe(200);
     const afterIssue = await passwordRow(E.dynamic!.id);
+    let currentDynamic = A.dynamic!;
     try {
+      const beforeRevoke = currentDynamic;
       await changeScopeGrant(test.database, A.dynamic!.id, 'developer_employee_password.update', false);
-      const revoked = await postIssue(A.dynamic!.cookie, T1, E.dynamic!.id, '"2"', { confirm: true });
-      expect(revoked.statusCode).toBe(403);
+      // 撤权撤销旧会话且不可复活；用新会话说实际 403 且不改状态。
+      expect(
+        (await postIssue(beforeRevoke.cookie, T1, E.dynamic!.id, '"2"', { confirm: true })).statusCode,
+      ).toBe(401);
+      currentDynamic = await rotateAdminSession(beforeRevoke);
+      expect(
+        (await postIssue(currentDynamic.cookie, T1, E.dynamic!.id, '"2"', { confirm: true })).statusCode,
+      ).toBe(403);
     } finally {
       await changeScopeGrant(test.database, A.dynamic!.id, 'developer_employee_password.update', true);
+      const stale = currentDynamic;
+      A.dynamic = await rotateAdminSession(stale);
+      expect(
+        (await postIssue(stale.cookie, T1, E.dynamic!.id, '"2"', { confirm: true })).statusCode,
+      ).toBe(401);
     }
     expect(await employeeRow(E.dynamic!.id)).toMatchObject({ version: 2 });
     expect(await passwordRow(E.dynamic!.id)).toEqual(afterIssue);

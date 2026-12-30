@@ -6,6 +6,10 @@ import { buildApp } from '../../app.js';
 import { createTestDatabase, type TestDatabase } from '../../testing/pglite.js';
 import { loadConfig, testConfig, type AppConfig } from '../config.js';
 import { DEMO_IDS, seed } from '../db/seed.js';
+import {
+  createMfaTestKeyRing,
+  insertVerifiedAdminSessionFixture,
+} from '../../modules/developer/mfa-test-helpers.js';
 import { assertCookieRequestSameOrigin } from './plugin.js';
 import { createSession, hashSessionToken } from './session-store.js';
 
@@ -326,10 +330,10 @@ describe('开发者私有 Origin 与员工 Origin 隔离（#659 第二阶段）'
 
   async function adminCookie(): Promise<string> {
     const token = randomBytes(32).toString('hex');
-    await test.database.query(
-      "INSERT INTO admin_session(id,account_id,token_hash,expires_at) VALUES ($1,$2,$3,now()+interval '1 day')",
-      [randomUUID(), adminId, hashSessionToken(token)],
-    );
+    await insertVerifiedAdminSessionFixture(test.database, {
+      accountId: adminId,
+      tokenHash: hashSessionToken(token),
+    });
     return 'qingdan_admin_session=' + token;
   }
 
@@ -355,6 +359,9 @@ describe('开发者私有 Origin 与员工 Origin 隔离（#659 第二阶段）'
         nodeEnv: 'production',
         publicBaseUrl: EMPLOYEE_ORIGIN,
         developerBaseUrl: PRIVATE_ORIGIN,
+        developerMfaKeyRing: createMfaTestKeyRing(),
+        developerMfaKeyFile: 'synthetic-plugin-test-key',
+        developerMfaKeyStatus: 'ready',
       }),
       database: test.database,
     });
@@ -435,6 +442,9 @@ describe('开发者私有 Origin 与员工 Origin 隔离（#659 第二阶段）'
         nodeEnv: 'production',
         publicBaseUrl: EMPLOYEE_ORIGIN,
         developerBaseUrl: '',
+        developerMfaKeyRing: createMfaTestKeyRing(),
+        developerMfaKeyFile: 'synthetic-plugin-test-key',
+        developerMfaKeyStatus: 'ready',
       }),
       database: test.database,
     });

@@ -118,9 +118,32 @@ export function assertCookieRequestSameOrigin(input: SameOriginInput): void {
   }
 }
 
+export type AdminSessionResolveConfig = Pick<
+  AppConfig,
+  | 'nodeEnv'
+  | 'publicBaseUrl'
+  | 'developerBaseUrl'
+  | 'developerMfaKeyRing'
+  | 'developerMfaKeyFile'
+  | 'developerMfaKeyStatus'
+>;
+
 export interface AuthPluginOptions {
-  readonly config: Pick<AppConfig, 'sessionTtlDays' | 'publicBaseUrl' | 'developerBaseUrl' | 'nodeEnv'>;
-  readonly resolveAdminSession: (database: Database, request: FastifyRequest) => Promise<AdminSessionIdentity>;
+  readonly config: Pick<
+    AppConfig,
+    | 'sessionTtlDays'
+    | 'publicBaseUrl'
+    | 'developerBaseUrl'
+    | 'nodeEnv'
+    | 'developerMfaKeyRing'
+    | 'developerMfaKeyFile'
+    | 'developerMfaKeyStatus'
+  >;
+  readonly resolveAdminSession: (
+    database: Database,
+    request: FastifyRequest,
+    config: AdminSessionResolveConfig,
+  ) => Promise<AdminSessionIdentity>;
 }
 
 export interface AdminSessionIdentity {
@@ -150,7 +173,11 @@ export function registerAuthPlugin(app: FastifyInstance, options: AuthPluginOpti
       if (request.headers.authorization !== undefined) throw new AppError('UNAUTHENTICATED');
       if (!policy.publicAccess) {
         if (!app.database) throw new AppError('NOT_IMPLEMENTED', '开发者认证数据库未配置');
-        request.adminSession = await options.resolveAdminSession(app.database, request);
+        request.adminSession = await options.resolveAdminSession(
+          app.database,
+          request,
+          options.config,
+        );
         request.actorType = 'platform';
       }
       // 登录建立 Cookie，自身也必须防跨站登录。

@@ -79,7 +79,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   registerRequestId(app, options.requestIdFactory ? { factory: options.requestIdFactory } : {});
   registerAuditContext(app);
-  registerAuthPlugin(app, { config, resolveAdminSession });
+  registerAuthPlugin(app, {
+    config,
+    resolveAdminSession: (database, request, authConfig) =>
+      resolveAdminSession(database, request, authConfig),
+  });
   registerSecurityHeaders(app);
   registerErrorHandling(app);
   const smsSender: SmsSender =

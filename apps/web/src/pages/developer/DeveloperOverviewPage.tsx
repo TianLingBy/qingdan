@@ -1,5 +1,6 @@
 import type { DeveloperOverview } from '@qingdan/contracts';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { adminAccountKeys } from '../../api/admin-accounts';
 import { createDeveloperAuthApi } from '../../api/developer-auth';
@@ -86,6 +87,7 @@ function loginProblem(error: unknown): { title: string; desc: string; kind: 'log
 }
 
 export function DeveloperOverviewPage() {
+  const queryClient = useQueryClient();
   const authApi = createDeveloperAuthApi();
   const {
     status: logoutStatus,
@@ -104,9 +106,10 @@ export function DeveloperOverviewPage() {
   });
   const identity = meQuery.isSuccess ? meQuery.data : null;
   const canRead = identity !== null && canReadDeveloperOverview(identity.scopes);
+  const overviewKey = ['developer-ops', 'overview', identity?.id ?? 'none'] as const;
 
   const overviewQuery = useQuery({
-    queryKey: ['developer-ops', 'overview', identity?.id ?? 'none'],
+    queryKey: overviewKey,
     queryFn: () => developerOpsApi.getOverview(),
     enabled: canRead && logoutStatus === 'idle',
     retry: false,
@@ -114,9 +117,41 @@ export function DeveloperOverviewPage() {
     gcTime: 0,
   });
   const overview = overviewQuery.isSuccess && !overviewQuery.isError ? overviewQuery.data : null;
+  const [manualPending, setManualPending] = useState(false);
+  const [manualError, setManualError] = useState<unknown>(null);
+  const manualSeqRef = useRef(0);
+
+  useEffect(() => {
+    manualSeqRef.current += 1;
+    setManualPending(false);
+    setManualError(null);
+    return () => {
+      manualSeqRef.current += 1;
+    };
+  }, [identity?.id]);
+
+  /** 只有显式点击刷新/重试才由前台发送 manual 标记；初始加载与自动重取绝不带。 */
+  const refreshOverview = async () => {
+    if (manualPending) return;
+    const seq = ++manualSeqRef.current;
+    setManualPending(true);
+    try {
+      const data = await developerOpsApi.getOverview({ interaction: 'manual' });
+      if (seq !== manualSeqRef.current) return;
+      setManualError(null);
+      queryClient.setQueryData(overviewKey, data);
+    } catch (error) {
+      if (seq !== manualSeqRef.current) return;
+      setManualError(error);
+    } finally {
+      if (seq === manualSeqRef.current) setManualPending(false);
+    }
+  };
 
   const meProblem = meQuery.isError ? loginProblem(meQuery.error) : null;
-  const overviewProblem = overviewQuery.isError ? loginProblem(overviewQuery.error) : null;
+  const overviewError = manualError ?? (overviewQuery.isError ? overviewQuery.error : null);
+  const overviewProblem = overviewError !== null ? loginProblem(overviewError) : null;
+  const overviewFetching = overviewQuery.isFetching || manualPending;
 
   const toLogin = () => {
     if (typeof window !== 'undefined') window.location.assign('/developer/login');
@@ -145,11 +180,11 @@ export function DeveloperOverviewPage() {
         canRead
           ? [
               {
-                label: overviewQuery.isFetching ? '刷新中…' : '刷新',
+                label: overviewFetching ? '刷新中…' : '刷新',
                 icon: 'refresh',
                 variant: 'sm',
-                disabled: overviewQuery.isFetching,
-                onClick: () => void overviewQuery.refetch(),
+                disabled: overviewFetching,
+                onClick: () => void refreshOverview(),
               },
             ]
           : []
@@ -197,12 +232,12 @@ export function DeveloperOverviewPage() {
             <Card dataState="loading">
               <LoadingState rows={6} />
             </Card>
-          ) : overviewQuery.isError ? (
+          ) : overviewError !== null ? (
             <Card>
               <ErrorState
                 title={overviewProblem?.title ?? '工作台加载失败'}
                 desc={overviewProblem?.desc ?? '请稍后重试；不会把旧数据或缺失摘要当成健康状态。'}
-                onRetry={overviewProblem?.kind === 'login' ? undefined : () => void overviewQuery.refetch()}
+                onRetry={overviewProblem?.kind === 'login' ? undefined : () => void refreshOverview()}
               />
               {overviewProblem?.kind === 'login' && (
                 <div className="dev-ops__callout">
@@ -217,7 +252,7 @@ export function DeveloperOverviewPage() {
               <ErrorState
                 title="工作台数据不可用"
                 desc="没有可展示的真实统计数据，请重试。"
-                onRetry={() => void overviewQuery.refetch()}
+                onRetry={() => void refreshOverview()}
               />
             </Card>
           )}

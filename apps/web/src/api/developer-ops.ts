@@ -13,6 +13,10 @@ import type {
   DeveloperOverview,
 } from '@qingdan/contracts';
 import { ApiClient, ApiError, apiClient } from './client';
+import {
+  developerInteractionHeaders,
+  type DeveloperInteractionOptions,
+} from './developer-interaction';
 
 /**
  * #659 第五阶段 A：开发者运维 API 接线（仅客户端，不包含页面/路由）。
@@ -40,8 +44,14 @@ import { ApiClient, ApiError, apiClient } from './client';
  * URL 或幂等键；客户端也不自动重试。
  */
 
-export interface DeveloperOpsRequestOptions {
+export interface DeveloperOpsRequestOptions extends DeveloperInteractionOptions {
   readonly signal?: AbortSignal;
+  /**
+   * #659 6A：敏感写本次确认的 6 位动态码（当前仅权限修改与签发权开关使用）。
+   * 仅进本次请求头的 X-Developer-TOTP + X-Developer-Interaction: manual，
+   * 不写入 body、URL、query cache 或持久化；读取与其他写方法忽略。
+   */
+  readonly totp?: string;
 }
 
 function strongETag(version: number): Record<string, string> {
@@ -49,12 +59,32 @@ function strongETag(version: number): Record<string, string> {
 }
 
 function readOptions(options?: DeveloperOpsRequestOptions) {
-  return options?.signal ? { signal: options.signal } : {};
+  const headers = developerInteractionHeaders(options?.interaction);
+  return {
+    ...(Object.keys(headers).length > 0 ? { headers } : {}),
+    ...(options?.signal ? { signal: options.signal } : {}),
+  };
 }
 
-function mutationOptions(version: number, options?: DeveloperOpsRequestOptions) {
+function stepUpHeaders(totp: string | undefined): Record<string, string> | undefined {
+  if (totp === undefined) return undefined;
   return {
-    headers: strongETag(version),
+    'X-Developer-TOTP': totp,
+    ...developerInteractionHeaders('manual'),
+  };
+}
+
+function mutationOptions(
+  version: number,
+  options?: DeveloperOpsRequestOptions,
+  withStepUp = false,
+) {
+  return {
+    headers: {
+      ...strongETag(version),
+      ...(withStepUp ? (stepUpHeaders(options?.totp) ?? {}) : {}),
+      ...developerInteractionHeaders(options?.interaction),
+    },
     ...(options?.signal ? { signal: options.signal } : {}),
   };
 }
@@ -156,7 +186,7 @@ export function createDeveloperOpsApi(client: ApiClient = apiClient) {
       return client.patch<DeveloperAccountPermissions>(
         `/admin-accounts/${encodeURIComponent(accountId)}/permissions`,
         { permissions: [...input.permissions] },
-        mutationOptions(version, options),
+        mutationOptions(version, options, true),
       );
     },
 
@@ -176,7 +206,7 @@ export function createDeveloperOpsApi(client: ApiClient = apiClient) {
       return client.patch<DeveloperAccountPermissions>(
         `/admin-accounts/${encodeURIComponent(accountId)}/employee-password-grant`,
         { granted: input.granted },
-        mutationOptions(version, options),
+        mutationOptions(version, options, true),
       );
     },
 
@@ -200,7 +230,7 @@ export function createDeveloperOpsApi(client: ApiClient = apiClient) {
       return client.post<DeveloperEmployeePasswordIssued>(
         `/developer/customers/${encodeURIComponent(tenantId)}/employees/${encodeURIComponent(employeeId)}/temporary-password`,
         { confirm: true },
-        mutationOptions(version, options),
+        mutationOptions(version, options, true),
       );
     },
   };

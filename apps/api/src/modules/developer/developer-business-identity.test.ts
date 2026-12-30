@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { AdminIdentitySchema, DeveloperPasswordLoginOutputSchema } from '@qingdan/contracts';
+import { AdminIdentitySchema, DeveloperMfaVerifiedIdentitySchema } from '@qingdan/contracts';
 import { buildApp } from '../../app.js';
 import { hashSessionToken } from '../../platform/auth/session-store.js';
 import { testConfig } from '../../platform/config.js';
@@ -9,6 +9,15 @@ import type { Database } from '../../platform/db/client.js';
 import { createTestDatabase, type TestDatabase } from '../../testing/pglite.js';
 import { hashLoginCode } from '../platform/usecases/send-code.js';
 import { resetDeveloperPassword } from './developer-password-ops.js';
+import {
+  ADMIN_SESSION_COOKIE_NAME,
+  completeDeveloperBoundLogin,
+  completeDeveloperPasswordEnrollment,
+  cookiePairOf,
+  createMfaTestKeyRing,
+  ensureSyntheticVerifiedMfaState,
+  insertVerifiedAdminSessionFixture,
+} from './mfa-test-helpers.js';
 
 /**
  * #659 第五阶段 B 二次退回：D111 业务只读身份投影。
@@ -26,10 +35,14 @@ const ORIGIN = 'https://developer-identity.example';
 const TEMP_PASSWORD = '合成临时密码-Identity-9';
 const FINAL_PASSWORD = '合成正式密码-Identity-10';
 const OTP_CODE = '246810';
+const MFA_RING = createMfaTestKeyRing();
 const CONFIG = testConfig({
-  nodeEnv: 'production',
+  nodeEnv: 'test',
   publicBaseUrl: ORIGIN,
   developerPasswordLoginEnabled: true,
+  developerMfaKeyRing: MFA_RING,
+  developerMfaKeyFile: 'synthetic-test-key-file',
+  developerMfaKeyStatus: 'ready',
 });
 
 const BASE_SCOPES = [
@@ -64,7 +77,7 @@ describe('D111 业务只读身份投影', () => {
   const otherId = randomUUID();
   const primarySessionId = randomUUID();
   const otherSessionId = randomUUID();
-  const primaryToken = randomBytes(32).toString('hex');
+  let primaryToken = randomBytes(32).toString('hex');
   const otherToken = randomBytes(32).toString('hex');
   const primaryPhone = '13900000711';
   const otherPhone = '13900000712';
@@ -130,22 +143,6 @@ describe('D111 业务只读身份投影', () => {
     );
   }
 
-  const postPasswordLogin = (phone: string, password: string) =>
-    app.inject({
-      method: 'POST',
-      url: '/api/v1/developer/auth/password/login',
-      headers: { origin: ORIGIN },
-      payload: { phone, password },
-    });
-
-  const postPasswordChange = (phone: string, currentPassword: string, newPassword: string) =>
-    app.inject({
-      method: 'POST',
-      url: '/api/v1/developer/auth/password/change',
-      headers: { origin: ORIGIN },
-      payload: { phone, currentPassword, newPassword },
-    });
-
   async function parseMe(token: string) {
     const response = await getMe(token);
     expect(response.statusCode, response.body).toBe(200);
@@ -193,16 +190,16 @@ describe('D111 业务只读身份投影', () => {
         [id, name, phone],
       );
     }
-    await db.query(
-      `INSERT INTO admin_session (id, account_id, token_hash, expires_at)
-       VALUES ($1, $2, $3, now() + interval '1 day')`,
-      [primarySessionId, primaryId, hashSessionToken(primaryToken)],
-    );
-    await db.query(
-      `INSERT INTO admin_session (id, account_id, token_hash, expires_at)
-       VALUES ($1, $2, $3, now() + interval '1 day')`,
-      [otherSessionId, otherId, hashSessionToken(otherToken)],
-    );
+    await insertVerifiedAdminSessionFixture(db, {
+      accountId: primaryId,
+      tokenHash: hashSessionToken(primaryToken),
+      sessionId: primarySessionId,
+    });
+    await insertVerifiedAdminSessionFixture(db, {
+      accountId: otherId,
+      tokenHash: hashSessionToken(otherToken),
+      sessionId: otherSessionId,
+    });
 
     app = buildApp({
       config: CONFIG,
@@ -225,9 +222,19 @@ describe('D111 业务只读身份投影', () => {
     await db.query("UPDATE admin_account SET status = 'active' WHERE id = ANY($1::uuid[])", [
       [primaryId, otherId],
     ]);
+    await ensureSyntheticVerifiedMfaState(db, primaryId);
+    await ensureSyntheticVerifiedMfaState(db, otherId);
     await db.query(
-      `UPDATE admin_session SET revoked_at = NULL, expires_at = now() + interval '1 day'
-        WHERE id = ANY($1::uuid[])`,
+      `UPDATE admin_session s
+          SET revoked_at = NULL,
+              expires_at = now() + interval '1 day',
+              mfa_verified_at = now(),
+              last_activity_at = now(),
+              mfa_credential_version = (
+                SELECT credential_version FROM admin_mfa_state st
+                 WHERE st.admin_account_id = s.account_id
+              )
+        WHERE s.id = ANY($1::uuid[])`,
       [[primarySessionId, otherSessionId]],
     );
   });
@@ -273,24 +280,47 @@ describe('D111 业务只读身份投影', () => {
       (tenants.json() as { items: Array<{ id: string }> }).items.map((item) => item.id),
     ).toEqual([tenantA]);
 
-    // OTP 登录成功：与自己签发的会话 /me 完全一致。
+    // OTP 登录成功（仅非生产未配置 MFA 的既有兼容路径）：与自己签发的会话 /me 完全一致。
     await insertOtpCode(primaryPhone);
-    const otp = await app.inject({
-      method: 'POST',
-      url: '/api/v1/developer/auth/login',
-      headers: { origin: ORIGIN },
-      payload: { phone: primaryPhone, code: OTP_CODE },
+    const legacyApp = buildApp({
+      config: testConfig({
+        nodeEnv: 'test',
+        publicBaseUrl: ORIGIN,
+        developerPasswordLoginEnabled: true,
+      }),
+      database: db,
+      tenantWriteDatabase: db,
+      logger: false,
     });
-    expect(otp.statusCode, otp.body).toBe(200);
-    const otpIdentity = AdminIdentitySchema.parse(otp.json());
-    expect(otpIdentity.id).toBe(primaryId);
-    expect(otpIdentity.scopes).toEqual(me.scopes);
-    expect(Object.keys(otpIdentity).sort()).toEqual(['id', 'name', 'scopes']);
-    const otpToken = cookieOf(otp);
-    expect(otpToken).toMatch(/^qingdan_admin_session=[0-9a-f]{64}$/);
-    expect((await parseMe(otpToken.split('=')[1]!)).scopes).toEqual(me.scopes);
+    await legacyApp.ready();
+    try {
+      const otp = await legacyApp.inject({
+        method: 'POST',
+        url: '/api/v1/developer/auth/login',
+        headers: { origin: ORIGIN },
+        payload: { phone: primaryPhone, code: OTP_CODE },
+      });
+      expect(otp.statusCode, otp.body).toBe(200);
+      const otpIdentity = AdminIdentitySchema.parse(otp.json());
+      expect(otpIdentity.id).toBe(primaryId);
+      expect(otpIdentity.scopes).toEqual(me.scopes);
+      expect(Object.keys(otpIdentity).sort()).toEqual(['id', 'name', 'scopes']);
+      const otpToken = cookieOf(otp);
+      expect(otpToken).toMatch(/^qingdan_admin_session=[0-9a-f]{64}$/);
+      const otpMe = await legacyApp.inject({
+        url: '/api/v1/developer/auth/me',
+        headers: { cookie: otpToken },
+      });
+      expect(otpMe.statusCode, otpMe.body).toBe(200);
+      expect(AdminIdentitySchema.parse(otpMe.json()).scopes).toEqual(me.scopes);
+    } finally {
+      await legacyApp.close();
+    }
 
-    // 临时密码首登只要求改密：未签会话，不返回身份。
+    // 临时密码首登只要求改密：只发挑战 Cookie，不签会话，不返回身份。
+    // 清空手工夹具绑定的 MFA 状态，走真实受控初始化首次绑定流程。
+    await db.query('DELETE FROM admin_mfa_initialization WHERE admin_account_id = $1', [primaryId]);
+    await db.query('DELETE FROM admin_mfa_state WHERE admin_account_id = $1', [primaryId]);
     await resetDeveloperPassword(db, {
       adminAccountId: primaryId,
       password: TEMP_PASSWORD,
@@ -301,52 +331,91 @@ describe('D111 业务只读身份投影', () => {
         primaryId,
       ])
     ).rows[0]!.n;
-    const mustChange = await postPasswordLogin(primaryPhone, TEMP_PASSWORD);
-    expect(mustChange.statusCode, mustChange.body).toBe(200);
-    expect(mustChange.json()).toEqual({ status: 'password_change_required' });
-    expect(mustChange.headers['set-cookie']).toBeUndefined();
+    const enrollment = await completeDeveloperPasswordEnrollment({
+      app,
+      origin: ORIGIN,
+      phone: primaryPhone,
+      tempPassword: TEMP_PASSWORD,
+      finalPassword: FINAL_PASSWORD,
+    });
+    expect(enrollment.loginResponse.statusCode, enrollment.loginResponse.body).toBe(200);
+    expect(enrollment.loginResponse.json()).toEqual({ status: 'password_change_required' });
+    expect(
+      cookiePairOf(enrollment.loginResponse, ADMIN_SESSION_COOKIE_NAME),
+    ).toBe('');
+    expect(enrollment.changeResponse.statusCode, enrollment.changeResponse.body).toBe(200);
+    expect(enrollment.changeResponse.json()).toEqual({ status: 'enrollment_required' });
+    expect(
+      cookiePairOf(enrollment.changeResponse, ADMIN_SESSION_COOKIE_NAME),
+    ).toBe('');
+    expect(enrollment.identity.status).toBe('ok');
+    expect(enrollment.identity.id).toBe(primaryId);
+    expect(enrollment.identity.scopes).toEqual(me.scopes);
+    expect(Object.keys(enrollment.identity).sort()).toEqual(['id', 'name', 'scopes', 'status']);
+    expect(enrollment.sessionCookiePair).toMatch(/^qingdan_admin_session=[0-9a-f]{64}$/);
+    const changedToken = enrollment.jar.get(ADMIN_SESSION_COOKIE_NAME)!;
+    expect((await parseMe(changedToken)).scopes).toEqual(me.scopes);
     expect(
       (
         await db.query<{ n: number }>('SELECT count(*)::int AS n FROM admin_session WHERE account_id = $1', [
           primaryId,
         ])
       ).rows[0]!.n,
-    ).toBe(sessionsBefore);
+    ).toBe(sessionsBefore + 1);
 
-    // 强改签会话成功：返回身份与 /me 一致；旧会话均已撤销。
-    const changed = await postPasswordChange(primaryPhone, TEMP_PASSWORD, FINAL_PASSWORD);
-    expect(changed.statusCode, changed.body).toBe(200);
-    const changedIdentity = AdminIdentitySchema.parse(changed.json());
-    expect(changedIdentity.scopes).toEqual(me.scopes);
-    const changedCookie = cookieOf(changed);
-    expect(changedCookie).toMatch(/^qingdan_admin_session=[0-9a-f]{64}$/);
-    const changedToken = changedCookie.split('=')[1]!;
-    expect((await parseMe(changedToken)).scopes).toEqual(me.scopes);
-
-    // 密码登录签会话成功：同样返回一致的 D111 投影。
-    const login = await postPasswordLogin(primaryPhone, FINAL_PASSWORD);
-    expect(login.statusCode, login.body).toBe(200);
-    const loginBody = DeveloperPasswordLoginOutputSchema.parse(login.json());
-    expect(loginBody.status).toBe('ok');
-    if (loginBody.status === 'ok') {
-      expect(loginBody.id).toBe(primaryId);
-      expect(loginBody.scopes).toEqual(me.scopes);
-      expect(Object.keys(loginBody).sort()).toEqual(['id', 'name', 'scopes', 'status']);
-    }
-    const loginCookie = cookieOf(login);
-    expect((await parseMe(loginCookie.split('=')[1]!)).scopes).toEqual(me.scopes);
+    // 密码登录后必须经原验证器动态码验证才签会话：结算响应与 /me 口径一致。
+    const boundLogin = await completeDeveloperBoundLogin({
+      app,
+      origin: ORIGIN,
+      db,
+      accountId: primaryId,
+      phone: primaryPhone,
+      password: FINAL_PASSWORD,
+      secret: enrollment.secret,
+    });
+    expect(boundLogin.loginResponse.statusCode, boundLogin.loginResponse.body).toBe(200);
+    expect(boundLogin.loginResponse.json()).toEqual({ status: 'totp_required' });
+    expect(
+      cookiePairOf(boundLogin.loginResponse, ADMIN_SESSION_COOKIE_NAME),
+    ).toBe('');
+    const verifiedIdentity = DeveloperMfaVerifiedIdentitySchema.parse(
+      boundLogin.verifyResponse.json(),
+    );
+    expect(verifiedIdentity.status).toBe('ok');
+    expect(verifiedIdentity.id).toBe(primaryId);
+    expect(verifiedIdentity.scopes).toEqual(me.scopes);
+    expect(Object.keys(verifiedIdentity).sort()).toEqual(['id', 'name', 'scopes', 'status']);
+    const boundToken = boundLogin.jar.get(ADMIN_SESSION_COOKIE_NAME)!;
+    expect((await parseMe(boundToken)).scopes).toEqual(me.scopes);
 
     // 未签会话 / 失败登录不返回身份：匿名与错误验证码都是 401 且无身份字段。
     const anonymous = await app.inject({ method: 'GET', url: '/api/v1/developer/auth/me' });
     expect(anonymous.statusCode).toBe(401);
     expect(anonymous.json()).not.toHaveProperty('id');
     expect(anonymous.json()).not.toHaveProperty('scopes');
-    const badOtp = await app.inject({
-      method: 'POST',
-      url: '/api/v1/developer/auth/login',
-      headers: { origin: ORIGIN },
-      payload: { phone: primaryPhone, code: '000000' },
+    const legacyBadApp = buildApp({
+      config: testConfig({
+        nodeEnv: 'test',
+        publicBaseUrl: ORIGIN,
+        developerPasswordLoginEnabled: true,
+      }),
+      database: db,
+      tenantWriteDatabase: db,
+      logger: false,
     });
+    await legacyBadApp.ready();
+    let badOtp;
+    try {
+      badOtp = await legacyBadApp.inject({
+        method: 'POST',
+        url: '/api/v1/developer/auth/login',
+        headers: { origin: ORIGIN },
+        payload: { phone: primaryPhone, code: '000000' },
+      });
+    } finally {
+      await legacyBadApp.close();
+    }
+    if (!badOtp) throw new Error('bad OTP request missing');
     expect(badOtp.statusCode).toBe(401);
     expect(badOtp.headers['set-cookie']).toBeUndefined();
     expect(badOtp.json()).not.toHaveProperty('id');
@@ -409,11 +478,29 @@ describe('D111 业务只读身份投影', () => {
     await db.query("UPDATE tenant SET status = '启用' WHERE id = $1", [tenantA]);
     expect((await parseMe(primaryToken)).scopes).toEqual(setScopes(BUSINESS_SCOPES));
 
-    // 停用账号：会话不可用（401）且函数 false；恢复后同一有效会话重新投影。
+    // 停用账号：会话不可用（401）且函数 false；恢复后旧会话不复活，新会话重新投影。
     await db.query("UPDATE admin_account SET status = 'disabled' WHERE id = $1", [primaryId]);
     expect((await getMe(primaryToken)).statusCode).toBe(401);
     expect(await directBusinessIdentity(primaryId, primarySessionId)).toBe(false);
     await db.query("UPDATE admin_account SET status = 'active' WHERE id = $1", [primaryId]);
+    expect((await getMe(primaryToken)).statusCode).toBe(401);
+    expect(await directBusinessIdentity(primaryId, primarySessionId)).toBe(false);
+    const freshToken = randomBytes(32).toString('hex');
+    await db.query(
+      `UPDATE admin_session s
+          SET token_hash = $2,
+              revoked_at = NULL,
+              expires_at = now() + interval '1 day',
+              mfa_verified_at = now(),
+              last_activity_at = now(),
+              mfa_credential_version = (
+                SELECT credential_version FROM admin_mfa_state st
+                 WHERE st.admin_account_id = s.account_id
+              )
+        WHERE s.id = $1`,
+      [primarySessionId, hashSessionToken(freshToken)],
+    );
+    primaryToken = freshToken;
     expect((await parseMe(primaryToken)).scopes).toEqual(setScopes(BUSINESS_SCOPES));
 
     // 撤销会话：401 且函数 false。
@@ -447,6 +534,17 @@ describe('D111 业务只读身份投影', () => {
 
     // 预期在应用角色下再签一份 OTP 会话：先以 owner 写入合成验证码。
     await insertOtpCode(primaryPhone);
+    const legacyApp = buildApp({
+      config: testConfig({
+        nodeEnv: 'test',
+        publicBaseUrl: ORIGIN,
+        developerPasswordLoginEnabled: true,
+      }),
+      database: db,
+      tenantWriteDatabase: db,
+      logger: false,
+    });
+    await legacyApp.ready();
 
     await db.query('SET ROLE qingdan_app');
     try {
@@ -503,7 +601,7 @@ describe('D111 业务只读身份投影', () => {
       // HTTP /me 在应用角色下也拿到一致的投影；OTP 登录签会话同样投影。
       const me = await parseMe(primaryToken);
       expect(me.scopes).toEqual(setScopes(BUSINESS_SCOPES));
-      const otp = await app.inject({
+      const otp = await legacyApp.inject({
         method: 'POST',
         url: '/api/v1/developer/auth/login',
         headers: { origin: ORIGIN },
@@ -515,6 +613,7 @@ describe('D111 业务只读身份投影', () => {
     } finally {
       await db.query('RESET ROLE');
     }
+    await legacyApp.close();
 
     await db.query('SET ROLE qingdan_tenant_writer');
     try {

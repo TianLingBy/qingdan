@@ -7,6 +7,13 @@ import { hashSessionToken } from '../../platform/auth/session-store.js';
 import { testConfig } from '../../platform/config.js';
 import { createTestDatabase, type TestDatabase } from '../../testing/pglite.js';
 import { changeScopeGrant } from './accounts-ops.js';
+import { resetDeveloperPassword } from './developer-password-ops.js';
+import { resetDeveloperMfaAndPassword } from './developer-mfa-reset-ops.js';
+import {
+  completeDeveloperPasswordEnrollment,
+  createMfaTestKeyRing,
+  totpCode,
+} from './mfa-test-helpers.js';
 
 /**
  * #659 第四阶段：平台运维审计列表（只读、脱敏、固定投影函数、低权限 SET ROLE）。
@@ -19,6 +26,9 @@ import { changeScopeGrant } from './accounts-ops.js';
 const ORIGIN = 'https://qingdan.example';
 const T1 = randomUUID();
 const AUDIT_SESSION = randomUUID();
+const TEMP_PASSWORD = '合成 MFA 审计初始密码9';
+const FINAL_PASSWORD = '合成 MFA 审计正式密码10';
+const RESET_PASSWORD = '合成人工重置密码9';
 
 let test: TestDatabase;
 let app: FastifyInstance;
@@ -71,6 +81,16 @@ async function insertAdmin(input: {
     [sessionId, id, hashSessionToken(token)],
   );
   return { id, phone, token, sessionId, cookie: 'qingdan_admin_session=' + token };
+}
+
+async function freshAdminSession(ref: AdminRef): Promise<AdminRef> {
+  const token = randomBytes(32).toString('hex');
+  const sessionId = randomUUID();
+  await test.database.query(
+    "INSERT INTO admin_session(id,account_id,token_hash,expires_at) VALUES ($1,$2,$3,now()+interval '1 day')",
+    [sessionId, ref.id, hashSessionToken(token)],
+  );
+  return { ...ref, token, sessionId, cookie: 'qingdan_admin_session=' + token };
 }
 
 async function insertAudit(input: {
@@ -482,13 +502,258 @@ describe('平台运维审计列表：白名单投影、脱敏与访问审计', (
       expect(res.statusCode).toBe(401);
     }
 
-    expect((await auditRequest(A.dynamic!.cookie)).statusCode).toBe(403);
+    const initialDynamic = A.dynamic!;
+    expect((await auditRequest(initialDynamic.cookie)).statusCode).toBe(403);
     await changeScopeGrant(test.database, A.dynamic!.id, 'developer_audit.read', true);
+    // 授权变化撤销旧会话且不复活；用最终权限下的新会话验证 200。
+    expect((await auditRequest(initialDynamic.cookie)).statusCode).toBe(401);
+    A.dynamic = await freshAdminSession(initialDynamic);
     const granted = await auditRequest(A.dynamic!.cookie);
     expect(granted.statusCode, granted.body).toBe(200);
     assertNoSensitiveAuditData(granted.body);
+    const grantedSession = A.dynamic!;
     await changeScopeGrant(test.database, A.dynamic!.id, 'developer_audit.read', false);
+    expect((await auditRequest(grantedSession.cookie)).statusCode).toBe(401);
+    A.dynamic = await freshAdminSession(grantedSession);
     expect((await auditRequest(A.dynamic!.cookie)).statusCode).toBe(403);
+    expect((await auditRequest(initialDynamic.cookie)).statusCode).toBe(401);
+  });
+
+  it('MFA 认证动作与人工重置接入脱敏读取闭环：真实成功/失败审计与全部新增动作可读且不泄露', async () => {
+    const mfaRing = createMfaTestKeyRing();
+    const mfaApp = buildApp({
+      config: testConfig({
+        publicBaseUrl: ORIGIN,
+        developerPasswordLoginEnabled: true,
+        developerMfaKeyRing: mfaRing,
+        developerMfaKeyFile: 'synthetic-audit-key',
+        developerMfaKeyStatus: 'ready',
+      }),
+      database: test.database,
+    });
+    await mfaApp.ready();
+    const mfaSensitive = {
+      phone: '13900009999',
+      password: 'mfa-raw-password-marker',
+      secret: 'MFA_SECRET_MARKER_RAW',
+      recoveryCode: 'MFA_RECOVERY_MARKER_RAW',
+      sessionId: randomUUID(),
+      code: '654321',
+    };
+    try {
+      // 真实 MFA 绑定/验证/确认成功审计，以及真实恢复码换批失败审计。
+      const mfaAccount = await insertAdmin({ name: '合成 MFA 审计操作' });
+      await resetDeveloperPassword(test.database, {
+        adminAccountId: mfaAccount.id,
+        password: TEMP_PASSWORD,
+        ttlMinutes: 30,
+      });
+      const flow = await completeDeveloperPasswordEnrollment({
+        app: mfaApp,
+        origin: ORIGIN,
+        phone: mfaAccount.phone,
+        tempPassword: TEMP_PASSWORD,
+        finalPassword: FINAL_PASSWORD,
+      });
+      const wrongRegenerateMarker = '错误人工重置密码-9';
+      const failedRegenerate = await mfaApp.inject({
+        method: 'POST',
+        url: '/api/v1/developer/auth/mfa/regenerate',
+        headers: { origin: ORIGIN, cookie: flow.cookieHeader },
+        payload: { password: wrongRegenerateMarker, code: totpCode(flow.secret) },
+      });
+      expect(failedRegenerate.statusCode, failedRegenerate.body).toBe(401);
+
+      // 真实人工重置 CLI 成功审计（platform:ops:* -> 运维 CLI）。
+      const resetTarget = await insertAdmin({ name: '合成人工重置目标' });
+      const resetResult = await resetDeveloperMfaAndPassword(test.database, {
+        adminAccountId: resetTarget.id,
+        password: RESET_PASSWORD,
+        ttlMinutes: 30,
+        confirm: 'RESET-MFA',
+      });
+      expect(resetResult.mfaReset).toBe(true);
+
+      // 合成 8 个 MFA 认证动作的成功/失败平台审计（含敏感原始 changes 与非法相邻动作）。
+      const mfaActions = [
+        ['api_integration.admin_auth.mfa_setup', 'admin_account'],
+        ['api_integration.admin_auth.mfa_verify', 'admin_session'],
+        ['api_integration.admin_auth.mfa_recover', 'admin_account'],
+        ['api_integration.admin_auth.mfa_ack', 'admin_session'],
+        ['api_integration.admin_auth.mfa_cancel', 'admin_account'],
+        ['api_integration.admin_auth.mfa_regenerate', 'admin_session'],
+        ['api_integration.admin_auth.logout_all', 'admin_session'],
+        ['api_integration.admin_auth.security_events', 'admin_account'],
+      ] as const;
+      for (const [index, [action, targetType]] of mfaActions.entries()) {
+        await insertAudit({
+          occurredAt: `2031-01-01T00:00:01.${String(index).padStart(3, '0')}Z`,
+          action,
+          result: 'success',
+          actorId: 'platform:' + FIXTURE.actorAdmin,
+          objectType: targetType,
+          changes: mfaSensitive,
+        });
+      }
+      await insertAudit({
+        occurredAt: '2031-01-01T00:00:01.008Z',
+        action: 'api_integration.admin_auth.mfa_verify',
+        result: 'fail',
+        actorId: 'platform:' + FIXTURE.actorAdmin,
+        objectType: 'admin_account',
+        changes: mfaSensitive,
+        errorCode: 'UNAUTHENTICATED',
+      });
+      await insertAudit({
+        occurredAt: '2031-01-01T00:00:01.009Z',
+        action: 'api_integration.admin_auth.mfa_unknown',
+        result: 'success',
+        actorId: 'platform:' + FIXTURE.actorAdmin,
+        objectType: 'admin_account',
+        changes: mfaSensitive,
+      });
+
+      const res = await auditRequest(A.reader!.cookie, '?limit=200');
+      expect(res.statusCode, res.body).toBe(200);
+      const items = (
+        res.json() as {
+          items: Array<{
+            occurredAt: string;
+            action: string;
+            result: string;
+            operator: { kind: string; displayName: string };
+            targetType: string;
+            summaryCode: string;
+          }>;
+        }
+      ).items;
+      for (const [action, targetType] of mfaActions) {
+        expect(
+          items.find(
+            (item) =>
+              item.occurredAt.startsWith('2031-01-01T00:00:01.') &&
+              item.action === action &&
+              item.result === 'success' &&
+              item.operator.displayName === '审计操作员甲',
+          ),
+          action,
+        ).toMatchObject({
+          action,
+          result: 'success',
+          operator: { kind: 'admin', displayName: '审计操作员甲' },
+          targetType,
+          summaryCode: 'auth_event',
+        });
+      }
+      expect(
+        items.find(
+          (item) =>
+            item.action === 'api_integration.admin_auth.mfa_verify' &&
+            item.result === 'fail' &&
+            item.occurredAt === '2031-01-01T00:00:01.008Z',
+        ),
+      ).toMatchObject({
+        action: 'api_integration.admin_auth.mfa_verify',
+        result: 'fail',
+        targetType: 'admin_account',
+        summaryCode: 'auth_event',
+      });
+      expect(items.some((item) => item.action === 'api_integration.admin_auth.mfa_unknown')).toBe(
+        false,
+      );
+
+      // 真实 HTTP 流程写入的新增动作审计可按脱敏规则读取。
+      expect(
+        items.find(
+          (item) =>
+            item.action === 'api_integration.admin_auth.mfa_setup' &&
+            item.operator.displayName === '合成 MFA 审计操作',
+        ),
+      ).toMatchObject({
+        result: 'success',
+        operator: { kind: 'admin', displayName: '合成 MFA 审计操作' },
+        targetType: 'admin_account',
+        summaryCode: 'auth_event',
+      });
+      expect(
+        items.find(
+          (item) =>
+            item.action === 'api_integration.admin_auth.mfa_verify' &&
+            item.operator.displayName === '合成 MFA 审计操作',
+        ),
+      ).toMatchObject({
+        result: 'success',
+        targetType: 'admin_account',
+        summaryCode: 'auth_event',
+      });
+      expect(
+        items.find(
+          (item) =>
+            item.action === 'api_integration.admin_auth.mfa_ack' &&
+            item.operator.displayName === '合成 MFA 审计操作',
+        ),
+      ).toMatchObject({
+        result: 'success',
+        targetType: 'admin_session',
+        summaryCode: 'auth_event',
+      });
+      expect(
+        items.find(
+          (item) =>
+            item.action === 'api_integration.admin_auth.mfa_regenerate' &&
+            item.result === 'fail' &&
+            item.operator.displayName === '合成 MFA 审计操作',
+        ),
+      ).toMatchObject({
+        result: 'fail',
+        operator: { kind: 'admin', displayName: '合成 MFA 审计操作' },
+        targetType: 'admin_account',
+        summaryCode: 'auth_event',
+      });
+      // 真实人工重置审计（运维 CLI）进入读取闭环并映射为有限摘要 mfa_reset。
+      expect(
+        items.find(
+          (item) =>
+            item.action === 'api_integration.admin_account.mfa_reset' &&
+            item.operator.kind === 'ops_cli',
+        ),
+      ).toMatchObject({
+        result: 'success',
+        operator: { kind: 'ops_cli', displayName: '运维 CLI' },
+        targetType: 'admin_account',
+        summaryCode: 'mfa_reset',
+      });
+
+      // 原始 changes / 账号信息 / 验证材料 / 会话 / 来源 / 目标 id 均不进入读取结果。
+      assertNoSensitiveAuditData(res.body);
+      for (const marker of [
+        mfaSensitive.phone,
+        mfaSensitive.password,
+        mfaSensitive.secret,
+        mfaSensitive.recoveryCode,
+        mfaSensitive.sessionId,
+        mfaSensitive.code,
+        mfaAccount.id,
+        mfaAccount.phone,
+        TEMP_PASSWORD,
+        FINAL_PASSWORD,
+        RESET_PASSWORD,
+        wrongRegenerateMarker,
+        flow.secret,
+        flow.recoveryCodes[0]!,
+        resetTarget.id,
+        '127.0.0.1',
+        'revokedSessions',
+        'credentialVersion',
+        'mustChange',
+        'mfaReset',
+        'ttlMinutes',
+      ]) {
+        expect(res.body, marker).not.toContain(marker);
+      }
+    } finally {
+      await mfaApp.close();
+    }
   });
 });
 

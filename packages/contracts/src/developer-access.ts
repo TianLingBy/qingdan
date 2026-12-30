@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { defineRoute, type RouteDef } from './registry.js';
+import { DEVELOPER_STEP_UP_REQUEST_HEADERS } from './http.js';
 
 /**
  * #659 第二阶段：运维授权独立域 developer_access 与预置子账号可委派权限。
@@ -97,7 +98,10 @@ export const DEVELOPER_ACCESS_ROUTES: readonly RouteDef[] = [
       '按完整权限集修改预置停用运维子账号的可委派权限（强 If-Match；逐项审计；不自动启用）',
     audit: { kind: 'write' },
     requiresIfMatch: true,
-    request: { body: DeveloperAccountPermissionsUpdateInputSchema },
+    request: {
+      body: DeveloperAccountPermissionsUpdateInputSchema,
+      headers: DEVELOPER_STEP_UP_REQUEST_HEADERS,
+    },
     response: {
       status: 200,
       schema: DeveloperAccountPermissionsSchema,

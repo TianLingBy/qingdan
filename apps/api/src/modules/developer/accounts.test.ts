@@ -60,10 +60,14 @@ it('首次开通不能重复；成功名册写原子记录平台审计；只读�
 
 it('独立授予；强版本检查；停用及再启用均不能复活旧会话', async () => {
   const db = test.database;
-  const reader = await accountSession(
-    (await createAdminAccount(db, actor, { name: '待授权', phone: '13900000409' })).id,
-  );
-  await changeAdminGrant(db, reader.accountId, 'create', true);
+  const readerAccount = await createAdminAccount(db, actor, { name: '待授权', phone: '13900000409' });
+  const preGrantReader = await accountSession(readerAccount.id);
+  await changeAdminGrant(db, readerAccount.id, 'create', true);
+  // 权限变化撤销旧会话且不可复活；最终授权配置后再建立新会话。
+  await expect(listAdminAccounts(db, preGrantReader, {})).rejects.toMatchObject({
+    code: 'UNAUTHENTICATED',
+  });
+  const reader = await accountSession(readerAccount.id);
   const created = await createAdminAccount(db, reader, { name: '新人', phone: '13900000405' });
   await expect(setAdminAccountStatus(db, reader, created.id, 'disabled', 1)).rejects.toMatchObject({
     code: 'FORBIDDEN',
@@ -82,6 +86,14 @@ it('独立授予；强版本检查；停用及再启用均不能复活旧会话'
   ).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
   await setAdminAccountStatus(db, actor, reader.accountId, 'active', disabled.version);
   await expect(listAdminAccounts(db, reader, {})).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+  await expect(listAdminAccounts(db, preGrantReader, {})).rejects.toMatchObject({
+    code: 'UNAUTHENTICATED',
+  });
+  // 重新启用后旧会话仍不复活；新会话可获得当前实际权限。
+  const freshReader = await accountSession(reader.accountId);
+  await expect(listAdminAccounts(db, freshReader, { limit: 10 })).resolves.toMatchObject({
+    items: expect.any(Array),
+  });
   await expect(changeAdminGrant(db, actor.accountId, 'update', false)).rejects.toMatchObject({
     code: 'STATE_CONFLICT',
   });

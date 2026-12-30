@@ -286,7 +286,21 @@ const AUDIT_ACTION_PREFIX_LABELS: readonly [prefix: string, label: string][] = [
   ['api_integration.admin_account.', '管理员名册'],
 ];
 
+const AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {
+  'api_integration.admin_auth.mfa_setup': '绑定运维 MFA',
+  'api_integration.admin_auth.mfa_verify': '运维 MFA 验证',
+  'api_integration.admin_auth.mfa_recover': '恢复码验证',
+  'api_integration.admin_auth.mfa_ack': '确认已保存恢复码',
+  'api_integration.admin_auth.mfa_cancel': '取消 MFA 验证',
+  'api_integration.admin_auth.mfa_regenerate': '重新生成恢复码',
+  'api_integration.admin_auth.logout_all': '退出全部运维设备',
+  'api_integration.admin_auth.security_events': '查看登录安全提醒',
+  'api_integration.admin_account.mfa_reset': '人工重置 MFA 与密码',
+};
+
 export function auditActionLabel(action: string): string {
+  const exact = AUDIT_ACTION_LABELS[action];
+  if (exact !== undefined) return exact;
   for (const [prefix, label] of AUDIT_ACTION_PREFIX_LABELS) {
     if (action.startsWith(prefix)) return label;
   }
@@ -304,6 +318,7 @@ const AUDIT_SUMMARY_LABELS: Readonly<Record<string, string>> = {
   company_grant_changed: '变更公司授权',
   dual_identity_granted: '授予双身份',
   password_reset: '重置登录密码',
+  mfa_reset: '人工重置 MFA 与密码',
   accounts_provisioned: '预置运维账号',
   auth_event: '登录认证事件',
   permission_snapshot_read: '查看权限快照',

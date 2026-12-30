@@ -35,8 +35,8 @@ afterAll(async () => {
   await test?.database.close();
 });
 
-async function guardedRead(db = test.database) {
-  await requireAdminScope(db, adminRequest(), 'developer_customer_accounts.read');
+async function guardedRead(db = test.database, req = adminRequest()) {
+  await requireAdminScope(db, req, 'developer_customer_accounts.read');
 }
 
 it('有原名册读/维护权但未授新域：拒绝且不执行客户查询', async () => {
@@ -64,14 +64,27 @@ it('应用角色不能自行授予该列；受控连接授权后会话才获得�
   expect(priv!.can).toBe(false);
   // 隔离 fixture 的受控管理连接（高权限）授予；应用角色没有这条 UPDATE 路径。
   await db.query('UPDATE admin_account SET can_read_customer_accounts=true WHERE id=$1', [ACCOUNT]);
-  const session = await resolveAdminSession(db, adminRequest());
+  // 权限变化撤销旧会话且不复活；最终授权配置后建立新会话。
+  await expect(resolveAdminSession(db, adminRequest())).rejects.toMatchObject({
+    code: 'UNAUTHENTICATED',
+  });
+  const freshToken = 'c'.repeat(64);
+  await db.query(
+    "INSERT INTO admin_session(id,account_id,token_hash,expires_at) VALUES ($1,$2,$3,now()+interval '1 day')",
+    [randomUUID(), ACCOUNT, createHash('sha256').update(freshToken).digest('hex')],
+  );
+  const freshRequest = () => request('qingdan_admin_session=' + freshToken);
+  const session = await resolveAdminSession(db, freshRequest());
   expect(session.scopes).toContain('developer_customer_accounts.read');
   let queried = false;
   await (async () => {
-    await guardedRead(db);
+    await guardedRead(db, freshRequest());
     queried = true;
   })();
   expect(queried).toBe(true);
+  await expect(resolveAdminSession(db, adminRequest())).rejects.toMatchObject({
+    code: 'UNAUTHENTICATED',
+  });
 });
 
 it('普通员工会话不进入开发者读授权，也不执行客户查询', async () => {

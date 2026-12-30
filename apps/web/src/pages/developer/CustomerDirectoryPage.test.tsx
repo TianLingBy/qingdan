@@ -842,7 +842,7 @@ describe('员工登录状态与单人临时密码签发（页面渲染门禁）'
     expect(html.includes('签发临时密码')).toBe(false);
   });
 
-  it('确认与交付弹窗：纯说明无输入控件，动态合成明文只在交付组件展示', () => {
+  it('确认与交付弹窗：确认框仅含通用 6 位动态码输入，交付组件无输入控件且明文只展示一次', () => {
     const secret = `合成临时-${randomBytes(9).toString('base64url')}`;
     const target = {
       identityId: ISSUE_IDENTITY.id,
@@ -857,11 +857,19 @@ describe('员工登录状态与单人临时密码签发（页面渲染门禁）'
       <EmployeePasswordIssueConfirmDialog
         target={target}
         pending={false}
+        stepUpCode=""
+        onStepUpCodeChange={() => undefined}
+        stepUpError={null}
         onCancel={() => undefined}
         onConfirm={() => undefined}
       />,
     );
-    expect(confirm.includes('<input') || confirm.includes('<textarea') || confirm.includes('<select')).toBe(false);
+    expect(confirm.match(/<input/g)?.length).toBe(1);
+    expect(confirm).toContain('name="step-up-code"');
+    expect(confirm).toContain('身份验证器 6 位动态码');
+    expect(confirm).not.toContain('<textarea');
+    expect(confirm).not.toContain('<select');
+    expect(confirm).toContain('disabled=""');
     for (const text of [
       '合成客户甲',
       NORMAL.name,
@@ -875,6 +883,19 @@ describe('员工登录状态与单人临时密码签发（页面渲染门禁）'
     ]) {
       expect(confirm.includes(text)).toBe(true);
     }
+    const confirmWithCode = renderToStaticMarkup(
+      <EmployeePasswordIssueConfirmDialog
+        target={target}
+        pending={false}
+        stepUpCode="000123"
+        onStepUpCodeChange={() => undefined}
+        stepUpError={null}
+        onCancel={() => undefined}
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(confirmWithCode).toContain('value="000123"');
+    expect(confirmWithCode).toContain('确认签发临时密码');
     const delivery = renderToStaticMarkup(
       <EmployeePasswordDeliveryDialog
         delivery={{

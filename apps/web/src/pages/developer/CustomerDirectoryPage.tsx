@@ -1,4 +1,10 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   CustomerEmployeeStatus,
@@ -51,6 +57,11 @@ import {
 } from './EmployeeOpsDialogs';
 import { DeveloperLogoutScreen, DeveloperNav } from './DeveloperNav';
 import { useDeveloperLogout } from './developer-session';
+import {
+  DeveloperStepUp,
+  useDeveloperStepUp,
+  type DeveloperSessionRecheckResult,
+} from './DeveloperStepUp';
 import {
   EMPLOYEE_OPS_PAGE_LIMIT,
   bumpEmployeeVersionInInfiniteData,
@@ -107,6 +118,39 @@ export const customerDirectoryKeys = {
   employeeLoginRecords: (identityId: string, tenantId: string, employeeId: string) =>
     ['developer-customer-accounts', 'employee-login-records', identityId, tenantId, employeeId] as const,
 };
+
+function queryWillFetch(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+  enabled: boolean,
+  staleTime: number,
+): boolean {
+  if (!enabled) return false;
+  const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+  if (query?.state.fetchStatus === 'fetching') return false;
+  if (!query || query.state.data === undefined) return true;
+  return query.isStaleByTime(staleTime);
+}
+
+/**
+ * 仅用于前台显式点击触发的单次 query.refetch/fetchNextPage：
+ * queryFn 会在同步启动阶段读取并清除对应 ref；如果本次调用未真正启动查询（被取消/暂停），
+ * 立即清除标记，绝不把 manual 信号留给下一次自动请求。
+ */
+function runManualRequest<T>(
+  ref: { current: boolean },
+  start: () => Promise<T>,
+): Promise<T> {
+  ref.current = true;
+  try {
+    const promise = start();
+    if (ref.current) ref.current = false;
+    return promise;
+  } catch (error) {
+    ref.current = false;
+    throw error;
+  }
+}
 
 export type CustomerErrorView = {
   readonly title: string;
@@ -227,17 +271,33 @@ export function tenantDraftPayload(draft: TenantDraft): DeveloperCustomerCreateI
 export function TenantCreateFormFields(input: {
   readonly draft: TenantDraft;
   readonly onChange: (patch: Partial<TenantDraft>) => void;
+  readonly disabled?: boolean;
 }) {
   return (
     <FormGrid>
       <Field label="客户姓名" required>
-        <Input value={input.draft.name} onChange={(v) => input.onChange({ name: v })} placeholder="1-64 字" />
+        <Input
+          value={input.draft.name}
+          onChange={(v) => input.onChange({ name: v })}
+          placeholder="1-64 字"
+          disabled={input.disabled}
+        />
       </Field>
       <Field label="公司名称" required>
-        <Input value={input.draft.companyName} onChange={(v) => input.onChange({ companyName: v })} placeholder="1-64 字" />
+        <Input
+          value={input.draft.companyName}
+          onChange={(v) => input.onChange({ companyName: v })}
+          placeholder="1-64 字"
+          disabled={input.disabled}
+        />
       </Field>
       <Field label="手机号" required>
-        <Input value={input.draft.phone} onChange={(v) => input.onChange({ phone: v })} placeholder="11 位手机号" />
+        <Input
+          value={input.draft.phone}
+          onChange={(v) => input.onChange({ phone: v })}
+          placeholder="11 位手机号"
+          disabled={input.disabled}
+        />
       </Field>
     </FormGrid>
   );
@@ -668,6 +728,56 @@ type PendingStatusChange = {
   readonly employee: DeveloperCustomerEmployee;
 };
 
+interface EmployeeStatusMutationVars {
+  readonly target: PendingStatusChange;
+  readonly stepUpEpoch: number;
+}
+
+interface RenameCustomerTarget {
+  readonly tenantId: string;
+  readonly version: number;
+  readonly name: string;
+}
+
+interface RenameEmployeeTarget {
+  readonly tenantId: string;
+  readonly employeeId: string;
+  readonly version: number;
+  readonly name: string;
+}
+
+interface RenameCustomerMutationVars {
+  readonly target: RenameCustomerTarget;
+  readonly stepUpEpoch: number;
+}
+
+interface RenameEmployeeMutationVars {
+  readonly target: RenameEmployeeTarget;
+  readonly stepUpEpoch: number;
+}
+
+interface TenantStatusTarget {
+  readonly name: string;
+  readonly status: DeveloperCustomerTenant['status'];
+  readonly summary: DeveloperTenantSummary;
+}
+
+interface TenantStatusMutationVars {
+  readonly target: TenantStatusTarget;
+  readonly stepUpEpoch: number;
+}
+
+interface EmployeeCreateMutationVars {
+  readonly tenantId: string;
+  readonly body: DeveloperCustomerEmployeeCreateInput;
+  readonly stepUpEpoch: number;
+}
+
+interface TenantCreateMutationVars {
+  readonly body: DeveloperCustomerCreateInput;
+  readonly stepUpEpoch: number;
+}
+
 export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), initialTenantId }: CustomerDirectoryPageProps) {
   const queryClient = useQueryClient();
   const {
@@ -704,12 +814,16 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
     readonly tenantId: string;
     readonly version: number;
     readonly name: string;
+    readonly originalName: string;
+    readonly ownerPhoneMasked: string | null;
   } | null>(null);
   const [renameEmployee, setRenameEmployee] = useState<{
     readonly tenantId: string;
     readonly employeeId: string;
     readonly version: number;
     readonly name: string;
+    readonly originalName: string;
+    readonly phoneMasked: string;
   } | null>(null);
   const [renameInputError, setRenameInputError] = useState<string | null>(null);
   const [renameProblem, setRenameProblem] = useState<EmployeeStatusProblem | null>(null);
@@ -722,6 +836,12 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
   const issueInFlightRef = useRef(false);
   const issueEpochRef = useRef(0);
   const aliveRef = useRef(true);
+  const customersManualRef = useRef(false);
+  const employeesManualRef = useRef(false);
+  const loginStatusesManualRef = useRef(false);
+  const recordsManualRef = useRef(false);
+  const optionsManualRef = useRef(false);
+  const tenantSummaryManualRef = useRef(false);
   const employeeRowsRef = useRef<readonly DeveloperCustomerEmployee[]>([]);
   // 延迟响应期间用户可能切户；用 ref 读「此刻仍选中的客户」，不依赖闭包里的旧 selected。
   const currentTenantId = useRef<string | null>(tenantId);
@@ -735,6 +855,8 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
   });
   const identityId = identity.isSuccess ? identity.data.id : null;
   const scopes = identity.isSuccess ? identity.data.scopes : undefined;
+  const identityIdRef = useRef<string | null>(null);
+  identityIdRef.current = identityId;
   // 不默认授权：identity 还没回来或失败时不显示操作；只认显式 scope。
   const canUpdate = identity.isSuccess && allowsEmployeeStatusUpdate(scopes);
   const canCreate = identity.isSuccess && allowsEmployeeCreate(scopes);
@@ -744,9 +866,68 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
   const canReadLogin = identity.isSuccess && canReadEmployeeLogin(scopes);
   const canIssuePassword = identity.isSuccess && canIssueEmployeeTemporaryPassword(scopes);
 
+  const clearWriteTransients = () => {
+    recordsManualRef.current = false;
+    optionsManualRef.current = false;
+    setPending(null);
+    setCreating(null);
+    setTenantDraft(null);
+    setTenantPending(null);
+    setRenameCustomer(null);
+    setRenameEmployee(null);
+    setDraftError(null);
+    setRenameInputError(null);
+    setIssueConfirm(null);
+    setDelivery(null);
+    setIssuePending(false);
+    setRecordsTarget(null);
+    issueEpochRef.current += 1;
+    issueInFlightRef.current = false;
+  };
+
+  const handleDirectorySessionInvalid = () => {
+    clearWriteTransients();
+    setRecordsTarget(null);
+    setIssueProblem(null);
+    setRenameProblem(null);
+    setTenantProblem(null);
+    setTenantNotice(null);
+    setRenameNotice(null);
+    setNotice(null);
+    setProblem(null);
+    setCreateProblem(null);
+    setTenantCreateProblem(null);
+    setDraftError(null);
+    setRenameInputError(null);
+    queryClient.clear();
+    if (typeof window !== 'undefined') window.location.assign('/developer/login');
+  };
+
+  const recheckDirectorySession = async (): Promise<DeveloperSessionRecheckResult> => {
+    try {
+      const latest = await api.getMe();
+      return latest.id === identityIdRef.current ? 'valid' : 'invalid';
+    } catch (e) {
+      return e instanceof ApiError && e.status === 401 ? 'invalid' : 'unknown';
+    }
+  };
+
+  const stepUp = useDeveloperStepUp({
+    onSessionInvalid: handleDirectorySessionInvalid,
+    checkSession: recheckDirectorySession,
+    treat422AsExternal: true,
+  });
+
   const customers = useInfiniteQuery({
     queryKey: customerDirectoryKeys.customers(keyword),
-    queryFn: ({ pageParam }) => api.listCustomers({ ...queryOf(keyword), cursor: pageParam }),
+    queryFn: ({ pageParam }) => {
+      const manual = customersManualRef.current;
+      customersManualRef.current = false;
+      return api.listCustomers(
+        { ...queryOf(keyword), cursor: pageParam },
+        manual ? { interaction: 'manual' } : undefined,
+      );
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: DeveloperCustomerDirectoryPage) => last.nextCursor ?? undefined,
     staleTime: 30_000,
@@ -755,7 +936,15 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
 
   const employees = useInfiniteQuery({
     queryKey: customerDirectoryKeys.employees(tenantId ?? '', employeeKeyword),
-    queryFn: ({ pageParam }) => api.listEmployees(tenantId!, { ...employeeQueryOf(employeeKeyword), cursor: pageParam }),
+    queryFn: ({ pageParam }) => {
+      const manual = employeesManualRef.current;
+      employeesManualRef.current = false;
+      return api.listEmployees(
+        tenantId!,
+        { ...employeeQueryOf(employeeKeyword), cursor: pageParam },
+        manual ? { interaction: 'manual' } : undefined,
+      );
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last: DeveloperCustomerEmployeePage) => last.nextCursor ?? undefined,
     staleTime: 30_000,
@@ -773,11 +962,19 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       loginStatusKeyword,
     ),
     queryFn: ({ pageParam }) =>
-      developerOpsApi.listEmployeeLoginStatuses(tenantId!, {
-        limit: EMPLOYEE_OPS_PAGE_LIMIT,
-        keyword: loginStatusKeyword === '' ? undefined : loginStatusKeyword,
-        cursor: pageParam,
-      }),
+      {
+        const manual = loginStatusesManualRef.current;
+        loginStatusesManualRef.current = false;
+        return developerOpsApi.listEmployeeLoginStatuses(
+          tenantId!,
+          {
+            limit: EMPLOYEE_OPS_PAGE_LIMIT,
+            keyword: loginStatusKeyword === '' ? undefined : loginStatusKeyword,
+            cursor: pageParam,
+          },
+          manual ? { interaction: 'manual' } : undefined,
+        );
+      },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     staleTime: 0,
@@ -810,9 +1007,18 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       recordsTarget?.employeeId ?? '',
     ),
     queryFn: () =>
-      developerOpsApi.listEmployeeLoginRecords(recordsTarget!.tenantId, recordsTarget!.employeeId, {
-        limit: EMPLOYEE_OPS_PAGE_LIMIT,
-      }),
+      {
+        const manual = recordsManualRef.current;
+        recordsManualRef.current = false;
+        return developerOpsApi.listEmployeeLoginRecords(
+          recordsTarget!.tenantId,
+          recordsTarget!.employeeId,
+          {
+            limit: EMPLOYEE_OPS_PAGE_LIMIT,
+          },
+          manual ? { interaction: 'manual' } : undefined,
+        );
+      },
     enabled:
       recordsTarget !== null &&
       recordsTarget.identityId === identityId &&
@@ -843,6 +1049,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
   } | null>(null);
 
   const clearOpsTransient = () => {
+    stepUp.reset();
     issueEpochRef.current += 1;
     issueInFlightRef.current = false;
     setIssuePending(false);
@@ -853,6 +1060,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
 
   const handleOpsBlocked = (view: EmployeeOpsProblemView) => {
     clearOpsTransient();
+    clearWriteTransients();
     setIssueProblem(null);
     setNotice(null);
     queryClient.removeQueries({ queryKey: ['developer-customer-accounts', 'employee-login-statuses'] });
@@ -860,7 +1068,21 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
     setProblem({ kind: 'blocked', title: view.title, desc: view.desc });
   };
 
-  const refreshEmployeeOpsAll = async () => {
+  const refreshEmployeeOpsAll = async (manual = false) => {
+    if (manual) {
+      const tasks: Promise<unknown>[] = [
+        runManualRequest(customersManualRef, () => customers.refetch()),
+        runManualRequest(employeesManualRef, () => employees.refetch()),
+      ];
+      if (canReadLogin && tenantId !== null) {
+        tasks.push(runManualRequest(loginStatusesManualRef, () => loginStatuses.refetch()));
+      }
+      if (recordsTarget !== null) {
+        tasks.push(runManualRequest(recordsManualRef, () => recordsQuery.refetch()));
+      }
+      await Promise.allSettled(tasks);
+      return;
+    }
     const invalidations: Promise<unknown>[] = [
       queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'customers'] }),
       queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'employees'] }),
@@ -896,6 +1118,8 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const destroyOnLeave = () => {
+      stepUp.reset();
+      clearWriteTransients();
       issueEpochRef.current += 1;
       issueInFlightRef.current = false;
       setIssuePending(false);
@@ -903,6 +1127,10 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       setIssueConfirm(null);
       setDelivery(null);
       setIssueProblem(null);
+      setCreateProblem(null);
+      setTenantCreateProblem(null);
+      setRenameProblem(null);
+      setTenantProblem(null);
     };
     window.addEventListener('pagehide', destroyOnLeave);
     window.addEventListener('popstate', destroyOnLeave);
@@ -925,6 +1153,21 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
     if (previous !== null) {
       clearOpsTransient();
       setIssueProblem(null);
+      if (
+        previous.identityId !== identityId ||
+        previous.tenantId !== tenantId ||
+        (previous.logoutStatus === 'idle' && logoutStatus !== 'idle')
+      ) {
+        stepUp.reset();
+        clearWriteTransients();
+        setCreateProblem(null);
+        setTenantCreateProblem(null);
+        setRenameProblem(null);
+        setRenameNotice(null);
+        setTenantProblem(null);
+        setDraftError(null);
+        setRenameInputError(null);
+      }
       const shouldClearReadCaches =
         (previous.tenantId !== null && previous.tenantId !== tenantId) ||
         (previous.identityId !== null && previous.identityId !== identityId) ||
@@ -962,15 +1205,25 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
   }, [blockedOpsError?.title, blockedOpsError?.desc]);
 
   const statusMutation = useMutation({
-    mutationFn: (target: PendingStatusChange) =>
-      api.setEmployeeStatus(
-        target.tenantId,
-        target.employee.id,
-        { status: target.employee.status === '在职' ? '停用' : '在职' },
-        target.employee.version,
-      ),
+    mutationFn: (vars: EmployeeStatusMutationVars) => {
+      if (!stepUp.isCurrent(vars.stepUpEpoch) || currentTenantId.current !== vars.target.tenantId) {
+        return Promise.reject(new Error('当前目标或会话已变化，请重新确认。'));
+      }
+      const input = stepUp.consume(vars.stepUpEpoch);
+      if (!input) return Promise.reject(new Error('动态码确认已失效，请重新输入动态码。'));
+      return api.setEmployeeStatus(
+        vars.target.tenantId,
+        vars.target.employee.id,
+        { status: vars.target.employee.status === '在职' ? '停用' : '在职' },
+        vars.target.employee.version,
+        { totp: input.totp, signal: input.signal },
+      );
+    },
+    retry: false,
     // 不做乐观更新：写成功后才关弹窗、刷新，失败一律按问题处理。
-    onSuccess: async (updated) => {
+    onSuccess: async (updated, vars) => {
+      if (!stepUp.isCurrent(vars.stepUpEpoch)) return;
+      stepUp.reset();
       setPending(null);
       setProblem(null);
       setNotice(`已${updated.status === '停用' ? '停用' : '恢复'}「${updated.name}」，目录与员工状态已刷新。`);
@@ -981,23 +1234,49 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
         queryClient.resetQueries({ queryKey: TENANT_SUMMARY_ROOT }),
       ]);
     },
-    onError: (error) => {
+    onError: async (error, vars) => {
+      const outcome = await stepUp.handleFailure(vars.stepUpEpoch, error);
+      if (outcome !== 'external') return;
+      stepUp.reset();
       const next = describeEmployeeStatusError(error);
       setPending(null);
       setNotice(null);
       if (next.kind === 'blocked') {
         // 会话失效/无权限：清掉缓存，页面不再展示旧的客户名与手机号。
+        clearWriteTransients();
         queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
       }
+      if (next.kind === 'conflict') {
+        void Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'customers'] }),
+          queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'employees'] }),
+          queryClient.resetQueries({ queryKey: TENANT_SUMMARY_ROOT }),
+        ]);
+      }
       setProblem(next);
+    },
+    onSettled: (_data, _error, vars) => {
+      if (vars) stepUp.end(vars.stepUpEpoch);
     },
   });
 
   const renameCustomerMutation = useMutation({
-    mutationFn: (target: NonNullable<typeof renameCustomer>) =>
-      api.renameCustomer(target.tenantId, target.name, target.version),
-    onSuccess: async (updated) => {
-      const target = renameCustomer;
+    mutationFn: (vars: RenameCustomerMutationVars) => {
+      if (!stepUp.isCurrent(vars.stepUpEpoch) || !renameTargetMatches(currentTenantId.current, vars.target.tenantId)) {
+        return Promise.reject(new Error('当前目标或会话已变化，请重新确认。'));
+      }
+      const input = stepUp.consume(vars.stepUpEpoch);
+      if (!input) return Promise.reject(new Error('动态码确认已失效，请重新输入动态码。'));
+      return api.renameCustomer(vars.target.tenantId, vars.target.name, vars.target.version, {
+        totp: input.totp,
+        signal: input.signal,
+      });
+    },
+    retry: false,
+    onSuccess: async (updated, vars) => {
+      if (!stepUp.isCurrent(vars.stepUpEpoch)) return;
+      stepUp.reset();
+      const target = vars.target;
       setRenameCustomer(null);
       setRenameInputError(null);
       if (!target || updated.tenantId !== target.tenantId || !renameTargetMatches(currentTenantId.current, target.tenantId)) {
@@ -1011,20 +1290,51 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
         queryClient.resetQueries({ queryKey: TENANT_SUMMARY_ROOT }),
       ]);
     },
-    onError: (error) => {
+    onError: async (error, vars) => {
+      const outcome = await stepUp.handleFailure(vars.stepUpEpoch, error);
+      if (outcome !== 'external') return;
+      stepUp.reset();
       const next = describeRenameError(error);
       setRenameCustomer(null);
       setRenameNotice(null);
-      if (next.kind === 'blocked') queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+      if (next.kind === 'blocked') {
+        clearWriteTransients();
+        queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+      }
+      if (next.kind === 'conflict') {
+        void Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'customers'] }),
+          queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'employees'] }),
+          queryClient.invalidateQueries({ queryKey: TENANT_SUMMARY_ROOT }),
+        ]);
+      }
       setRenameProblem(next);
+    },
+    onSettled: (_data, _error, vars) => {
+      if (vars) stepUp.end(vars.stepUpEpoch);
     },
   });
 
   const renameEmployeeMutation = useMutation({
-    mutationFn: (target: NonNullable<typeof renameEmployee>) =>
-      api.renameEmployee(target.tenantId, target.employeeId, target.name, target.version),
-    onSuccess: async (updated) => {
-      const target = renameEmployee;
+    mutationFn: (vars: RenameEmployeeMutationVars) => {
+      if (!stepUp.isCurrent(vars.stepUpEpoch) || !renameTargetMatches(currentTenantId.current, vars.target.tenantId)) {
+        return Promise.reject(new Error('当前目标或会话已变化，请重新确认。'));
+      }
+      const input = stepUp.consume(vars.stepUpEpoch);
+      if (!input) return Promise.reject(new Error('动态码确认已失效，请重新输入动态码。'));
+      return api.renameEmployee(
+        vars.target.tenantId,
+        vars.target.employeeId,
+        vars.target.name,
+        vars.target.version,
+        { totp: input.totp, signal: input.signal },
+      );
+    },
+    retry: false,
+    onSuccess: async (updated, vars) => {
+      if (!stepUp.isCurrent(vars.stepUpEpoch)) return;
+      stepUp.reset();
+      const target = vars.target;
       setRenameEmployee(null);
       setRenameInputError(null);
       if (
@@ -1042,19 +1352,42 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
         queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'customers'] }),
       ]);
     },
-    onError: (error) => {
+    onError: async (error, vars) => {
+      const outcome = await stepUp.handleFailure(vars.stepUpEpoch, error);
+      if (outcome !== 'external') return;
+      stepUp.reset();
       const next = describeRenameError(error);
       setRenameEmployee(null);
       setRenameNotice(null);
-      if (next.kind === 'blocked') queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+      if (next.kind === 'blocked') {
+        clearWriteTransients();
+        queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
+      }
+      if (next.kind === 'conflict') {
+        void Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'customers'] }),
+          queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'employees'] }),
+          queryClient.invalidateQueries({ queryKey: TENANT_SUMMARY_ROOT }),
+        ]);
+      }
       setRenameProblem(next);
+    },
+    onSettled: (_data, _error, vars) => {
+      if (vars) stepUp.end(vars.stepUpEpoch);
     },
   });
 
   // 候选只在弹窗打开时取：没有 create 授予就不该多打一次 create 授权端点。
   const options = useQuery({
     queryKey: customerDirectoryKeys.employeeOptions(creating?.tenantId ?? ''),
-    queryFn: () => api.getEmployeeOptions(creating!.tenantId),
+    queryFn: () => {
+      const manual = optionsManualRef.current;
+      optionsManualRef.current = false;
+      return api.getEmployeeOptions(
+        creating!.tenantId,
+        manual ? { interaction: 'manual' } : undefined,
+      );
+    },
     enabled: creating !== null && canCreate,
     staleTime: 0,
     retry: false,
@@ -1070,9 +1403,21 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
     : null;
 
   const createMutation = useMutation({
-    mutationFn: (payload: { readonly tenantId: string; readonly body: DeveloperCustomerEmployeeCreateInput }) =>
-      api.createEmployee(payload.tenantId, payload.body),
-    onSuccess: async (created) => {
+    mutationFn: (vars: EmployeeCreateMutationVars) => {
+      if (!stepUp.isCurrent(vars.stepUpEpoch) || currentTenantId.current !== vars.tenantId) {
+        return Promise.reject(new Error('当前目标或会话已变化，请重新确认。'));
+      }
+      const input = stepUp.consume(vars.stepUpEpoch);
+      if (!input) return Promise.reject(new Error('动态码确认已失效，请重新输入动态码。'));
+      return api.createEmployee(vars.tenantId, vars.body, {
+        totp: input.totp,
+        signal: input.signal,
+      });
+    },
+    retry: false,
+    onSuccess: async (created, vars) => {
+      if (!stepUp.isCurrent(vars.stepUpEpoch)) return;
+      stepUp.reset();
       setCreating(null);
       setDraftError(null);
       setCreateProblem(null);
@@ -1084,63 +1429,113 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       // 新建员工后本户总数/在职数变化，立即失效本户统计；确认框再次打开会重取。
       await queryClient.resetQueries({ queryKey: TENANT_SUMMARY_ROOT });
     },
-    onError: (error) => {
+    onError: async (error, vars) => {
+      const outcome = await stepUp.handleFailure(vars.stepUpEpoch, error);
+      if (outcome !== 'external') return;
+      stepUp.reset();
       const next = describeEmployeeCreateError(error);
       if (next.kind === 'blocked') {
+        clearWriteTransients();
         setCreating(null);
         setNotice(null);
         queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
         setProblem(next);
         return;
       }
+      if (next.kind === 'conflict') {
+        void Promise.all([options.refetch(), employees.refetch()]);
+      }
       setCreateProblem(next);
+    },
+    onSettled: (_data, _error, vars) => {
+      if (vars) stepUp.end(vars.stepUpEpoch);
     },
   });
 
   // 整户统计：确认框只绑后端真实计数与同一版本；切换客户时 key 变化，不显示上一户。
   const tenantSummary = useQuery({
     queryKey: tenantSummaryKey(tenantId ?? ''),
-    queryFn: () => api.getTenantSummary(tenantId!),
+    queryFn: () => {
+      const manual = tenantSummaryManualRef.current;
+      tenantSummaryManualRef.current = false;
+      return api.getTenantSummary(tenantId!, manual ? { interaction: 'manual' } : undefined);
+    },
     enabled: tenantId !== null && canReadTenant,
     staleTime: 0,
     retry: false,
   });
 
   const createTenantMutation = useMutation({
-    mutationFn: (body: DeveloperCustomerCreateInput) => api.createCustomer(body),
-    onSuccess: async (created) => {
+    mutationFn: (vars: TenantCreateMutationVars) => {
+      if (!stepUp.isCurrent(vars.stepUpEpoch)) {
+        return Promise.reject(new Error('当前操作已变化，请重新确认。'));
+      }
+      const input = stepUp.consume(vars.stepUpEpoch);
+      if (!input) return Promise.reject(new Error('动态码确认已失效，请重新输入动态码。'));
+      return api.createCustomer(vars.body, { totp: input.totp, signal: input.signal });
+    },
+    retry: false,
+    onSuccess: async (created, vars) => {
+      if (!stepUp.isCurrent(vars.stepUpEpoch)) return;
+      stepUp.reset();
       setTenantDraft(null);
       setTenantDraftError(null);
       setTenantCreateProblem(null);
       setKeyword('');
+      employeesManualRef.current = false;
+      loginStatusesManualRef.current = false;
+      tenantSummaryManualRef.current = false;
       setTenantNotice(`已新开客户「${created.name}」，首家公司 ${created.company.name}（${created.company.code}）。`);
       await queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'customers'] });
       setTenantId(created.tenantId);
     },
-    onError: (error) => {
+    onError: async (error, vars) => {
+      const outcome = await stepUp.handleFailure(vars.stepUpEpoch, error);
+      if (outcome !== 'external') return;
+      stepUp.reset();
       const next = describeCustomerCreateError(error);
       if (next.kind === 'blocked') {
+        clearWriteTransients();
         setTenantDraft(null);
         queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
         setTenantProblem(next);
         return;
       }
+      if (next.kind === 'conflict') {
+        void queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'customers'] });
+      }
       setTenantCreateProblem(next);
+    },
+    onSettled: (_data, _error, vars) => {
+      if (vars) stepUp.end(vars.stepUpEpoch);
     },
   });
 
   const tenantStatusMutation = useMutation({
-    mutationFn: (target: NonNullable<typeof tenantPending>) => {
-      if (!tenantSubmitTargetMatches(target.summary.tenantId, currentTenantId.current, target.summary.tenantId)) {
-        throw new Error('客户已切换，整户操作已取消');
+    mutationFn: (vars: TenantStatusMutationVars) => {
+      if (
+        !stepUp.isCurrent(vars.stepUpEpoch) ||
+        !tenantSubmitTargetMatches(
+          vars.target.summary.tenantId,
+          currentTenantId.current,
+          vars.target.summary.tenantId,
+        )
+      ) {
+        return Promise.reject(new Error('客户已切换，整户操作已取消'));
       }
+      const input = stepUp.consume(vars.stepUpEpoch);
+      if (!input) return Promise.reject(new Error('动态码确认已失效，请重新输入动态码。'));
       return api.setTenantStatus(
-        target.summary.tenantId,
-        target.status === '启用' ? '停用' : '启用',
-        target.summary.version,
+        vars.target.summary.tenantId,
+        vars.target.status === '启用' ? '停用' : '启用',
+        vars.target.summary.version,
+        { totp: input.totp, signal: input.signal },
       );
     },
-    onSuccess: async (updated) => {
+    retry: false,
+    onSuccess: async (updated, vars) => {
+      if (!stepUp.isCurrent(vars.stepUpEpoch)) return;
+      stepUp.reset();
       setTenantPending(null);
       setTenantProblem(null);
       setTenantNotice(`客户「${updated.name}」已${updated.status === '停用' ? '整户停用' : '整户恢复'}。`);
@@ -1150,15 +1545,28 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
         queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'employees'] }),
       ]);
     },
-    onError: (error) => {
+    onError: async (error, vars) => {
+      const outcome = await stepUp.handleFailure(vars.stepUpEpoch, error);
+      if (outcome !== 'external') return;
+      stepUp.reset();
       const next = describeTenantStatusError(error);
       setTenantPending(null);
       setTenantNotice(null);
       if (next.kind === 'blocked') {
+        clearWriteTransients();
         queryClient.removeQueries({ queryKey: ['developer-customer-accounts'] });
       }
       setTenantProblem(next);
-      if (next.kind === 'conflict') void tenantSummary.refetch();
+      if (next.kind === 'conflict') {
+        void Promise.all([
+          tenantSummary.refetch(),
+          queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'customers'] }),
+          queryClient.invalidateQueries({ queryKey: ['developer-customer-accounts', 'employees'] }),
+        ]);
+      }
+    },
+    onSettled: (_data, _error, vars) => {
+      if (vars) stepUp.end(vars.stepUpEpoch);
     },
   });
 
@@ -1197,18 +1605,19 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
   const tenantGate = describeTenantConfirmGate({
     summaryStatus: tenantSummary.isError ? 'error' : tenantSummary.isSuccess ? 'success' : 'loading',
     opening: tenantOpening,
-    mutationPending: tenantStatusMutation.isPending,
+    mutationPending: tenantStatusMutation.isPending || stepUp.pending,
   });
 
   /** 打开确认框前主动重取本户真实人数与版本；切户/返回/失败都不打开、不提交。 */
   const openTenantConfirm = async () => {
-    if (selected === undefined || tenantOpening || tenantStatusMutation.isPending) return;
+    if (selected === undefined || tenantOpening || tenantStatusMutation.isPending || stepUp.pending) return;
+    stepUp.reset();
     const clicked = { tenantId: selected.tenantId, name: selected.name, status: selected.status };
     setTenantOpening(true);
     setTenantProblem(null);
     setTenantNotice(null);
     try {
-      const fresh = await tenantSummary.refetch();
+      const fresh = await runManualRequest(tenantSummaryManualRef, () => tenantSummary.refetch());
       const resolved = resolveTenantConfirm({
         clickedTenantId: clicked.tenantId,
         currentTenantId: currentTenantId.current,
@@ -1234,15 +1643,67 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
   /** 写失败后刷新：重新取目录与当前客户员工，让用户按最新状态再操作。 */
   const refreshAfterProblem = async () => {
     setProblem(null);
-    await Promise.all([customers.refetch(), employees.refetch()]);
+    await Promise.all([
+      runManualRequest(customersManualRef, () => customers.refetch()),
+      runManualRequest(employeesManualRef, () => employees.refetch()),
+    ]);
   };
 
-  const updateDraft = (patch: Partial<EmployeeDraft>) =>
+  const updateDraft = (patch: Partial<EmployeeDraft>) => {
+    stepUp.reset();
     setCreating((current) => (current === null ? null : { ...current, draft: { ...current.draft, ...patch } }));
+  };
+
+  const changeCustomerKeyword = (next: string) => {
+    if (next === keyword) return;
+    customersManualRef.current = queryWillFetch(
+      queryClient,
+      customerDirectoryKeys.customers(next),
+      true,
+      30_000,
+    );
+    setKeyword(next);
+  };
+
+  const changeEmployeeKeyword = (next: string) => {
+    if (next === employeeKeyword) return;
+    if (tenantId !== null) {
+      employeesManualRef.current = queryWillFetch(
+        queryClient,
+        customerDirectoryKeys.employees(tenantId, next),
+        true,
+        30_000,
+      );
+      const currentLoginKey = customerDirectoryKeys.employeeLoginStatuses(
+        identityId ?? '',
+        tenantId,
+        employeeKeyword.trim(),
+      );
+      const nextLoginKey = customerDirectoryKeys.employeeLoginStatuses(
+        identityId ?? '',
+        tenantId,
+        next.trim(),
+      );
+      if (nextLoginKey.join('|') !== currentLoginKey.join('|')) {
+        const loginEnabled =
+          identityId !== null &&
+          canReadLogin &&
+          logoutStatus === 'idle' &&
+          problem?.kind !== 'blocked';
+        loginStatusesManualRef.current = queryWillFetch(
+          queryClient,
+          nextLoginKey,
+          loginEnabled,
+          0,
+        );
+      }
+    }
+    setEmployeeKeyword(next);
+  };
 
   /** 提交前先做客户端必填校验；真正规则仍由后端契约兜底。 */
   const submitCreate = () => {
-    if (creating === null || createMutation.isPending) return;
+    if (creating === null || createMutation.isPending || stepUp.pending) return;
     const message = validateEmployeeDraft(creating.draft);
     if (message !== null) {
       setDraftError(message);
@@ -1250,11 +1711,19 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
     }
     setDraftError(null);
     setCreateProblem(null);
-    createMutation.mutate({ tenantId: creating.tenantId, body: employeeDraftPayload(creating.draft) });
+    const ticket = stepUp.begin();
+    if (!ticket) return;
+    createMutation.mutate({
+      tenantId: creating.tenantId,
+      body: employeeDraftPayload(creating.draft),
+      stepUpEpoch: ticket.epoch,
+    });
   };
 
   const createSubmitDisabled =
     createMutation.isPending ||
+    stepUp.pending ||
+    !stepUp.valid ||
     !canCreate ||
     options.isLoading ||
     options.isError ||
@@ -1264,6 +1733,18 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
   const openEmployeeRecords = (employee: DeveloperCustomerEmployee) => {
     if (!canReadLogin || identityId === null || tenantId === null || selected === undefined) return;
     if (employee.tenantId !== tenantId) return;
+    const recordsEnabled =
+      identityId !== null &&
+      canReadLogin &&
+      logoutStatus === 'idle' &&
+      problem?.kind !== 'blocked' &&
+      blockedOpsError === null;
+    recordsManualRef.current = queryWillFetch(
+      queryClient,
+      customerDirectoryKeys.employeeLoginRecords(identityId, tenantId, employee.id),
+      recordsEnabled,
+      0,
+    );
     setRecordsTarget({
       identityId,
       tenantId,
@@ -1274,10 +1755,13 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
     });
   };
 
-  const closeEmployeeRecords = () => setRecordsTarget(null);
+  const closeEmployeeRecords = () => {
+    recordsManualRef.current = false;
+    setRecordsTarget(null);
+  };
 
   const openIssuePassword = (employee: DeveloperCustomerEmployee) => {
-    if (issueInFlightRef.current || issuePending) return;
+    if (issueInFlightRef.current || issuePending || stepUp.pending) return;
     if (identityId === null || tenantId === null || selected === undefined) return;
     if (
       !canIssueEmployeePasswordForTarget({
@@ -1289,6 +1773,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
     ) {
       return;
     }
+    stepUp.reset();
     setIssueProblem(null);
     setNotice(null);
     setIssueConfirm({
@@ -1303,12 +1788,13 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
   };
 
   const cancelIssuePassword = () => {
-    if (issuePending || issueInFlightRef.current) return;
+    if (issuePending || issueInFlightRef.current || stepUp.pending) return;
+    stepUp.reset();
     setIssueConfirm(null);
   };
 
   const confirmIssuePassword = async () => {
-    if (issueInFlightRef.current || issuePending) return;
+    if (issueInFlightRef.current || issuePending || stepUp.pending) return;
     const target = issueConfirm;
     if (target === null) return;
     const contextBefore = currentOpsContext.current;
@@ -1317,6 +1803,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       contextBefore.tenantId !== target.tenantId ||
       !contextBefore.canIssuePassword
     ) {
+      stepUp.reset();
       setIssueConfirm(null);
       setIssueProblem({
         kind: 'conflict',
@@ -1350,6 +1837,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       currentEmployee.status !== '在职' ||
       currentEmployee.isOwner !== false
     ) {
+      stepUp.reset();
       setIssueConfirm(null);
       setIssueProblem({
         kind: 'conflict',
@@ -1360,6 +1848,13 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       return;
     }
 
+    const ticket = stepUp.begin();
+    if (!ticket) return;
+    const input = stepUp.consume(ticket.epoch);
+    if (!input) {
+      stepUp.end(ticket.epoch);
+      return;
+    }
     setIssueProblem(null);
     issueInFlightRef.current = true;
     setIssuePending(true);
@@ -1370,6 +1865,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
         target.employeeId,
         { confirm: true },
         target.version,
+        { totp: input.totp, signal: input.signal },
       );
       const contextAfter = currentOpsContext.current;
       if (
@@ -1384,6 +1880,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       }
       const checked = validateIssuedEmployeePassword(raw, target);
       if (!checked.ok) {
+        stepUp.reset();
         setIssueConfirm(null);
         setDelivery(null);
         setIssueProblem({
@@ -1395,6 +1892,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
         return;
       }
       const { issued } = checked;
+      stepUp.reset();
       const bumpVersion = (data: unknown) =>
         bumpEmployeeVersionInInfiniteData(data, target.tenantId, target.employeeId, issued.version);
       queryClient.setQueriesData({ queryKey: ['developer-customer-accounts', 'employees'] }, bumpVersion);
@@ -1427,6 +1925,9 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       ) {
         return;
       }
+      const outcome = await stepUp.handleFailure(ticket.epoch, error);
+      if (outcome !== 'external') return;
+      stepUp.reset();
       const view = describeEmployeePasswordIssueError(error);
       if (view.kind === 'blocked') {
         handleOpsBlocked(view);
@@ -1437,6 +1938,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       setIssueProblem(view);
       void refreshEmployeeOpsAll();
     } finally {
+      stepUp.end(ticket.epoch);
       if (aliveRef.current && issueEpochRef.current === epoch) {
         issueInFlightRef.current = false;
         setIssuePending(false);
@@ -1448,9 +1950,13 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
 
   const loadMoreEmployees = async () => {
     const tasks: Promise<unknown>[] = [];
-    if (employees.hasNextPage && !employees.isFetchingNextPage) tasks.push(employees.fetchNextPage());
+    if (employees.hasNextPage && !employees.isFetchingNextPage) {
+      tasks.push(runManualRequest(employeesManualRef, () => employees.fetchNextPage()));
+    }
     if (canReadLogin && loginStatuses.hasNextPage && !loginStatuses.isFetchingNextPage) {
-      tasks.push(loginStatuses.fetchNextPage());
+      tasks.push(
+        runManualRequest(loginStatusesManualRef, () => loginStatuses.fetchNextPage()),
+      );
     }
     await Promise.allSettled(tasks);
   };
@@ -1514,6 +2020,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                 <Button
                   variant="sm"
                   onClick={() => {
+                    stepUp.reset();
                     setTenantDraftError(null);
                     setTenantCreateProblem(null);
                     setTenantDraft(EMPTY_TENANT_DRAFT);
@@ -1524,11 +2031,17 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
               </div>
             )}
             <div className="toolbar" role="search">
-              <Search value={keyword} onChange={setKeyword} placeholder="搜索客户名称" />
+              <Search value={keyword} onChange={changeCustomerKeyword} placeholder="搜索客户名称" />
             </div>
             {customerError ? (
               <>
-                <ErrorState title={customerError.title} desc={customerError.desc} onRetry={() => void customers.refetch()} />
+                <ErrorState
+                  title={customerError.title}
+                  desc={customerError.desc}
+                  onRetry={() =>
+                    void runManualRequest(customersManualRef, () => customers.refetch())
+                  }
+                />
                 {customerError.kind === 'login' && (
                   <p>
                     <Button
@@ -1559,9 +2072,40 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                       aria-current={current ? 'true' : undefined}
                       onClick={() => {
                         // 切户即作废在途/未提交的整户确认，避免在乙页操作甲。
+                        stepUp.reset();
+                        clearWriteTransients();
                         setTenantPending(null);
                         setTenantProblem(null);
                         setTenantNotice(null);
+                        if (tenant.tenantId !== tenantId) {
+                          employeesManualRef.current = queryWillFetch(
+                            queryClient,
+                            customerDirectoryKeys.employees(tenant.tenantId, employeeKeyword),
+                            true,
+                            30_000,
+                          );
+                          const loginEnabled =
+                            identityId !== null &&
+                            canReadLogin &&
+                            logoutStatus === 'idle' &&
+                            problem?.kind !== 'blocked';
+                          loginStatusesManualRef.current = queryWillFetch(
+                            queryClient,
+                            customerDirectoryKeys.employeeLoginStatuses(
+                              identityId ?? '',
+                              tenant.tenantId,
+                              employeeKeyword.trim(),
+                            ),
+                            loginEnabled,
+                            0,
+                          );
+                          tenantSummaryManualRef.current = queryWillFetch(
+                            queryClient,
+                            tenantSummaryKey(tenant.tenantId),
+                            canReadTenant,
+                            0,
+                          );
+                        }
                         setTenantId(tenant.tenantId);
                       }}
                     >
@@ -1578,7 +2122,13 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
             <div className="dev-cust__foot">
               <span>{customers.isSuccess ? `共 ${tenants.length} 户` : ''}</span>
               {customers.hasNextPage ? (
-                <Button variant="ghost" onClick={() => void customers.fetchNextPage()} disabled={customers.isFetchingNextPage}>
+                <Button
+                  variant="ghost"
+                  onClick={() =>
+                    void runManualRequest(customersManualRef, () => customers.fetchNextPage())
+                  }
+                  disabled={customers.isFetchingNextPage}
+                >
                   {customers.isFetchingNextPage ? '加载中…' : '下一页'}
                 </Button>
               ) : null}
@@ -1596,6 +2146,11 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                   title={
                     <span>
                       <button type="button" className="dev-cust__back" onClick={() => {
+                        stepUp.reset();
+                        clearWriteTransients();
+                        employeesManualRef.current = false;
+                        loginStatusesManualRef.current = false;
+                        tenantSummaryManualRef.current = false;
                         setTenantPending(null);
                         setTenantProblem(null);
                         setTenantNotice(null);
@@ -1658,7 +2213,14 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                           <Button variant="sm" onClick={() => setTenantProblem(null)}>
                             再想想
                           </Button>
-                          <Button variant="sm" onClick={() => void tenantSummary.refetch()}>
+                          <Button
+                            variant="sm"
+                            onClick={() =>
+                              void runManualRequest(tenantSummaryManualRef, () =>
+                                tenantSummary.refetch(),
+                              )
+                            }
+                          >
                             刷新人数
                           </Button>
                         </ModalActs>
@@ -1685,6 +2247,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                       <Button
                         variant="sm"
                         onClick={() => {
+                          stepUp.reset();
                           setRenameInputError(null);
                           setRenameProblem(null);
                           setRenameNotice(null);
@@ -1692,6 +2255,8 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                             tenantId: selected.tenantId,
                             version: selected.version,
                             name: selected.name,
+                            originalName: selected.name,
+                            ownerPhoneMasked: selected.owners[0]?.phoneMasked ?? null,
                           });
                         }}
                       >
@@ -1714,8 +2279,8 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                             onClick={() => {
                               setRenameProblem(null);
                               void Promise.all([
-                                queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'customers'] }),
-                                queryClient.resetQueries({ queryKey: ['developer-customer-accounts', 'employees'] }),
+                                runManualRequest(customersManualRef, () => customers.refetch()),
+                                runManualRequest(employeesManualRef, () => employees.refetch()),
                               ]);
                             }}
                           >
@@ -1746,8 +2311,15 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                       <Button
                         variant="sm"
                         onClick={() => {
+                          stepUp.reset();
                           setCreateProblem(null);
                           setDraftError(null);
+                          optionsManualRef.current = queryWillFetch(
+                            queryClient,
+                            customerDirectoryKeys.employeeOptions(selected.tenantId),
+                            canCreate,
+                            0,
+                          );
                           setCreating({ tenantId: selected.tenantId, tenantName: selected.name, draft: EMPTY_EMPLOYEE_DRAFT });
                         }}
                       >
@@ -1756,7 +2328,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                     )}
                   </div>
                   <div className="toolbar" role="search">
-                    <Search value={employeeKeyword} onChange={setEmployeeKeyword} placeholder="搜索该客户员工" />
+                    <Search value={employeeKeyword} onChange={changeEmployeeKeyword} placeholder="搜索该客户员工" />
                   </div>
                   {canReadLogin && (
                     <p className="dev-cust__note dev-emp__hint">
@@ -1771,7 +2343,14 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                       <div className="muted">{loginStatusError.desc}</div>
                     </Alert>
                     <div className="dev-emp__dialog-actions">
-                      <Button variant="sm" onClick={() => void loginStatuses.refetch()}>
+                      <Button
+                        variant="sm"
+                        onClick={() =>
+                          void runManualRequest(loginStatusesManualRef, () =>
+                            loginStatuses.refetch(),
+                          )
+                        }
+                      >
                         重试登录状态
                       </Button>
                     </div>
@@ -1788,7 +2367,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                         variant="sm"
                         onClick={() => {
                           setIssueProblem(null);
-                          void refreshEmployeeOpsAll();
+                          void refreshEmployeeOpsAll(true);
                         }}
                       >
                         刷新状态核对
@@ -1800,7 +2379,13 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                   </div>
                 )}
                 {employeeError ? (
-                  <ErrorState title={employeeError.title} desc={employeeError.desc} onRetry={() => void employees.refetch()} />
+                  <ErrorState
+                    title={employeeError.title}
+                    desc={employeeError.desc}
+                    onRetry={() =>
+                      void runManualRequest(employeesManualRef, () => employees.refetch())
+                    }
+                  />
                 ) : employeeState === 'loading' ? (
                   <LoadingState rows={3} />
                 ) : employeeState === 'empty' ? (
@@ -1822,9 +2407,12 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                             }),
                           loginStatusPhase,
                           getLoginStatus,
-                          onAction: (employee) =>
-                            setPending({ tenantId: selected.tenantId, tenantName: selected.name, employee }),
+                          onAction: (employee) => {
+                            stepUp.reset();
+                            setPending({ tenantId: selected.tenantId, tenantName: selected.name, employee });
+                          },
                           onRename: (employee) => {
+                            stepUp.reset();
                             setRenameInputError(null);
                             setRenameProblem(null);
                             setRenameNotice(null);
@@ -1833,6 +2421,8 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                               employeeId: employee.id,
                               version: employee.version,
                               name: employee.name,
+                              originalName: employee.name,
+                              phoneMasked: employee.phoneMasked,
                             });
                           },
                           onOpenRecords: openEmployeeRecords,
@@ -1868,23 +2458,56 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
         <Modal
           title={confirmation.title}
           subtitle={confirmation.subtitle}
-          onClose={statusMutation.isPending ? undefined : () => setPending(null)}
+          onViewportCancel={() => {
+            if (statusMutation.isPending || stepUp.pending) return;
+            stepUp.reset();
+            setPending(null);
+          }}
+          onClose={
+            statusMutation.isPending || stepUp.pending
+              ? undefined
+              : () => {
+                  stepUp.reset();
+                  setPending(null);
+                }
+          }
         >
           <p>{confirmation.impact}</p>
+          <DeveloperStepUp
+            target={{
+              action: confirmation.title,
+              target: `客户：${pending.tenantName} · 员工：${pending.employee.name}（${pending.employee.phoneMasked}）`,
+              detail: `提交版本：v${pending.employee.version}（强 If-Match）；仅影响这一名员工，其他员工与整户状态不变。`,
+            }}
+            code={stepUp.code}
+            onChange={stepUp.setCode}
+            error={stepUp.error}
+            pending={statusMutation.isPending || stepUp.pending}
+          />
           <ModalActs>
-            <Button variant="sm" disabled={statusMutation.isPending} onClick={() => setPending(null)}>
+            <Button
+              variant="sm"
+              disabled={statusMutation.isPending || stepUp.pending}
+              onClick={() => {
+                if (statusMutation.isPending || stepUp.pending) return;
+                stepUp.reset();
+                setPending(null);
+              }}
+            >
               取消
             </Button>
             <Button
               variant="pri"
-              disabled={statusMutation.isPending}
+              disabled={statusMutation.isPending || stepUp.pending || !stepUp.valid}
               onClick={() => {
                 // 防重复提交：连点只发一次。
-                if (statusMutation.isPending) return;
-                statusMutation.mutate(pending);
+                if (statusMutation.isPending || stepUp.pending) return;
+                const ticket = stepUp.begin();
+                if (!ticket) return;
+                statusMutation.mutate({ target: pending, stepUpEpoch: ticket.epoch });
               }}
             >
-              {statusMutation.isPending ? '提交中…' : confirmation.confirmLabel}
+              {statusMutation.isPending || stepUp.pending ? '提交中…' : confirmation.confirmLabel}
             </Button>
           </ModalActs>
         </Modal>
@@ -1894,7 +2517,21 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
         <Modal
           title="新建员工账号"
           subtitle={`客户：${creating.tenantName}`}
-          onClose={createMutation.isPending ? undefined : () => setCreating(null)}
+          onViewportCancel={() => {
+            if (createMutation.isPending || stepUp.pending) return;
+            stepUp.reset();
+            optionsManualRef.current = false;
+            setCreating(null);
+          }}
+          onClose={
+            createMutation.isPending || stepUp.pending
+              ? undefined
+              : () => {
+                  stepUp.reset();
+                  optionsManualRef.current = false;
+                  setCreating(null);
+                }
+          }
         >
           <p className="dev-cust__note">只在这家客户下新增一名普通员工；不会创建主账号，也不会新开客户。</p>
           <FormGrid>
@@ -1904,6 +2541,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                 onChange={(value) => updateDraft({ name: value })}
                 placeholder="1-64 字"
                 error={draftError === '请填写员工姓名' || draftError === '姓名不能超过 64 个字'}
+                disabled={createMutation.isPending || stepUp.pending}
               />
             </Field>
             <Field label="手机号" required>
@@ -1912,6 +2550,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                 onChange={(value) => updateDraft({ phone: value })}
                 placeholder="11 位手机号"
                 error={draftError?.startsWith('手机号') === true}
+                disabled={createMutation.isPending || stepUp.pending}
               />
             </Field>
           </FormGrid>
@@ -1924,7 +2563,12 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
               <Alert kind="warn">
                 <div>候选读取失败，暂时不能提交。</div>
                 <ModalActs>
-                  <Button variant="sm" onClick={() => void options.refetch()}>
+                  <Button
+                    variant="sm"
+                    onClick={() =>
+                      void runManualRequest(optionsManualRef, () => options.refetch())
+                    }
+                  >
                     重试
                   </Button>
                 </ModalActs>
@@ -1937,6 +2581,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                   <input
                     type="checkbox"
                     checked={creating.draft.companyIds.includes(item.id)}
+                    disabled={createMutation.isPending || stepUp.pending}
                     onChange={() => updateDraft({ companyIds: toggleId(creating.draft.companyIds, item.id) })}
                   />
                   <span>{item.name}</span>
@@ -1955,6 +2600,7 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                   <input
                     type="checkbox"
                     checked={creating.draft.positionIds.includes(item.id)}
+                    disabled={createMutation.isPending || stepUp.pending}
                     onChange={() => updateDraft({ positionIds: toggleId(creating.draft.positionIds, item.id) })}
                   />
                   <span>{item.name}</span>
@@ -1974,8 +2620,8 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                     variant="sm"
                     onClick={() => {
                       setCreateProblem(null);
-                      void options.refetch();
-                      void employees.refetch();
+                      void runManualRequest(optionsManualRef, () => options.refetch());
+                      void runManualRequest(employeesManualRef, () => employees.refetch());
                     }}
                   >
                     刷新候选
@@ -1985,8 +2631,29 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
             </Alert>
           )}
 
+          <DeveloperStepUp
+            target={{
+              action: '新建普通员工账号',
+              target: `客户：${creating.tenantName} · 员工：${creating.draft.name.trim() || '（未填写姓名）'}（${creating.draft.phone.trim() || '（未填写手机号）'}）`,
+              detail: `公司 ${creating.draft.companyIds.length} 家｜岗位 ${creating.draft.positionIds.length} 个；原请求体仅提交姓名、手机号、公司与岗位。`,
+            }}
+            code={stepUp.code}
+            onChange={stepUp.setCode}
+            error={stepUp.error}
+            pending={createMutation.isPending || stepUp.pending}
+          />
+
           <ModalActs>
-            <Button variant="sm" disabled={createMutation.isPending} onClick={() => setCreating(null)}>
+            <Button
+              variant="sm"
+              disabled={createMutation.isPending || stepUp.pending}
+              onClick={() => {
+                if (createMutation.isPending || stepUp.pending) return;
+                stepUp.reset();
+                optionsManualRef.current = false;
+                setCreating(null);
+              }}
+            >
               取消
             </Button>
             <Button
@@ -1994,11 +2661,11 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
               disabled={createSubmitDisabled}
               onClick={() => {
                 // 防重复提交：连点只发一次。
-                if (createMutation.isPending) return;
+                if (createMutation.isPending || stepUp.pending) return;
                 submitCreate();
               }}
             >
-              {createMutation.isPending ? '提交中…' : '新建'}
+              {createMutation.isPending || stepUp.pending ? '提交中…' : '新建'}
             </Button>
           </ModalActs>
         </Modal>
@@ -2008,27 +2675,61 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
         <Modal
           title={tenantStatusChange!.title}
           subtitle={tenantStatusChange!.subtitle}
-          onClose={tenantStatusMutation.isPending ? undefined : () => setTenantPending(null)}
+          onViewportCancel={() => {
+            if (tenantStatusMutation.isPending || stepUp.pending) return;
+            stepUp.reset();
+            setTenantPending(null);
+          }}
+          onClose={
+            tenantStatusMutation.isPending || stepUp.pending
+              ? undefined
+              : () => {
+                  stepUp.reset();
+                  setTenantPending(null);
+                }
+          }
         >
           <p>{tenantStatusChange!.impact}</p>
+          <DeveloperStepUp
+            target={{
+              action: tenantStatusChange!.title,
+              target: `客户：${tenantPending.name}`,
+              detail: `提交版本：v${tenantPending.summary.version}（强 If-Match）｜总 ${tenantPending.summary.totalEmployees} 人（在职 ${tenantPending.summary.activeEmployees}，原已单停 ${tenantPending.summary.disabledEmployees}）`,
+            }}
+            code={stepUp.code}
+            onChange={stepUp.setCode}
+            error={stepUp.error}
+            pending={tenantStatusMutation.isPending || stepUp.pending}
+          />
           <ModalActs>
-            <Button variant="sm" disabled={tenantStatusMutation.isPending} onClick={() => setTenantPending(null)}>
+            <Button
+              variant="sm"
+              disabled={tenantStatusMutation.isPending || stepUp.pending}
+              onClick={() => {
+                if (tenantStatusMutation.isPending || stepUp.pending) return;
+                stepUp.reset();
+                setTenantPending(null);
+              }}
+            >
               取消
             </Button>
             <Button
               variant="pri"
-              disabled={tenantStatusMutation.isPending}
+              disabled={tenantStatusMutation.isPending || stepUp.pending || !stepUp.valid}
               onClick={() => {
-                if (tenantStatusMutation.isPending) return;
+                if (tenantStatusMutation.isPending || stepUp.pending) return;
                 if (!tenantSubmitTargetMatches(tenantPending.summary.tenantId, currentTenantId.current, tenantPending.summary.tenantId)) {
+                  stepUp.reset();
                   setTenantPending(null);
                   setTenantProblem({ kind: 'conflict', title: '客户已切换', desc: '整户操作已取消，请在当前客户上重新打开确认。' });
                   return;
                 }
-                tenantStatusMutation.mutate(tenantPending);
+                const ticket = stepUp.begin();
+                if (!ticket) return;
+                tenantStatusMutation.mutate({ target: tenantPending, stepUpEpoch: ticket.epoch });
               }}
             >
-              {tenantStatusMutation.isPending ? '提交中…' : tenantStatusChange!.confirmLabel}
+              {tenantStatusMutation.isPending || stepUp.pending ? '提交中…' : tenantStatusChange!.confirmLabel}
             </Button>
           </ModalActs>
         </Modal>
@@ -2037,42 +2738,91 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       {renameCustomer !== null && canUpdateTenant && (
         <Modal
           title="修改客户姓名"
-          subtitle={`客户：${renameCustomer.name}`}
-          onClose={renameCustomerMutation.isPending ? undefined : () => setRenameCustomer(null)}
+          subtitle={`原客户：${renameCustomer.originalName}${
+            renameCustomer.ownerPhoneMasked ? `（主账号手机号 ${renameCustomer.ownerPhoneMasked}）` : ''
+          }`}
+          onViewportCancel={() => {
+            if (renameCustomerMutation.isPending || stepUp.pending) return;
+            stepUp.reset();
+            setRenameCustomer(null);
+          }}
+          onClose={
+            renameCustomerMutation.isPending || stepUp.pending
+              ? undefined
+              : () => {
+                  stepUp.reset();
+                  setRenameCustomer(null);
+                }
+          }
         >
           <Field label="客户姓名" required>
             <Input
               value={renameCustomer.name}
-              onChange={(v) => setRenameCustomer({ ...renameCustomer, name: v })}
+              onChange={(v) => {
+                stepUp.reset();
+                setRenameCustomer({ ...renameCustomer, name: v });
+              }}
               placeholder="1-64 字"
+              disabled={renameCustomerMutation.isPending || stepUp.pending}
             />
           </Field>
           <p className="dev-cust__note">同时更新首位主账号的姓名，公司名称不变。</p>
           {renameInputError && <Alert kind="warn">{renameInputError}</Alert>}
+          <DeveloperStepUp
+            target={{
+              action: '修改客户姓名',
+              target: `原客户：${renameCustomer.originalName}${
+                renameCustomer.ownerPhoneMasked ? `（${renameCustomer.ownerPhoneMasked}）` : ''
+              } → 新名：${renameCustomer.name.trim() || '（未填写姓名）'}`,
+              detail: `提交版本：v${renameCustomer.version}（强 If-Match）；同时更新首位主账号姓名，公司名称不变。`,
+            }}
+            code={stepUp.code}
+            onChange={stepUp.setCode}
+            error={stepUp.error}
+            pending={renameCustomerMutation.isPending || stepUp.pending}
+          />
           <ModalActs>
-            <Button variant="sm" disabled={renameCustomerMutation.isPending} onClick={() => setRenameCustomer(null)}>
+            <Button
+              variant="sm"
+              disabled={renameCustomerMutation.isPending || stepUp.pending}
+              onClick={() => {
+                if (renameCustomerMutation.isPending || stepUp.pending) return;
+                stepUp.reset();
+                setRenameCustomer(null);
+              }}
+            >
               取消
             </Button>
             <Button
               variant="pri"
-              disabled={renameCustomerMutation.isPending}
+              disabled={renameCustomerMutation.isPending || stepUp.pending || !stepUp.valid}
               onClick={() => {
-                if (renameCustomerMutation.isPending) return;
+                if (renameCustomerMutation.isPending || stepUp.pending) return;
                 const message = validateRenameName(renameCustomer.name);
                 if (message !== null) {
                   setRenameInputError(message);
                   return;
                 }
                 if (!renameTargetMatches(currentTenantId.current, renameCustomer.tenantId)) {
+                  stepUp.reset();
                   setRenameCustomer(null);
                   setRenameProblem({ kind: 'conflict', title: '客户已切换', desc: '改名已取消，请重新选择客户。' });
                   return;
                 }
                 setRenameInputError(null);
-                renameCustomerMutation.mutate({ ...renameCustomer, name: renameCustomer.name.trim() });
+                const ticket = stepUp.begin();
+                if (!ticket) return;
+                renameCustomerMutation.mutate({
+                  target: {
+                    tenantId: renameCustomer.tenantId,
+                    version: renameCustomer.version,
+                    name: renameCustomer.name.trim(),
+                  },
+                  stepUpEpoch: ticket.epoch,
+                });
               }}
             >
-              {renameCustomerMutation.isPending ? '提交中…' : '确认改名'}
+              {renameCustomerMutation.isPending || stepUp.pending ? '提交中…' : '确认改名'}
             </Button>
           </ModalActs>
         </Modal>
@@ -2081,42 +2831,92 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       {renameEmployee !== null && canUpdate && (
         <Modal
           title="修改员工姓名"
-          subtitle={`员工：${renameEmployee.name}`}
-          onClose={renameEmployeeMutation.isPending ? undefined : () => setRenameEmployee(null)}
+          subtitle={`原员工：${renameEmployee.originalName}（${renameEmployee.phoneMasked}）`}
+          onViewportCancel={() => {
+            if (renameEmployeeMutation.isPending || stepUp.pending) return;
+            stepUp.reset();
+            setRenameEmployee(null);
+          }}
+          onClose={
+            renameEmployeeMutation.isPending || stepUp.pending
+              ? undefined
+              : () => {
+                  stepUp.reset();
+                  setRenameEmployee(null);
+                }
+          }
         >
           <Field label="员工姓名" required>
             <Input
               value={renameEmployee.name}
-              onChange={(v) => setRenameEmployee({ ...renameEmployee, name: v })}
+              onChange={(v) => {
+                stepUp.reset();
+                setRenameEmployee({ ...renameEmployee, name: v });
+              }}
               placeholder="1-64 字"
+              disabled={renameEmployeeMutation.isPending || stepUp.pending}
             />
           </Field>
           <p className="dev-cust__note">只改这名员工本人的姓名，不影响主账号、整户状态或手机号。</p>
           {renameInputError && <Alert kind="warn">{renameInputError}</Alert>}
+          <DeveloperStepUp
+            target={{
+              action: '修改员工姓名',
+              target: `客户：${
+                selected?.tenantId === renameEmployee.tenantId ? selected.name : '（当前客户）'
+              } · 原员工：${renameEmployee.originalName}（${renameEmployee.phoneMasked}） → 新名：${
+                renameEmployee.name.trim() || '（未填写姓名）'
+              }`,
+              detail: `提交版本：v${renameEmployee.version}（强 If-Match）；只改这名员工本人的姓名，不影响主账号、整户状态或手机号。`,
+            }}
+            code={stepUp.code}
+            onChange={stepUp.setCode}
+            error={stepUp.error}
+            pending={renameEmployeeMutation.isPending || stepUp.pending}
+          />
           <ModalActs>
-            <Button variant="sm" disabled={renameEmployeeMutation.isPending} onClick={() => setRenameEmployee(null)}>
+            <Button
+              variant="sm"
+              disabled={renameEmployeeMutation.isPending || stepUp.pending}
+              onClick={() => {
+                if (renameEmployeeMutation.isPending || stepUp.pending) return;
+                stepUp.reset();
+                setRenameEmployee(null);
+              }}
+            >
               取消
             </Button>
             <Button
               variant="pri"
-              disabled={renameEmployeeMutation.isPending}
+              disabled={renameEmployeeMutation.isPending || stepUp.pending || !stepUp.valid}
               onClick={() => {
-                if (renameEmployeeMutation.isPending) return;
+                if (renameEmployeeMutation.isPending || stepUp.pending) return;
                 const message = validateRenameName(renameEmployee.name);
                 if (message !== null) {
                   setRenameInputError(message);
                   return;
                 }
                 if (!renameTargetMatches(currentTenantId.current, renameEmployee.tenantId)) {
+                  stepUp.reset();
                   setRenameEmployee(null);
                   setRenameProblem({ kind: 'conflict', title: '客户已切换', desc: '改名已取消，请重新选择客户。' });
                   return;
                 }
                 setRenameInputError(null);
-                renameEmployeeMutation.mutate({ ...renameEmployee, name: renameEmployee.name.trim() });
+                const ticket = stepUp.begin();
+                if (!ticket) return;
+                renameEmployeeMutation.mutate({
+                  target: {
+                    tenantId: renameEmployee.tenantId,
+                    employeeId: renameEmployee.employeeId,
+                    version: renameEmployee.version,
+                    name: renameEmployee.name.trim(),
+                  },
+                  stepUpEpoch: ticket.epoch,
+                });
               }}
             >
-              {renameEmployeeMutation.isPending ? '提交中…' : '确认改名'}
+              {renameEmployeeMutation.isPending || stepUp.pending ? '提交中…' : '确认改名'}
             </Button>
           </ModalActs>
         </Modal>
@@ -2125,11 +2925,27 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       {tenantDraft !== null && canCreateTenant && (
         <Modal
           title="新开客户"
-          onClose={createTenantMutation.isPending ? undefined : () => setTenantDraft(null)}
+          onViewportCancel={() => {
+            if (createTenantMutation.isPending || stepUp.pending) return;
+            stepUp.reset();
+            setTenantDraft(null);
+          }}
+          onClose={
+            createTenantMutation.isPending || stepUp.pending
+              ? undefined
+              : () => {
+                  stepUp.reset();
+                  setTenantDraft(null);
+                }
+          }
         >
           <TenantCreateFormFields
             draft={tenantDraft}
-            onChange={(patch) => setTenantDraft({ ...tenantDraft, ...patch })}
+            disabled={createTenantMutation.isPending || stepUp.pending}
+            onChange={(patch) => {
+              stepUp.reset();
+              setTenantDraft({ ...tenantDraft, ...patch });
+            }}
           />
           {tenantDraftError && <Alert kind="warn">{tenantDraftError}</Alert>}
           {tenantCreateProblem && (
@@ -2138,15 +2954,34 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
               <div className="muted">{tenantCreateProblem.desc}</div>
             </Alert>
           )}
+          <DeveloperStepUp
+            target={{
+              action: '新开轻单客户',
+              target: `客户/首位主账号：${tenantDraft.name.trim() || '（未填写）'}｜公司：${tenantDraft.companyName.trim() || '（未填写）'}｜手机号：${tenantDraft.phone || '（未填写）'}`,
+              detail: '原请求体仅提交客户姓名、公司名称与手机号；会同时创建首家公司、零权限岗位与首位主账号。',
+            }}
+            code={stepUp.code}
+            onChange={stepUp.setCode}
+            error={stepUp.error}
+            pending={createTenantMutation.isPending || stepUp.pending}
+          />
           <ModalActs>
-            <Button variant="sm" disabled={createTenantMutation.isPending} onClick={() => setTenantDraft(null)}>
+            <Button
+              variant="sm"
+              disabled={createTenantMutation.isPending || stepUp.pending}
+              onClick={() => {
+                if (createTenantMutation.isPending || stepUp.pending) return;
+                stepUp.reset();
+                setTenantDraft(null);
+              }}
+            >
               取消
             </Button>
             <Button
               variant="pri"
-              disabled={createTenantMutation.isPending}
+              disabled={createTenantMutation.isPending || stepUp.pending || !stepUp.valid}
               onClick={() => {
-                if (createTenantMutation.isPending) return;
+                if (createTenantMutation.isPending || stepUp.pending) return;
                 const message = validateTenantDraft(tenantDraft);
                 if (message !== null) {
                   setTenantDraftError(message);
@@ -2154,10 +2989,15 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
                 }
                 setTenantDraftError(null);
                 setTenantCreateProblem(null);
-                createTenantMutation.mutate(tenantDraftPayload(tenantDraft));
+                const ticket = stepUp.begin();
+                if (!ticket) return;
+                createTenantMutation.mutate({
+                  body: tenantDraftPayload(tenantDraft),
+                  stepUpEpoch: ticket.epoch,
+                });
               }}
             >
-              {createTenantMutation.isPending ? '提交中…' : '确认开户'}
+              {createTenantMutation.isPending || stepUp.pending ? '提交中…' : '确认开户'}
             </Button>
           </ModalActs>
         </Modal>
@@ -2169,7 +3009,9 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
           records={recordsError === null ? recordsQuery.data?.items : undefined}
           loading={recordsQuery.isFetching && recordsQuery.data === undefined}
           error={recordsError}
-          onRetry={() => void recordsQuery.refetch()}
+          onRetry={() =>
+            void runManualRequest(recordsManualRef, () => recordsQuery.refetch())
+          }
           onClose={closeEmployeeRecords}
         />
       )}
@@ -2177,7 +3019,10 @@ export function CustomerDirectoryPage({ api = createDeveloperCustomersApi(), ini
       {issueConfirmOpen && issueConfirm !== null && (
         <EmployeePasswordIssueConfirmDialog
           target={issueConfirm}
-          pending={issuePending}
+          pending={issuePending || stepUp.pending}
+          stepUpCode={stepUp.code}
+          onStepUpCodeChange={stepUp.setCode}
+          stepUpError={stepUp.error}
           onCancel={cancelIssuePassword}
           onConfirm={() => void confirmIssuePassword()}
         />

@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  DeveloperMfaFactorError,
+  loadDeveloperMfaKeyRing,
+  type DeveloperMfaKeyRing,
+} from '../modules/developer/mfa-factors.js';
 
 /**
  * 环境变量校验（启动 fail-fast）。
@@ -87,6 +92,11 @@ export const EnvSchema = z.object({
   PUBLIC_BASE_URL: optionalString,
   /** 开发者后台独立私有 Origin；空 = 未设置，保持回退 PUBLIC_BASE_URL 的原行为。 */
   DEVELOPER_BASE_URL: optionalString,
+  /**
+   * 运维双重验证版本化主密钥文件（仅后端读取；只接受受限 JSON 文件路径）。
+   * 留空/缺失/非法时仅运维 MFA 不可用，不阻塞员工配置加载。
+   */
+  DEVELOPER_MFA_KEY_FILE: optionalString,
   /** 反向代理信任策略；默认 false，避免 `X-Forwarded-For` 伪造 `request.ip`。 */
   TRUST_PROXY,
 });
@@ -159,11 +169,54 @@ export interface AppConfig {
   readonly publicBaseUrl: string;
   /** 开发者后台唯一可信私有 Origin；空串 = 未设置（保持原行为）。 */
   readonly developerBaseUrl: string;
+  /** 运维 MFA 主密钥文件路径；仅服务端读取，空串表示未配置。 */
+  readonly developerMfaKeyFile: string;
+  /** 主密钥文件加载状态；异常只拒绝运维 MFA，不影响员工配置与启动。 */
+  readonly developerMfaKeyStatus: DeveloperMfaKeyStatus;
+  /**
+   * 已加载的版本化密钥环：不可枚举、不可序列化，禁止写入日志/响应。
+   * 缺失或非法文件时为 null，由运维认证 fail-closed。
+   */
+  readonly developerMfaKeyRing: DeveloperMfaKeyRing | null;
   /**
    * Fastify `trustProxy`：`false` 不信任代理头；`true` 信任全部；
    * 数组 = 只信任列出的地址 / 网段。
    */
   readonly trustProxy: boolean | readonly string[];
+}
+
+export type DeveloperMfaKeyStatus = 'not_configured' | 'ready' | 'missing' | 'invalid';
+
+interface LoadedDeveloperMfaKey {
+  readonly file: string;
+  readonly status: DeveloperMfaKeyStatus;
+  readonly ring: DeveloperMfaKeyRing | null;
+}
+
+function loadDeveloperMfaKeyConfig(filePath: string | undefined): LoadedDeveloperMfaKey {
+  if (!filePath) return { file: '', status: 'not_configured', ring: null };
+  try {
+    return { file: filePath, status: 'ready', ring: loadDeveloperMfaKeyRing(filePath) };
+  } catch (error) {
+    const status: DeveloperMfaKeyStatus =
+      error instanceof DeveloperMfaFactorError && error.code === 'MFA_KEY_FILE_UNAVAILABLE'
+        ? 'missing'
+        : 'invalid';
+    return { file: filePath, status, ring: null };
+  }
+}
+
+function attachDeveloperMfaKeyRing(
+  config: Omit<AppConfig, 'developerMfaKeyRing'>,
+  ring: DeveloperMfaKeyRing | null,
+): AppConfig {
+  Object.defineProperty(config, 'developerMfaKeyRing', {
+    value: ring,
+    enumerable: false,
+    writable: false,
+    configurable: false,
+  });
+  return Object.freeze(config) as AppConfig;
 }
 
 /**
@@ -262,7 +315,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const publicBaseUrl = (value.PUBLIC_BASE_URL ?? '').replace(/\/+$/, '');
   assertPublicBaseUrl(publicBaseUrl, value.NODE_ENV);
   const developerBaseUrl = normalizeDeveloperBaseUrl(value.DEVELOPER_BASE_URL ?? '', value.NODE_ENV);
-  return Object.freeze({
+  const mfaKey = loadDeveloperMfaKeyConfig(value.DEVELOPER_MFA_KEY_FILE);
+  const base: Omit<AppConfig, 'developerMfaKeyRing'> = {
     nodeEnv: value.NODE_ENV,
     port: value.PORT,
     host: value.HOST,
@@ -279,10 +333,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     appTimezone: value.APP_TIMEZONE,
     publicBaseUrl,
     developerBaseUrl,
+    developerMfaKeyFile: mfaKey.file,
+    developerMfaKeyStatus: mfaKey.status,
     trustProxy: Array.isArray(value.TRUST_PROXY)
       ? Object.freeze([...value.TRUST_PROXY])
       : value.TRUST_PROXY,
-  });
+  };
+  return attachDeveloperMfaKeyRing(base, mfaKey.ring);
 }
 
 export class ConfigError extends Error {
@@ -294,7 +351,8 @@ export class ConfigError extends Error {
 
 /** 仅用于测试与本地开发的默认配置（不读环境变量）。 */
 export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
-  return Object.freeze({
+  const { developerMfaKeyRing = null, ...rest } = overrides;
+  const base: Omit<AppConfig, 'developerMfaKeyRing'> = {
     nodeEnv: 'test',
     port: 3000,
     host: '127.0.0.1',
@@ -311,7 +369,10 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     appTimezone: 'Asia/Shanghai',
     publicBaseUrl: '',
     developerBaseUrl: '',
+    developerMfaKeyFile: '',
+    developerMfaKeyStatus: 'not_configured',
     trustProxy: false,
-    ...overrides,
-  });
+    ...rest,
+  };
+  return attachDeveloperMfaKeyRing(base, developerMfaKeyRing);
 }

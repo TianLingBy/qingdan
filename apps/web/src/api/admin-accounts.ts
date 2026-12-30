@@ -1,4 +1,8 @@
 import { ApiClient, apiClient } from './client';
+import {
+  developerInteractionHeaders,
+  type DeveloperInteractionOptions,
+} from './developer-interaction';
 
 /**
  * 管理员账号（开发者控制台）API。
@@ -50,8 +54,22 @@ export interface AdminAccountListQuery {
   readonly limit?: number;
 }
 
-export interface AdminAccountsRequestOptions {
+export interface AdminAccountsRequestOptions extends DeveloperInteractionOptions {
   readonly signal?: AbortSignal;
+  /**
+   * #659 6A：敏感写（仅 create / setStatus）本次确认的 6 位动态码。
+   * 只进本次请求头的 X-Developer-TOTP + X-Developer-Interaction: manual，
+   * 不写入 body、URL、query cache 或持久化；其他方法忽略该字段。
+   */
+  readonly totp?: string;
+}
+
+function stepUpHeaders(totp: string | undefined): Record<string, string> | undefined {
+  if (totp === undefined) return undefined;
+  return {
+    'X-Developer-TOTP': totp,
+    ...developerInteractionHeaders('manual'),
+  };
 }
 
 export interface AdminAccountsApi {
@@ -75,20 +93,29 @@ export const adminAccountKeys = {
 export function createAdminAccountsApi(client: ApiClient = apiClient): AdminAccountsApi {
   return {
     list(query: AdminAccountListQuery = {}, options?: AdminAccountsRequestOptions) {
+      const headers = developerInteractionHeaders(options?.interaction);
       return client.get<AdminAccountPage>('/admin-accounts', {
         query: {
           cursor: query.cursor ?? undefined,
           limit: query.limit,
         },
+        ...(Object.keys(headers).length > 0 ? { headers } : {}),
         signal: options?.signal,
       });
     },
     create(input: AdminAccountCreateInput, options?: AdminAccountsRequestOptions) {
       // 只构造契约字段，不把调用方运行时的额外属性透传给后端。
+      const headers = {
+        ...developerInteractionHeaders(options?.interaction),
+        ...(stepUpHeaders(options?.totp) ?? {}),
+      };
       return client.post<AdminAccount>(
         '/admin-accounts',
         { name: input.name, phone: input.phone },
-        { signal: options?.signal },
+        {
+          ...(Object.keys(headers).length > 0 ? { headers } : {}),
+          ...(options?.signal ? { signal: options.signal } : {}),
+        },
       );
     },
     setStatus(
@@ -97,10 +124,18 @@ export function createAdminAccountsApi(client: ApiClient = apiClient): AdminAcco
       version: number,
       options?: AdminAccountsRequestOptions,
     ) {
+      const headers = {
+        'If-Match': `"${version}"`,
+        ...developerInteractionHeaders(options?.interaction),
+        ...(stepUpHeaders(options?.totp) ?? {}),
+      };
       return client.patch<AdminAccount>(
         `/admin-accounts/${encodeURIComponent(id)}`,
         { status },
-        { headers: { 'If-Match': `"${version}"` }, signal: options?.signal },
+        {
+          headers,
+          ...(options?.signal ? { signal: options.signal } : {}),
+        },
       );
     },
   };

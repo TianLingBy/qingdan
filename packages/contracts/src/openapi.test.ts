@@ -70,4 +70,73 @@ describe('OpenAPI 3.1 发射', () => {
     const header = op.responses?.['200']?.headers?.ETag;
     expect(header?.schema).toMatchObject({ type: 'string', pattern: '^"\\d+"$' });
   });
+
+  it('11 个敏感运维写操作声明必填 X-Developer-TOTP 6 位请求头，不波及员工/D111/认证/读端点', () => {
+    const expected = [
+      'api_integration.admin_account.create',
+      'api_integration.admin_account.update',
+      'developer_access.account.permissions.update',
+      'developer_employee_password.grant.update',
+      'developer_employee_password.employee.issue',
+      'developer_customer_accounts.employee.create',
+      'developer_customer_accounts.employee.status',
+      'developer_customer_accounts.employee.rename',
+      'developer_tenants.customer.create',
+      'developer_tenants.customer.status',
+      'developer_tenants.customer.rename',
+    ].sort();
+    type Param = {
+      name?: string;
+      in?: string;
+      required?: boolean;
+      schema?: Record<string, unknown>;
+    };
+    const marked: string[] = [];
+    for (const [path, methods] of Object.entries(doc.paths)) {
+      for (const [method, raw] of Object.entries(methods as Record<string, Record<string, unknown>>)) {
+        const op = raw as { operationId?: string; parameters?: Param[] };
+        const headers = (op.parameters ?? []).filter(
+          (param) => param.in === 'header' && param.name === 'X-Developer-TOTP',
+        );
+        if (headers.length === 0) continue;
+        marked.push(op.operationId ?? '');
+        expect(headers, `${method} ${path}`).toHaveLength(1);
+        expect(headers[0], `${method} ${path}`).toMatchObject({
+          name: 'X-Developer-TOTP',
+          in: 'header',
+          required: true,
+        });
+        expect(headers[0]?.schema, `${method} ${path}`).toEqual({
+          type: 'string',
+          pattern: '^\\d{6}$',
+        });
+        expect(method, `${method} ${path}`).not.toBe('get');
+        expect(path, `${method} ${path}`).toMatch(/^\/api\/v1\/(?:admin-accounts|developer\/customers)/);
+      }
+    }
+    expect(marked.sort()).toEqual(expected);
+
+    for (const path of [
+      '/api/v1/developer/auth/password/login',
+      '/api/v1/developer/auth/password/change',
+      '/api/v1/developer/auth/logout',
+      '/api/v1/developer/auth/mfa/verify',
+      '/api/v1/developer/auth/mfa/regenerate',
+      '/api/v1/developer/auth/logout-all',
+      '/api/v1/developer/auth/security-events',
+      '/api/v1/developer/business/sales',
+      '/api/v1/developer/overview',
+      '/api/v1/developer/audit-logs',
+      '/api/v1/admin-accounts',
+    ]) {
+      const methods = doc.paths[path] as Record<string, { operationId?: string; parameters?: Param[] }>;
+      for (const [method, op] of Object.entries(methods)) {
+        if (path === '/api/v1/admin-accounts' && method !== 'get') continue;
+        expect(
+          (op.parameters ?? []).some((param) => param.in === 'header' && param.name === 'X-Developer-TOTP'),
+          `${method} ${path}`,
+        ).toBe(false);
+      }
+    }
+  });
 });

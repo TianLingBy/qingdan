@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { defineRoute, type RouteDef } from './registry.js';
 import { PageQuerySchema, pageSchema } from './pagination.js';
+import { DEVELOPER_STEP_UP_REQUEST_HEADERS } from './http.js';
 
 /**
  * #600 B1：开发者「客户账号」契约（只有输入输出 schema；路由与正式授权点留 B2，
@@ -251,7 +252,10 @@ export const DEVELOPER_CUSTOMER_ROUTES: readonly RouteDef[] = [
     summary: '停用 / 恢复指定客户内的个人账号（独立 update 授予；强 If-Match；不复活旧凭证）',
     audit: { kind: 'write' },
     requiresIfMatch: true,
-    request: { body: DeveloperCustomerEmployeeStatusInputSchema },
+    request: {
+      body: DeveloperCustomerEmployeeStatusInputSchema,
+      headers: DEVELOPER_STEP_UP_REQUEST_HEADERS,
+    },
     response: { status: 200, schema: DeveloperCustomerEmployeeSchema },
   }),
   defineRoute({
@@ -274,7 +278,10 @@ export const DEVELOPER_CUSTOMER_ROUTES: readonly RouteDef[] = [
     summary: '整户暂停/恢复（独立 update 授予；强 If-Match；全户撤销且不改个人状态）',
     audit: { kind: 'write' },
     requiresIfMatch: true,
-    request: { body: DeveloperTenantStatusInputSchema },
+    request: {
+      body: DeveloperTenantStatusInputSchema,
+      headers: DEVELOPER_STEP_UP_REQUEST_HEADERS,
+    },
     response: { status: 200, schema: DeveloperTenantStatusSchema },
   }),
   defineRoute({
@@ -286,7 +293,10 @@ export const DEVELOPER_CUSTOMER_ROUTES: readonly RouteDef[] = [
     action: 'create',
     summary: '新开轻单客户（tenant+首家公司+零权限岗位+首位 owner，一次事务；需专用写通道）',
     audit: { kind: 'write' },
-    request: { body: DeveloperCustomerCreateInputSchema },
+    request: {
+      body: DeveloperCustomerCreateInputSchema,
+      headers: DEVELOPER_STEP_UP_REQUEST_HEADERS,
+    },
     response: { status: 201, schema: DeveloperCustomerCreatedSchema },
   }),
   defineRoute({
@@ -299,7 +309,10 @@ export const DEVELOPER_CUSTOMER_ROUTES: readonly RouteDef[] = [
     summary: '改客户姓名（与首位 owner 姓名同事务；沿用 developer_tenants.update；强 If-Match）',
     audit: { kind: 'write' },
     requiresIfMatch: true,
-    request: { body: DeveloperCustomerNameInputSchema },
+    request: {
+      body: DeveloperCustomerNameInputSchema,
+      headers: DEVELOPER_STEP_UP_REQUEST_HEADERS,
+    },
     response: { status: 200, schema: DeveloperCustomerNameSchema },
   }),
   defineRoute({
@@ -311,7 +324,10 @@ export const DEVELOPER_CUSTOMER_ROUTES: readonly RouteDef[] = [
     summary: '改该户普通员工姓名（仅非 owner；沿用 developer_customer_accounts.update；强 If-Match）',
     audit: { kind: 'write' },
     requiresIfMatch: true,
-    request: { body: DeveloperCustomerNameInputSchema },
+    request: {
+      body: DeveloperCustomerNameInputSchema,
+      headers: DEVELOPER_STEP_UP_REQUEST_HEADERS,
+    },
     response: { status: 200, schema: DeveloperCustomerEmployeeSchema },
   }),
 ];

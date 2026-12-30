@@ -11,9 +11,26 @@ import type { SmsSender } from '../../platform/sms/tencent.js';
 import { hashLoginCode } from '../platform/usecases/send-code.js';
 import { auditDeveloper } from './accounts.js';
 import { projectDeveloperIdentity } from './identity-projection.js';
+import { getMfaState, touchSession } from './mfa-state.js';
 
 const AUTH = 'api_integration.admin_auth';
 export const ADMIN_SESSION_COOKIE_NAME = 'qingdan_admin_session';
+/** #659 阶段 5 前端手动操作保活契约：仅前台用户交互触发的请求显式携带该头与 manual。 */
+export const DEVELOPER_INTERACTION_HEADER = 'X-Developer-Interaction';
+export const DEVELOPER_INTERACTION_VALUE = 'manual';
+const KEEPALIVE_DENIED_OPERATIONS: ReadonlySet<string> = new Set([
+  'api_integration.admin_auth.me',
+  'api_integration.admin_auth.security_events',
+]);
+export type DeveloperSessionAuthConfig = Pick<
+  AppConfig,
+  | 'nodeEnv'
+  | 'publicBaseUrl'
+  | 'developerBaseUrl'
+  | 'developerMfaKeyRing'
+  | 'developerMfaKeyFile'
+  | 'developerMfaKeyStatus'
+>;
 const DAY_SECONDS = 86400;
 type Scope =
   | 'api_integration.read'
@@ -63,6 +80,13 @@ function requiredDb(database: Database | null) {
 function unauthenticated() {
   return new AppError('UNAUTHENTICATED', '开发者账号或凭证无效');
 }
+function assertAdminSmsAvailable(config: AppConfig) {
+  // #659：生产环境或显式配置 MFA 时，运维短信发送/登录两个入口一律停用，员工登录不变；
+  // 仅非生产且未配置 MFA 时保留合成测试短信兼容。
+  if (config.nodeEnv === 'production' || isExplicitDeveloperMfaConfiguration(config)) {
+    throw new AppError('FORBIDDEN', '当前环境已停用运维短信登录');
+  }
+}
 function tokenFrom(request: FastifyRequest) {
   if (request.headers.authorization) throw unauthenticated();
   const token = parseCookieHeader(request.headers.cookie, ADMIN_SESSION_COOKIE_NAME);
@@ -70,16 +94,16 @@ function tokenFrom(request: FastifyRequest) {
 }
 function setCookie(ctx: CookieContext, token: string) {
   const maxAge = token ? ctx.config.sessionTtlDays * DAY_SECONDS : 0;
-  const secure = ctx.config.nodeEnv === 'production' ? '; Secure' : '';
   ctx.reply.header(
     'Set-Cookie',
-    `${ADMIN_SESSION_COOKIE_NAME}=${token}; Path=/api/v1; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure}`,
+    `${ADMIN_SESSION_COOKIE_NAME}=${token}; Path=/api/v1; Max-Age=${maxAge}; HttpOnly; SameSite=Strict; Secure`,
   );
 }
 const adminCodeHash = (phone: string, code: string, config: AppConfig) =>
   hashLoginCode(`admin:${phone}`, code, config.loginCodePepper);
 
 export async function sendAdminCode(ctx: CookieContext & { smsSender: SmsSender }) {
+  assertAdminSmsAvailable(ctx.config);
   const db = requiredDb(ctx.database);
   const input = AdminSendCodeInputSchema.safeParse(ctx.request.body);
   if (!input.success) throw new AppError('VALIDATION_FAILED', '手机号格式错误');
@@ -167,6 +191,7 @@ export async function sendAdminCode(ctx: CookieContext & { smsSender: SmsSender 
 }
 
 export async function loginAdmin(ctx: CookieContext) {
+  assertAdminSmsAvailable(ctx.config);
   const db = requiredDb(ctx.database);
   if (ctx.request.headers.authorization) throw unauthenticated();
   const input = AdminLoginInputSchema.safeParse(ctx.request.body);
@@ -227,10 +252,134 @@ export async function loginAdmin(ctx: CookieContext) {
   return session.identity;
 }
 
-export async function resolveAdminSession(database: Database | null, request: FastifyRequest) {
+export function isExplicitDeveloperMfaConfiguration(
+  config: Pick<
+    AppConfig,
+    'developerMfaKeyRing' | 'developerMfaKeyFile' | 'developerMfaKeyStatus'
+  >,
+): boolean {
+  return (
+    config.developerMfaKeyRing !== null ||
+    config.developerMfaKeyFile.trim() !== '' ||
+    config.developerMfaKeyStatus !== 'not_configured'
+  );
+}
+
+/** 生产或显式配置 MFA 时必须验证真实已双因素验证的会话；仅非生产且未配置 MFA 保留旧兼容。 */
+export function requiresVerifiedDeveloperSession(
+  config: Pick<AppConfig, 'nodeEnv'> &
+    Pick<AppConfig, 'developerMfaKeyRing' | 'developerMfaKeyFile' | 'developerMfaKeyStatus'>,
+): boolean {
+  return config.nodeEnv === 'production' || isExplicitDeveloperMfaConfiguration(config);
+}
+
+function headerString(request: FastifyRequest, name: string): string | undefined {
+  const raw = request.headers[name];
+  if (Array.isArray(raw)) return raw.length === 1 ? raw[0] : undefined;
+  return typeof raw === 'string' ? raw : undefined;
+}
+
+function strictOriginOf(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    const origin = new URL(value).origin;
+    return origin === 'null' ? null : origin;
+  } catch {
+    return null;
+  }
+}
+
+function isTrustedKeepAliveOrigin(
+  request: FastifyRequest,
+  config: Pick<AppConfig, 'publicBaseUrl' | 'developerBaseUrl'>,
+): boolean {
+  const configured = strictOriginOf(config.developerBaseUrl || config.publicBaseUrl);
+  if (!configured) return false;
+  const candidate =
+    strictOriginOf(headerString(request, 'origin')) ??
+    strictOriginOf(headerString(request, 'referer'));
+  return candidate === configured;
+}
+
+/**
+ * 只有显式前台手动操作标记 + 严格同源来源 + 非轮询/me/提醒路由才允许更新活动时间；
+ * 普通轮询、/me、安全提醒与无标记请求只校验不保活。
+ */
+export function shouldKeepAliveDeveloperSession(
+  request: FastifyRequest,
+  config: Pick<AppConfig, 'publicBaseUrl' | 'developerBaseUrl'>,
+): boolean {
+  const marker = headerString(request, DEVELOPER_INTERACTION_HEADER.toLowerCase());
+  if (marker === undefined || marker.trim() !== DEVELOPER_INTERACTION_VALUE) return false;
+  const operationId = (
+    request.routeOptions?.config as { operationId?: unknown } | undefined
+  )?.operationId;
+  if (
+    typeof operationId !== 'string' ||
+    operationId === '' ||
+    KEEPALIVE_DENIED_OPERATIONS.has(operationId)
+  ) {
+    return false;
+  }
+  return isTrustedKeepAliveOrigin(request, config);
+}
+
+export async function resolveAdminSession(
+  database: Database | null,
+  request: FastifyRequest,
+  config?: DeveloperSessionAuthConfig,
+) {
   const db = requiredDb(database);
   const token = tokenFrom(request);
   if (!token) throw unauthenticated();
+  if (config && requiresVerifiedDeveloperSession(config)) {
+    const keyRing = config.developerMfaKeyRing;
+    if (!keyRing) throw unauthenticated();
+    const keepAlive = shouldKeepAliveDeveloperSession(request, config);
+    return db.transaction(async (tx) => {
+      const sessionRows = await tx.query<{ id: string; account_id: string }>(
+        'SELECT id, account_id FROM admin_session WHERE token_hash = $1',
+        [hashSessionToken(token)],
+      );
+      const session = sessionRows.rows[0];
+      if (!session) throw unauthenticated();
+      const touched = await touchSession(tx, {
+        sessionId: session.id,
+        accountId: session.account_id,
+        touch: keepAlive,
+      });
+      if (!touched.valid || touched.credentialVersion === undefined) throw unauthenticated();
+      const state = await getMfaState(tx, session.account_id);
+      if (
+        !state ||
+        state.totpEnabledAt === null ||
+        state.totpSuspendedAt !== null ||
+        state.totpKeyVersion === null ||
+        state.credentialVersion !== touched.credentialVersion
+      ) {
+        throw unauthenticated();
+      }
+      let keyVersions: number[];
+      try {
+        keyVersions = keyRing.keyVersions;
+      } catch {
+        throw unauthenticated();
+      }
+      if (!keyVersions.includes(state.totpKeyVersion)) throw unauthenticated();
+      const accountRows = await tx.query<Account>(
+        `SELECT id,name,can_create,can_update,can_read_customer_accounts,can_create_customer_accounts,
+                can_update_customer_accounts,can_create_tenants,can_update_tenants,
+                can_read_developer_access,can_update_developer_access,can_read_employee_login,
+                can_issue_employee_password,can_read_developer_overview,can_read_developer_audit
+           FROM admin_account WHERE id = $1 AND status = 'active'`,
+        [session.account_id],
+      );
+      const account = accountRows.rows[0];
+      if (!account) throw unauthenticated();
+      const projected = await projectDeveloperIdentity(tx, account, session.id);
+      return { ...projected, sessionId: session.id };
+    });
+  }
   const {
     rows: [row],
   } = await db.query<Account & { session_id: string }>(
@@ -244,8 +393,13 @@ export async function resolveAdminSession(database: Database | null, request: Fa
   return { ...projected, sessionId: row.session_id };
 }
 
-export async function requireAdminScope(database: Database | null, request: FastifyRequest, scope: Scope) {
-  const session = request.adminSession ?? (await resolveAdminSession(database, request));
+export async function requireAdminScope(
+  database: Database | null,
+  request: FastifyRequest,
+  scope: Scope,
+  config?: DeveloperSessionAuthConfig,
+) {
+  const session = request.adminSession ?? (await resolveAdminSession(database, request, config));
   if (!session.scopes.includes(scope)) throw new AppError('FORBIDDEN', '未授予该开发者操作权限', { scope });
   return session;
 }

@@ -44,6 +44,11 @@ import {
 import { DeveloperLogoutScreen, DeveloperNav } from './DeveloperNav';
 import { useDeveloperLogout } from './developer-session';
 import {
+  DeveloperStepUp,
+  useDeveloperStepUp,
+  type DeveloperSessionRecheckResult,
+} from './DeveloperStepUp';
+import {
   accountRowChanged,
   canConfigureEmployeePasswordGrantRow,
   canEditAccountPermissionsRow,
@@ -95,6 +100,7 @@ interface PermissionsMutationVars {
   readonly version: number;
   readonly permissions: DelegatableDeveloperPermission[];
   readonly operatorId: string;
+  readonly stepUpEpoch: number;
 }
 
 interface GrantMutationVars {
@@ -102,6 +108,7 @@ interface GrantMutationVars {
   readonly version: number;
   readonly granted: boolean;
   readonly operatorId: string;
+  readonly stepUpEpoch: number;
 }
 
 interface StatusMutationVars {
@@ -109,6 +116,14 @@ interface StatusMutationVars {
   readonly next: AdminAccountStatus;
   readonly version: number;
   readonly operatorId: string;
+  readonly stepUpEpoch: number;
+}
+
+interface CreateMutationVars {
+  readonly name: string;
+  readonly phone: string;
+  readonly operatorId: string;
+  readonly stepUpEpoch: number;
 }
 
 const STALE_ACCOUNT_MESSAGE =
@@ -161,6 +176,9 @@ export function DeveloperConsolePage() {
   const [confirmStatus, setConfirmStatus] = useState<ConfirmStatusState | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [precheckAccountId, setPrecheckAccountId] = useState<string | null>(null);
+  const [manualListPending, setManualListPending] = useState(false);
+  const [manualListError, setManualListError] = useState<unknown>(null);
+  const manualListSeqRef = useRef(0);
 
   const permissionsCacheRef = useRef(new Map<string, DeveloperAccountPermissions>());
   const identityIdRef = useRef(identityId);
@@ -169,8 +187,7 @@ export function DeveloperConsolePage() {
   const modalTokenRef = useRef(0);
   const statusTokenRef = useRef(0);
 
-  useEffect(() => {
-    permissionsCacheRef.current.clear();
+  const clearSensitiveFields = () => {
     modalTokenRef.current += 1;
     statusTokenRef.current += 1;
     setModal(null);
@@ -182,6 +199,43 @@ export function DeveloperConsolePage() {
     setFormErrors({});
     setError(null);
     setNotice(null);
+    permissionsCacheRef.current.clear();
+  };
+
+  const handleSessionInvalid = () => {
+    clearSensitiveFields();
+    queryClient.clear();
+    if (typeof window !== 'undefined') window.location.assign('/developer/login');
+  };
+
+  const recheckDeveloperSession = async (): Promise<DeveloperSessionRecheckResult> => {
+    try {
+      const latest = await developerAuthApi.me();
+      return latest.id === identityIdRef.current ? 'valid' : 'invalid';
+    } catch (e) {
+      return isUnauthorized(e) ? 'invalid' : 'unknown';
+    }
+  };
+
+  const stepUp = useDeveloperStepUp({
+    onSessionInvalid: handleSessionInvalid,
+    checkSession: recheckDeveloperSession,
+  });
+
+  const resetSensitiveUi = () => {
+    stepUp.reset();
+    clearSensitiveFields();
+  };
+
+  useEffect(() => {
+    manualListSeqRef.current += 1;
+    setManualListPending(false);
+    setManualListError(null);
+    resetSensitiveUi();
+    return () => {
+      manualListSeqRef.current += 1;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [identityId]);
 
   const listKey = ['developer', 'admin-accounts', identityId, 'list'] as const;
@@ -193,12 +247,40 @@ export function DeveloperConsolePage() {
     staleTime: 0,
     gcTime: 0,
   });
+  const effectiveListError = manualListError ?? (listQuery.isError ? listQuery.error : null);
   const accounts =
-    canRead && accessDenied === null && listQuery.isSuccess && !listQuery.isError
+    canRead &&
+    accessDenied === null &&
+    listQuery.isSuccess &&
+    !listQuery.isError &&
+    manualListError === null
       ? listQuery.data.items
       : [];
   const hasMore = listQuery.isSuccess && !listQuery.isError ? (listQuery.data.nextCursor ?? null) !== null : false;
   accountsRef.current = accounts;
+
+  const retryAccountsList = async () => {
+    if (manualListPending) return;
+    const seq = ++manualListSeqRef.current;
+    setManualListPending(true);
+    setManualListError(null);
+    try {
+      const data = await adminAccountsApi.list({ limit: 100 }, { interaction: 'manual' });
+      if (seq !== manualListSeqRef.current) return;
+      setManualListError(null);
+      queryClient.setQueryData(listKey, data);
+    } catch (e) {
+      if (seq !== manualListSeqRef.current) return;
+      setManualListError(e);
+      if (isUnauthorized(e)) {
+        handleSessionInvalid();
+        return;
+      }
+      resetSensitiveUi();
+    } finally {
+      if (seq === manualListSeqRef.current) setManualListPending(false);
+    }
+  };
 
   useEffect(() => {
     if (accessDenied === null) return;
@@ -209,17 +291,8 @@ export function DeveloperConsolePage() {
 
   useEffect(() => {
     if (!listQuery.isError) return;
-    modalTokenRef.current += 1;
-    statusTokenRef.current += 1;
-    setModal(null);
-    setConfirmStatus(null);
-    setConfirmError(null);
-    setPrecheckAccountId(null);
-    setForm(EMPTY_FORM);
-    setFormErrors({});
-    setNotice(null);
-    setError(null);
-    permissionsCacheRef.current.clear();
+    resetSensitiveUi();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listQuery.isError, listQuery.error]);
 
   useEffect(() => {
@@ -232,17 +305,8 @@ export function DeveloperConsolePage() {
     queryClient.invalidateQueries({ queryKey: ['developer', 'admin-accounts', identityIdRef.current, 'list'] });
 
   const abandonStaleAccount = async (options: { readonly reload?: boolean } = {}) => {
-    modalTokenRef.current += 1;
-    statusTokenRef.current += 1;
-    setModal(null);
-    setConfirmStatus(null);
-    setConfirmError(null);
-    setPrecheckAccountId(null);
-    setForm(EMPTY_FORM);
-    setFormErrors({});
-    setNotice(null);
+    resetSensitiveUi();
     setError(STALE_ACCOUNT_MESSAGE);
-    permissionsCacheRef.current.clear();
     if (options.reload !== false) {
       await refreshAccounts();
     }
@@ -283,7 +347,9 @@ export function DeveloperConsolePage() {
         throw new StaleAccountSnapshotError();
       }
     }
-    const snapshot = await developerOpsApi.getAccountPermissions(account.id);
+    const snapshot = await developerOpsApi.getAccountPermissions(account.id, {
+      interaction: 'manual',
+    });
     if (identityIdRef.current !== currentIdentityId) {
       throw new StaleAccountSnapshotError();
     }
@@ -333,25 +399,16 @@ export function DeveloperConsolePage() {
 
   const handleAuthFailure = (e: unknown): boolean => {
     if (e instanceof ApiError && e.status === 401) {
-      if (typeof window !== 'undefined') window.location.assign('/developer/login');
+      stepUp.reset();
+      handleSessionInvalid();
       return true;
     }
     if (e instanceof ApiError && e.status === 403) {
-      modalTokenRef.current += 1;
-      statusTokenRef.current += 1;
-      setModal(null);
-      setConfirmStatus(null);
-      setConfirmError(null);
-      setPrecheckAccountId(null);
-      setForm(EMPTY_FORM);
-      setFormErrors({});
-      permissionsCacheRef.current.clear();
+      resetSensitiveUi();
       setAccessDenied({
         title: '未获操作权限',
         desc: e.message.length > 0 ? e.message : '当前开发者账号没有执行该操作的权限。',
       });
-      setNotice(null);
-      setError(null);
       return true;
     }
     return false;
@@ -364,13 +421,7 @@ export function DeveloperConsolePage() {
     if (handleAuthFailure(e)) return;
     const message = e instanceof Error && e.message.length > 0 ? e.message : '操作失败';
     if (isVersionConflictError(e)) {
-      modalTokenRef.current += 1;
-      statusTokenRef.current += 1;
-      setModal(null);
-      setConfirmStatus(null);
-      setConfirmError(null);
-      permissionsCacheRef.current.clear();
-      setNotice(null);
+      resetSensitiveUi();
       setError('账号版本已变化，已重新加载最新账号状态，请核对后再操作（不会自动重送）。');
       await refreshAccounts();
       return;
@@ -381,26 +432,61 @@ export function DeveloperConsolePage() {
   };
 
   const createMutation = useMutation({
-    mutationFn: () => adminAccountsApi.create(normalizeAccountForm(form)),
+    mutationFn: (vars: CreateMutationVars) => {
+      if (identityIdRef.current !== vars.operatorId) {
+        return Promise.reject(new Error('当前操作身份已变化，请重新确认。'));
+      }
+      const input = stepUp.consume(vars.stepUpEpoch);
+      if (!input) {
+        return Promise.reject(new Error('动态码确认已失效，请重新输入动态码。'));
+      }
+      return adminAccountsApi.create(normalizeAccountForm({ name: vars.name, phone: vars.phone }), {
+        totp: input.totp,
+        signal: input.signal,
+      });
+    },
     retry: false,
-    onSuccess: async (created) => {
+    onSuccess: async (created, vars) => {
+      if (!stepUp.isCurrent(vars.stepUpEpoch) || identityIdRef.current !== vars.operatorId) return;
+      stepUp.reset();
       setForm(EMPTY_FORM);
+      setFormErrors({});
       setError(null);
       setNotice(`已新建账号「${created.name}」`);
       await refreshAccounts();
     },
-    onError: (e) => {
+    onError: async (e, vars) => {
+      if (identityIdRef.current !== vars.operatorId) return;
+      const outcome = await stepUp.handleFailure(vars.stepUpEpoch, e);
+      if (outcome !== 'external') return;
       if (handleAuthFailure(e)) return;
-      setError(e instanceof Error ? e.message : '新建失败');
+      const message = e instanceof Error && e.message.length > 0 ? e.message : '新建失败';
+      stepUp.showError(message);
+      setError(message);
+    },
+    onSettled: (_data, _error, vars) => {
+      if (vars) stepUp.end(vars.stepUpEpoch);
     },
   });
 
   const statusMutation = useMutation({
-    mutationFn: (vars: StatusMutationVars) =>
-      adminAccountsApi.setStatus(vars.account.id, vars.next, vars.version),
+    mutationFn: (vars: StatusMutationVars) => {
+      if (identityIdRef.current !== vars.operatorId) {
+        return Promise.reject(new Error('当前操作身份已变化，请重新确认。'));
+      }
+      const input = stepUp.consume(vars.stepUpEpoch);
+      if (!input) {
+        return Promise.reject(new Error('动态码确认已失效，请重新输入动态码。'));
+      }
+      return adminAccountsApi.setStatus(vars.account.id, vars.next, vars.version, {
+        totp: input.totp,
+        signal: input.signal,
+      });
+    },
     retry: false,
     onSuccess: async (updated, vars) => {
-      if (identityIdRef.current !== vars.operatorId) return;
+      if (!stepUp.isCurrent(vars.stepUpEpoch) || identityIdRef.current !== vars.operatorId) return;
+      stepUp.reset();
       setConfirmStatus(null);
       setConfirmError(null);
       setError(null);
@@ -409,6 +495,8 @@ export function DeveloperConsolePage() {
     },
     onError: async (e, vars) => {
       if (identityIdRef.current !== vars.operatorId) return;
+      const outcome = await stepUp.handleFailure(vars.stepUpEpoch, e);
+      if (outcome !== 'external') return;
       if (handleAuthFailure(e)) return;
       if (isVersionConflictError(e)) {
         await handleWriteFailure(e);
@@ -416,18 +504,31 @@ export function DeveloperConsolePage() {
       }
       setConfirmError(e instanceof Error && e.message.length > 0 ? e.message : '状态更新失败');
     },
+    onSettled: (_data, _error, vars) => {
+      if (vars) stepUp.end(vars.stepUpEpoch);
+    },
   });
 
   const permissionsMutation = useMutation({
-    mutationFn: (vars: PermissionsMutationVars) =>
-      developerOpsApi.updateAccountPermissions(
+    mutationFn: (vars: PermissionsMutationVars) => {
+      if (identityIdRef.current !== vars.operatorId) {
+        return Promise.reject(new Error('当前操作身份已变化，请重新确认。'));
+      }
+      const input = stepUp.consume(vars.stepUpEpoch);
+      if (!input) {
+        return Promise.reject(new Error('动态码确认已失效，请重新输入动态码。'));
+      }
+      return developerOpsApi.updateAccountPermissions(
         vars.account.id,
         { permissions: vars.permissions },
         vars.version,
-      ),
+        { totp: input.totp, signal: input.signal },
+      );
+    },
     retry: false,
     onSuccess: async (updated, vars) => {
-      if (identityIdRef.current !== vars.operatorId) return;
+      if (!stepUp.isCurrent(vars.stepUpEpoch) || identityIdRef.current !== vars.operatorId) return;
+      stepUp.reset();
       modalTokenRef.current += 1;
       setModal(null);
       setError(null);
@@ -437,6 +538,8 @@ export function DeveloperConsolePage() {
     },
     onError: async (e, vars) => {
       if (identityIdRef.current !== vars.operatorId) return;
+      const outcome = await stepUp.handleFailure(vars.stepUpEpoch, e);
+      if (outcome !== 'external') return;
       await handleWriteFailure(e, (message) => {
         setModal((current) =>
           current && (current.kind === 'edit' || current.kind === 'grant')
@@ -445,18 +548,31 @@ export function DeveloperConsolePage() {
         );
       });
     },
+    onSettled: (_data, _error, vars) => {
+      if (vars) stepUp.end(vars.stepUpEpoch);
+    },
   });
 
   const grantMutation = useMutation({
-    mutationFn: (vars: GrantMutationVars) =>
-      developerOpsApi.setEmployeePasswordGrant(
+    mutationFn: (vars: GrantMutationVars) => {
+      if (identityIdRef.current !== vars.operatorId) {
+        return Promise.reject(new Error('当前操作身份已变化，请重新确认。'));
+      }
+      const input = stepUp.consume(vars.stepUpEpoch);
+      if (!input) {
+        return Promise.reject(new Error('动态码确认已失效，请重新输入动态码。'));
+      }
+      return developerOpsApi.setEmployeePasswordGrant(
         vars.account.id,
         { granted: vars.granted },
         vars.version,
-      ),
+        { totp: input.totp, signal: input.signal },
+      );
+    },
     retry: false,
     onSuccess: async (updated, vars) => {
-      if (identityIdRef.current !== vars.operatorId) return;
+      if (!stepUp.isCurrent(vars.stepUpEpoch) || identityIdRef.current !== vars.operatorId) return;
+      stepUp.reset();
       modalTokenRef.current += 1;
       setModal(null);
       setError(null);
@@ -468,11 +584,16 @@ export function DeveloperConsolePage() {
     },
     onError: async (e, vars) => {
       if (identityIdRef.current !== vars.operatorId) return;
+      const outcome = await stepUp.handleFailure(vars.stepUpEpoch, e);
+      if (outcome !== 'external') return;
       await handleWriteFailure(e, (message) => {
         setModal((current) =>
           current && current.kind === 'grant' ? { ...current, error: message } : current,
         );
       });
+    },
+    onSettled: (_data, _error, vars) => {
+      if (vars) stepUp.end(vars.stepUpEpoch);
     },
   });
 
@@ -481,13 +602,15 @@ export function DeveloperConsolePage() {
     statusMutation.isPending ||
     permissionsMutation.isPending ||
     grantMutation.isPending ||
+    stepUp.pending ||
     precheckAccountId !== null;
-  const modalSaving = permissionsMutation.isPending || grantMutation.isPending;
+  const modalSaving = permissionsMutation.isPending || grantMutation.isPending || stepUp.pending;
   const rowActionsLocked = writeBusy || modal !== null || confirmStatus !== null;
 
   const closeModal = () => {
     if (modalSaving) return;
     modalTokenRef.current += 1;
+    stepUp.reset();
     setModal(null);
   };
 
@@ -511,6 +634,7 @@ export function DeveloperConsolePage() {
     if (kind === 'edit' && !canEditAccountPermissionsRow(latestRow, scopes)) return;
     if (kind === 'grant' && !canConfigureEmployeePasswordGrantRow(latestRow, scopes)) return;
 
+    stepUp.reset();
     setError(null);
     setNotice(null);
     const token = ++modalTokenRef.current;
@@ -570,6 +694,7 @@ export function DeveloperConsolePage() {
 
   const togglePermission = (permission: DelegatableDeveloperPermission) => {
     if (modalSaving) return;
+    stepUp.reset();
     setModal((current) => {
       if (!current || current.kind !== 'edit') return current;
       const has = current.selected.includes(permission);
@@ -601,11 +726,14 @@ export function DeveloperConsolePage() {
       await abandonStaleAccount();
       return;
     }
+    const ticket = stepUp.begin();
+    if (!ticket) return;
     permissionsMutation.mutate({
       account: row,
       version: modal.snapshot.version,
       permissions: orderedPermissions(modal.selected),
       operatorId: identity.id,
+      stepUpEpoch: ticket.epoch,
     });
   };
 
@@ -628,11 +756,14 @@ export function DeveloperConsolePage() {
       await abandonStaleAccount();
       return;
     }
+    const ticket = stepUp.begin();
+    if (!ticket) return;
     grantMutation.mutate({
       account: row,
       version: modal.snapshot.version,
       granted: !modal.snapshot.canIssueEmployeePassword,
       operatorId: identity.id,
+      stepUpEpoch: ticket.epoch,
     });
   };
 
@@ -647,6 +778,7 @@ export function DeveloperConsolePage() {
       await abandonStaleAccount();
       return;
     }
+    stepUp.reset();
     setError(null);
     setNotice(null);
 
@@ -736,11 +868,14 @@ export function DeveloperConsolePage() {
         return;
       }
     }
+    const ticket = stepUp.begin();
+    if (!ticket) return;
     statusMutation.mutate({
       account: row,
       next: confirmStatus.next,
       version: confirmStatus.version,
       operatorId: identity.id,
+      stepUpEpoch: ticket.epoch,
     });
   };
 
@@ -748,13 +883,22 @@ export function DeveloperConsolePage() {
     if (writeBusy) return;
     const errors = validateAccountForm(form, accounts);
     setFormErrors(errors);
-    if (!hasErrors(errors)) createMutation.mutate();
+    if (hasErrors(errors)) return;
+    if (!identity) return;
+    const ticket = stepUp.begin();
+    if (!ticket) return;
+    createMutation.mutate({
+      name: form.name,
+      phone: form.phone,
+      operatorId: identity.id,
+      stepUpEpoch: ticket.epoch,
+    });
   };
 
   const state =
-    meQuery.isPending || (canRead && listQuery.isPending)
+    meQuery.isPending || (canRead && listQuery.isPending && !listQuery.isError && manualListError === null)
       ? 'loading'
-      : meQuery.isError || (canRead && listQuery.isError)
+      : meQuery.isError || (canRead && effectiveListError !== null)
         ? 'error'
         : !canRead || accounts.length === 0
           ? 'empty'
@@ -852,8 +996,8 @@ export function DeveloperConsolePage() {
         onRetry={() => void meQuery.refetch()}
       />
     )
-  ) : listQuery.isError ? (
-    listQuery.error instanceof ApiError && listQuery.error.status === 403 ? (
+  ) : effectiveListError !== null ? (
+    effectiveListError instanceof ApiError && effectiveListError.status === 403 ? (
       <ErrorState
         title="未获查看权限"
         desc="当前开发者账号没有查看管理员名册的权限（需要 api_integration.read）。"
@@ -861,25 +1005,15 @@ export function DeveloperConsolePage() {
     ) : (
       <ErrorState
         title="账号列表加载失败"
-        desc={listQuery.error instanceof Error ? listQuery.error.message : '请稍后重试。'}
-        onRetry={() => void listQuery.refetch()}
+        desc={effectiveListError instanceof Error ? effectiveListError.message : '请稍后重试。'}
+        onRetry={() => void retryAccountsList()}
       />
     )
   ) : undefined;
 
   const beginLogout = () => {
     if (logoutStatus === 'pending') return;
-    modalTokenRef.current += 1;
-    statusTokenRef.current += 1;
-    setModal(null);
-    setConfirmStatus(null);
-    setConfirmError(null);
-    setPrecheckAccountId(null);
-    setForm(EMPTY_FORM);
-    setFormErrors({});
-    setNotice(null);
-    setError(null);
-    permissionsCacheRef.current.clear();
+    resetSensitiveUi();
     logout();
   };
 
@@ -892,6 +1026,17 @@ export function DeveloperConsolePage() {
       />
     );
   }
+
+  const normalizedCreateForm = normalizeAccountForm(form);
+  const createStepUpTarget = {
+    action: '新建管理员账号',
+    target: `姓名：${normalizedCreateForm.name || '（未填写）'}｜手机号：${
+      normalizedCreateForm.phone.length === 11
+        ? maskPhone(normalizedCreateForm.phone)
+        : normalizedCreateForm.phone || '（未填写）'
+    }`,
+    detail: '原请求体仅提交姓名与手机号；创建后需单独配置权限与签发权。',
+  };
 
   return (
     <div className="main">
@@ -926,6 +1071,7 @@ export function DeveloperConsolePage() {
                         title: canCreate ? '新建账号' : '需要 api_integration.create 权限',
                         disabled: writeBusy,
                         onClick: () => {
+                          stepUp.reset();
                           setForm({ ...EMPTY_FORM, open: true });
                           setFormErrors({});
                         },
@@ -952,7 +1098,7 @@ export function DeveloperConsolePage() {
               error={listError}
               onRetry={() => {
                 if (meQuery.isError || !canRead) void meQuery.refetch();
-                else void listQuery.refetch();
+                else void retryAccountsList();
               }}
               footerLeft={
                 canRead
@@ -978,7 +1124,11 @@ export function DeveloperConsolePage() {
                     name: 'account-name',
                     value: form.name,
                     placeholder: '最多 20 字',
-                    onChange: (value) => setForm({ ...form, name: value }),
+                    disabled: createMutation.isPending || stepUp.pending,
+                    onChange: (value) => {
+                      stepUp.reset();
+                      setForm({ ...form, name: value });
+                    },
                   },
                   error: formErrors.name,
                 },
@@ -991,15 +1141,35 @@ export function DeveloperConsolePage() {
                     name: 'account-phone',
                     value: form.phone,
                     placeholder: '11 位数字',
-                    onChange: (value) => setForm({ ...form, phone: value }),
+                    disabled: createMutation.isPending || stepUp.pending,
+                    onChange: (value) => {
+                      stepUp.reset();
+                      setForm({ ...form, phone: value });
+                    },
                   },
                   error: formErrors.phone,
                 },
               ]}
-              submitLabel={createMutation.isPending ? '保存中…' : '保存'}
-              submitting={createMutation.isPending}
+              extra={
+                <DeveloperStepUp
+                  target={createStepUpTarget}
+                  code={stepUp.code}
+                  onChange={stepUp.setCode}
+                  error={stepUp.error}
+                  pending={createMutation.isPending || stepUp.pending}
+                  disabled={!identity}
+                />
+              }
+              submitLabel={createMutation.isPending || stepUp.pending ? '保存中…' : '保存'}
+              submitting={createMutation.isPending || stepUp.pending}
+              submitDisabled={!stepUp.valid || !identity}
               onSubmit={submitCreate}
-              onCancel={() => setForm(EMPTY_FORM)}
+              onCancel={() => {
+                if (createMutation.isPending || stepUp.pending) return;
+                stepUp.reset();
+                setForm(EMPTY_FORM);
+                setFormErrors({});
+              }}
             />
           )}
 
@@ -1043,10 +1213,10 @@ export function DeveloperConsolePage() {
                     )}
                     <Button
                       variant="pri"
-                      disabled={modalSaving || !modal.snapshot}
+                      disabled={modalSaving || !modal.snapshot || !stepUp.valid}
                       onClick={() => void savePermissions()}
                     >
-                      {permissionsMutation.isPending ? '保存中…' : '确认保存权限'}
+                      {modalSaving ? '保存中…' : '确认保存权限'}
                     </Button>
                   </>
                 ) : (
@@ -1062,10 +1232,10 @@ export function DeveloperConsolePage() {
                     )}
                     <Button
                       variant="pri"
-                      disabled={modalSaving || !modal.snapshot}
+                      disabled={modalSaving || !modal.snapshot || !stepUp.valid}
                       onClick={() => void confirmGrant()}
                     >
-                      {grantMutation.isPending
+                      {modalSaving
                         ? '提交中…'
                         : modal.snapshot?.canIssueEmployeePassword
                           ? '确认关闭签发权'
@@ -1096,6 +1266,19 @@ export function DeveloperConsolePage() {
                       确认后将{modal.snapshot.canIssueEmployeePassword ? '关闭' : '开启'}签发权
                       （强版本 v{modal.snapshot.version}）。
                     </p>
+                    <DeveloperStepUp
+                      target={{
+                        action: modal.snapshot.canIssueEmployeePassword
+                          ? '关闭员工临时密码签发权'
+                          : '开启员工临时密码签发权',
+                        target: `账号：${modal.account.name}（${maskPhone(modal.account.phone)}）`,
+                        detail: `提交版本：v${modal.snapshot.version}（强 If-Match）；仅修改独立签发权开关。`,
+                      }}
+                      code={stepUp.code}
+                      onChange={stepUp.setCode}
+                      error={stepUp.error}
+                      pending={modalSaving}
+                    />
                     {modal.error && <Alert kind="bad">{modal.error}</Alert>}
                   </div>
                 ) : (
@@ -1138,6 +1321,19 @@ export function DeveloperConsolePage() {
                       {modal.snapshot.canIssueEmployeePassword ? '已开启' : '未开启'}
                       （不随七项权限保存联动，需单独使用「配置签发权」）。
                     </p>
+                    {modal.kind === 'edit' && (
+                      <DeveloperStepUp
+                        target={{
+                          action: '保存账号七项权限',
+                          target: `账号：${modal.account.name}（${maskPhone(modal.account.phone)}）`,
+                          detail: `提交版本：v${modal.snapshot.version}（强 If-Match）｜当前选择 ${modal.selected.length} 项权限`,
+                        }}
+                        code={stepUp.code}
+                        onChange={stepUp.setCode}
+                        error={stepUp.error}
+                        pending={modalSaving}
+                      />
+                    )}
                     {modal.error && <Alert kind="bad">{modal.error}</Alert>}
                   </>
                 )
@@ -1152,7 +1348,8 @@ export function DeveloperConsolePage() {
               title={confirmStatus.next === 'active' ? '启用账号' : '停用账号'}
               subtitle={`账号：${confirmStatus.account.name}（${maskPhone(confirmStatus.account.phone)}）`}
               onViewportCancel={() => {
-                if (!statusMutation.isPending) {
+                if (!statusMutation.isPending && !stepUp.pending) {
+                  stepUp.reset();
                   setConfirmStatus(null);
                   setConfirmError(null);
                 }
@@ -1161,20 +1358,21 @@ export function DeveloperConsolePage() {
                 <>
                   <Button
                     onClick={() => {
-                      if (statusMutation.isPending) return;
+                      if (statusMutation.isPending || stepUp.pending) return;
+                      stepUp.reset();
                       setConfirmStatus(null);
                       setConfirmError(null);
                     }}
-                    disabled={statusMutation.isPending}
+                    disabled={statusMutation.isPending || stepUp.pending}
                   >
                     取消
                   </Button>
                   <Button
                     variant="pri"
-                    disabled={statusMutation.isPending}
+                    disabled={statusMutation.isPending || stepUp.pending || !stepUp.valid}
                     onClick={() => void submitStatusChange()}
                   >
-                    {statusMutation.isPending
+                    {statusMutation.isPending || stepUp.pending
                       ? '提交中…'
                       : confirmStatus.next === 'active'
                         ? '确认启用'
@@ -1191,6 +1389,17 @@ export function DeveloperConsolePage() {
               <p className="dev-ops__dialog-note">
                 提交版本：v{confirmStatus.version}（强 If-Match）；与其他授权动作互不隐式联动。
               </p>
+              <DeveloperStepUp
+                target={{
+                  action: confirmStatus.next === 'active' ? '启用管理员账号' : '停用管理员账号',
+                  target: `账号：${confirmStatus.account.name}（${maskPhone(confirmStatus.account.phone)}）`,
+                  detail: `提交版本：v${confirmStatus.version}（强 If-Match）；与其他授权动作互不隐式联动。`,
+                }}
+                code={stepUp.code}
+                onChange={stepUp.setCode}
+                error={stepUp.error}
+                pending={statusMutation.isPending || stepUp.pending}
+              />
               {confirmError && <Alert kind="bad">{confirmError}</Alert>}
             </Modal>
           )}

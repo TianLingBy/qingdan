@@ -14,6 +14,10 @@ import type {
   DeveloperBusinessTenantSelectInput,
 } from '@qingdan/contracts';
 import { ApiClient, apiClient } from './client';
+import {
+  developerInteractionHeaders,
+  type DeveloperInteractionOptions,
+} from './developer-interaction';
 
 /**
  * #605 / #612 开发者主账号业务只读接线。
@@ -48,66 +52,116 @@ function toDetailQuery(query: DeveloperBusinessDetailQuery) {
   };
 }
 
+type DeveloperBusinessRequestOptions = DeveloperInteractionOptions;
+
+function interactionOptions(options?: DeveloperBusinessRequestOptions) {
+  const headers = developerInteractionHeaders(options?.interaction);
+  return Object.keys(headers).length > 0 ? { headers } : {};
+}
+
 export function createDeveloperBusinessReadApi(client: ApiClient = apiClient) {
   const root = '/developer/business';
   return {
     /** 可选客户：只来自授权记录，只回 id / name。 */
-    listTenants() {
-      return client.get<DeveloperBusinessOptions>(`${root}/tenants`);
+    listTenants(options?: DeveloperBusinessRequestOptions) {
+      return client.get<DeveloperBusinessOptions>(`${root}/tenants`, interactionOptions(options));
     },
 
     /** 选客户：首次可省略 selectionId；切换即由服务端清除原公司。 */
-    selectTenant(input: DeveloperBusinessTenantSelectInput) {
-      return client.post<DeveloperBusinessSelection>(`${root}/tenant`, input);
+    selectTenant(
+      input: DeveloperBusinessTenantSelectInput,
+      options?: DeveloperBusinessRequestOptions,
+    ) {
+      return client.post<DeveloperBusinessSelection>(
+        `${root}/tenant`,
+        input,
+        interactionOptions(options),
+      );
     },
 
     /** 已选客户内的获准公司；必须带 tenantId + selectionId。 */
-    listCompanies(query: DeveloperBusinessCompaniesQuery) {
+    listCompanies(
+      query: DeveloperBusinessCompaniesQuery,
+      options?: DeveloperBusinessRequestOptions,
+    ) {
       return client.get<DeveloperBusinessOptions>(`${root}/companies`, {
         query: { tenantId: query.tenantId, selectionId: query.selectionId },
+        ...interactionOptions(options),
       });
     },
 
     /** 选公司：tenantId / companyId / selectionId 三者必须匹配同一会话选择。 */
-    selectCompany(input: DeveloperBusinessCompanySelectInput) {
-      return client.post<DeveloperBusinessSelection>(`${root}/company`, input);
+    selectCompany(
+      input: DeveloperBusinessCompanySelectInput,
+      options?: DeveloperBusinessRequestOptions,
+    ) {
+      return client.post<DeveloperBusinessSelection>(
+        `${root}/company`,
+        input,
+        interactionOptions(options),
+      );
     },
 
     /** 清除服务端会话上的选户 / 选公司；只回 ok，不拿回旧选择内容。 */
-    clearSelection(input: DeveloperBusinessClearInput) {
-      return client.post<DeveloperBusinessClearResult>(`${root}/clear`, input);
+    clearSelection(input: DeveloperBusinessClearInput, options?: DeveloperBusinessRequestOptions) {
+      return client.post<DeveloperBusinessClearResult>(
+        `${root}/clear`,
+        input,
+        interactionOptions(options),
+      );
     },
 
-    listSales(query: DeveloperBusinessListQuery) {
-      return client.get<DeveloperBusinessOrderList>(`${root}/sales`, { query: toListQuery(query) });
+    listSales(query: DeveloperBusinessListQuery, options?: DeveloperBusinessRequestOptions) {
+      return client.get<DeveloperBusinessOrderList>(`${root}/sales`, {
+        query: toListQuery(query),
+        ...interactionOptions(options),
+      });
     },
 
-    getSale(id: string, query: DeveloperBusinessDetailQuery) {
+    getSale(
+      id: string,
+      query: DeveloperBusinessDetailQuery,
+      options?: DeveloperBusinessRequestOptions,
+    ) {
       return client.get<DeveloperBusinessOrderDetail>(
         `${root}/sales/${encodeURIComponent(id)}`,
-        { query: toDetailQuery(query) },
+        { query: toDetailQuery(query), ...interactionOptions(options) },
       );
     },
 
-    listPurchase(query: DeveloperBusinessListQuery) {
-      return client.get<DeveloperBusinessOrderList>(`${root}/purchase`, { query: toListQuery(query) });
+    listPurchase(query: DeveloperBusinessListQuery, options?: DeveloperBusinessRequestOptions) {
+      return client.get<DeveloperBusinessOrderList>(`${root}/purchase`, {
+        query: toListQuery(query),
+        ...interactionOptions(options),
+      });
     },
 
-    getPurchase(id: string, query: DeveloperBusinessDetailQuery) {
+    getPurchase(
+      id: string,
+      query: DeveloperBusinessDetailQuery,
+      options?: DeveloperBusinessRequestOptions,
+    ) {
       return client.get<DeveloperBusinessOrderDetail>(
         `${root}/purchase/${encodeURIComponent(id)}`,
-        { query: toDetailQuery(query) },
+        { query: toDetailQuery(query), ...interactionOptions(options) },
       );
     },
 
-    listBatches(query: DeveloperBusinessListQuery) {
-      return client.get<DeveloperBusinessBatchList>(`${root}/batches`, { query: toListQuery(query) });
+    listBatches(query: DeveloperBusinessListQuery, options?: DeveloperBusinessRequestOptions) {
+      return client.get<DeveloperBusinessBatchList>(`${root}/batches`, {
+        query: toListQuery(query),
+        ...interactionOptions(options),
+      });
     },
 
-    getBatch(id: string, query: DeveloperBusinessDetailQuery) {
+    getBatch(
+      id: string,
+      query: DeveloperBusinessDetailQuery,
+      options?: DeveloperBusinessRequestOptions,
+    ) {
       return client.get<DeveloperBusinessBatchDetail>(
         `${root}/batches/${encodeURIComponent(id)}`,
-        { query: toDetailQuery(query) },
+        { query: toDetailQuery(query), ...interactionOptions(options) },
       );
     },
   };

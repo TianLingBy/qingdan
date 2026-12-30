@@ -31,12 +31,20 @@ const EMP_F = '44444444-4444-4444-8444-444444444446';
 const EMP_T2 = '44444444-4444-4444-8444-444444444447';
 const EMP_TDIS = '44444444-4444-4444-8444-444444444448';
 const EMP_OTHER = '44444444-4444-4444-8444-444444444499';
+const EMP_CREATED = '44444444-4444-4444-8444-444444444450';
+const TNEW = '55555555-5555-4555-8555-555555555555';
+const WRONG_TOTP = '000000';
+const STEP_UP_LABEL = '身份验证器 6 位动态码';
 
 const FULL_IDENTITY = {
   id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
   name: '全权合成账号',
   scopes: [
     'developer_customer_accounts.read',
+    'developer_customer_accounts.create',
+    'developer_customer_accounts.update',
+    'developer_tenants.create',
+    'developer_tenants.update',
     'developer_employee_login.read',
     'developer_employee_password.update',
   ],
@@ -74,6 +82,7 @@ const RAW_ERROR_SENTINEL = 'RAW_UPSTREAM_ERROR_SENTINEL_DO_NOT_RENDER';
 
 let currentIdentity = FULL_IDENTITY;
 let loggedOut = false;
+let tenants = new Map();
 let employeesByTenant = new Map();
 let employeesPage2ByTenant = new Map();
 let issuedStatusOverrides = new Map();
@@ -86,9 +95,14 @@ let keywordHold = null;
 let logoutGate = null;
 let lastIssueSecret = null;
 let lastIssueMeta = null;
+let totpCounter = 0;
+let usedTotpCodes = new Set();
+let writeHold = null;
+let writeFailureOnce = null;
 
 const requests = [];
 const bad = [];
+const stepUpCodes = [];
 
 function makeSecret() {
   return `合成临时-${randomBytes(10).toString('base64url')}`;
@@ -102,6 +116,48 @@ function deferred() {
   return { promise, resolve };
 }
 
+function nextStepUpCode() {
+  totpCounter = (totpCounter % 999999) + 1;
+  const code = String(totpCounter).padStart(6, '0');
+  stepUpCodes.push(code);
+  return code;
+}
+
+function tenantItem(tenantId) {
+  const tenant = tenants.get(tenantId);
+  assert.ok(tenant, `客户不存在: ${tenantId}`);
+  return tenant;
+}
+
+async function guardStepUp(route, request, path, method) {
+  if (writeHold && writeHold.method === method && writeHold.pathPattern.test(path)) {
+    await writeHold.promise;
+  }
+  const totp = request.headers()['x-developer-totp'];
+  const interaction = request.headers()['x-developer-interaction'];
+  if (typeof totp !== 'string' || !/^\d{6}$/.test(totp) || interaction !== 'manual') {
+    await json(route, 422, { code: 'VALIDATION_FAILED', message: RAW_ERROR_SENTINEL });
+    return false;
+  }
+  if (totp === WRONG_TOTP || usedTotpCodes.has(totp)) {
+    await json(route, 401, { code: 'UNAUTHENTICATED', message: RAW_ERROR_SENTINEL });
+    return false;
+  }
+  usedTotpCodes.add(totp);
+  const forced = writeFailureOnce;
+  if (forced && forced.method === method && forced.pathPattern.test(path)) {
+    writeFailureOnce = null;
+    if (forced.invalidateSession) loggedOut = true;
+    await json(route, forced.status, {
+      code: forced.code,
+      message: RAW_ERROR_SENTINEL,
+      ...(forced.details ? { details: forced.details } : {}),
+    });
+    return false;
+  }
+  return true;
+}
+
 function baseEmployee(overrides) {
   return { ...overrides };
 }
@@ -109,6 +165,29 @@ function baseEmployee(overrides) {
 function resetMock(identity = FULL_IDENTITY) {
   currentIdentity = identity;
   loggedOut = false;
+  tenants = new Map([
+    [
+      T1,
+      {
+        tenantId: T1,
+        name: TENANT_NAME[T1],
+        status: '启用',
+        version: 1,
+        owners: [{ id: 'owner-t1', name: '综合主账号乙', phoneMasked: '138****1002', status: '在职' }],
+      },
+    ],
+    [
+      T2,
+      {
+        tenantId: T2,
+        name: TENANT_NAME[T2],
+        status: '启用',
+        version: 1,
+        owners: [{ id: 'owner-t2', name: '乙客户主账号', phoneMasked: '138****2100', status: '在职' }],
+      },
+    ],
+    [TDIS, { tenantId: TDIS, name: TENANT_NAME[TDIS], status: '停用', version: 1, owners: [] }],
+  ]);
   employeesByTenant = new Map([
     [
       T1,
@@ -124,6 +203,13 @@ function resetMock(identity = FULL_IDENTITY) {
       T2,
       [
         baseEmployee({ id: EMP_T2, tenantId: T2, name: '乙客户员工', phoneMasked: '138****2001', status: '在职', isOwner: false, version: 1 }),
+        baseEmployee({ id: '44444444-4444-4444-8444-444444444451', tenantId: T2, name: '乙客户二员工', phoneMasked: '138****2002', status: '在职', isOwner: false, version: 1 }),
+        baseEmployee({ id: '44444444-4444-4444-8444-444444444452', tenantId: T2, name: '乙客户三员工', phoneMasked: '138****2003', status: '在职', isOwner: false, version: 1 }),
+        baseEmployee({ id: '44444444-4444-4444-8444-444444444453', tenantId: T2, name: '乙客户四员工', phoneMasked: '138****2004', status: '在职', isOwner: false, version: 1 }),
+        baseEmployee({ id: '44444444-4444-4444-8444-444444444454', tenantId: T2, name: '乙客户五员工', phoneMasked: '138****2005', status: '在职', isOwner: false, version: 1 }),
+        baseEmployee({ id: '44444444-4444-4444-8444-444444444455', tenantId: T2, name: '乙客户六员工', phoneMasked: '138****2006', status: '在职', isOwner: false, version: 1 }),
+        baseEmployee({ id: '44444444-4444-4444-8444-444444444456', tenantId: T2, name: '乙客户七员工', phoneMasked: '138****2007', status: '在职', isOwner: false, version: 1 }),
+        baseEmployee({ id: '44444444-4444-4444-8444-444444444457', tenantId: T2, name: '乙客户八员工', phoneMasked: '138****2008', status: '在职', isOwner: false, version: 1 }),
       ],
     ],
     [
@@ -149,6 +235,11 @@ function resetMock(identity = FULL_IDENTITY) {
   logoutGate = null;
   lastIssueSecret = null;
   lastIssueMeta = null;
+  totpCounter = 0;
+  usedTotpCodes = new Set();
+  writeHold = null;
+  writeFailureOnce = null;
+  stepUpCodes.length = 0;
   requests.length = 0;
 }
 
@@ -159,11 +250,7 @@ function findEmployee(tenantId, employeeId) {
 }
 
 function tenantDirectory() {
-  return [
-    { tenantId: T1, name: TENANT_NAME[T1], status: '启用', version: 1, owners: [] },
-    { tenantId: T2, name: TENANT_NAME[T2], status: '启用', version: 1, owners: [] },
-    { tenantId: TDIS, name: TENANT_NAME[TDIS], status: '停用', version: 1, owners: [] },
-  ];
+  return [...tenants.values()].map((tenant) => ({ ...tenant }));
 }
 
 function employeesFor(tenantId, keyword, cursor) {
@@ -407,6 +494,8 @@ function recordRequest(request, url) {
     body: parseRequestBody(request),
     ifMatch: request.headers()['if-match'] ?? null,
     idempotencyKey: request.headers()['idempotency-key'] ?? null,
+    totp: request.headers()['x-developer-totp'] ?? null,
+    interaction: request.headers()['x-developer-interaction'] ?? null,
   };
   requests.push(entry);
   return entry;
@@ -471,6 +560,18 @@ await context.route('**/api/**', async (route) => {
   const path = url.pathname;
   const entry = recordRequest(request, url);
 
+  if (
+    (method === 'GET' || path.startsWith('/api/v1/developer/auth/')) &&
+    request.headers()['x-developer-totp'] !== undefined
+  ) {
+    bad.push(`读取/认证请求不得携带动态码头: ${method} ${path}`);
+  }
+  if (
+    path.startsWith('/api/v1/developer/auth/') &&
+    request.headers()['x-developer-interaction'] !== undefined
+  ) {
+    bad.push(`认证请求不得携带保活头: ${method} ${path}`);
+  }
   if (path.startsWith('/api/v1/auth/')) {
     bad.push(`员工登录端点被调用: ${path}`);
     return json(route, 403, { code: 'FORBIDDEN', message: 'employee auth forbidden' });
@@ -506,6 +607,134 @@ await context.route('**/api/**', async (route) => {
     return json(route, 200, { items: tenantDirectory(), nextCursor: null });
   }
 
+  if (path === '/api/v1/developer/customers' && method === 'POST') {
+    if (!(await guardStepUp(route, request, path, method))) return;
+    assert.deepEqual(
+      Object.keys(entry.body ?? {}).sort(),
+      ['companyName', 'name', 'ownerName', 'phone'],
+      '新开客户 body 只能包含契约四字段',
+    );
+    assert.equal(entry.search, '');
+    assert.equal(entry.ifMatch, null);
+    const body = entry.body;
+    const created = {
+      tenantId: TNEW,
+      name: body.name,
+      status: '启用',
+      version: 1,
+      company: {
+        id: 'c9999999-9999-4999-8999-999999999991',
+        name: body.companyName,
+        code: '0001',
+      },
+      position: { id: 'p9999999-9999-4999-8999-999999999991', name: '普通员工' },
+      owner: {
+        id: 'o9999999-9999-4999-8999-999999999991',
+        employeeNo: '000001',
+        name: body.ownerName,
+        phoneMasked: `189****${String(body.phone).slice(-4)}`,
+        status: '在职',
+        version: 1,
+      },
+    };
+    tenants.set(TNEW, {
+      tenantId: TNEW,
+      name: body.name,
+      status: '启用',
+      version: 1,
+      owners: [
+        {
+          id: created.owner.id,
+          name: body.ownerName,
+          phoneMasked: created.owner.phoneMasked,
+          status: '在职',
+        },
+      ],
+    });
+    employeesByTenant.set(TNEW, []);
+    employeesPage2ByTenant.set(TNEW, []);
+    return json(route, 201, created);
+  }
+
+  const employeeOptionsMatch = path.match(
+    /^\/api\/v1\/developer\/customers\/([^/]+)\/employee-options$/,
+  );
+  if (employeeOptionsMatch && method === 'GET') {
+    return json(route, 200, {
+      companies: [
+        { id: 'c1c1c1c1-1111-4111-8111-111111111111', name: '合成公司甲' },
+        { id: 'c2c2c2c2-1212-4212-8212-121212121212', name: '合成公司乙' },
+      ],
+      positions: [{ id: 'p1p1p1p1-1111-4111-8111-111111111111', name: '综合岗位' }],
+    });
+  }
+
+  const customerNameMatch = path.match(/^\/api\/v1\/developer\/customers\/([^/]+)\/name$/);
+  if (customerNameMatch && method === 'PATCH') {
+    if (!(await guardStepUp(route, request, path, method))) return;
+    const tenant = tenantItem(customerNameMatch[1]);
+    assert.equal(entry.ifMatch, `"${tenant.version}"`, '客户改名强 If-Match 必须是当前版本');
+    assert.deepEqual(Object.keys(entry.body ?? {}), ['name'], '客户改名 body 只能有 name');
+    assert.equal(entry.search, '');
+    tenant.name = entry.body.name;
+    tenant.version += 1;
+    tenant.owners = tenant.owners.map((owner) => ({ ...owner, name: entry.body.name }));
+    return json(route, 200, {
+      tenantId: tenant.tenantId,
+      name: tenant.name,
+      version: tenant.version,
+    });
+  }
+
+  const customerStatusMatch = path.match(/^\/api\/v1\/developer\/customers\/([^/]+)\/status$/);
+  if (customerStatusMatch && method === 'PATCH') {
+    if (!(await guardStepUp(route, request, path, method))) return;
+    const tenant = tenantItem(customerStatusMatch[1]);
+    assert.equal(entry.ifMatch, `"${tenant.version}"`, '整户状态强 If-Match 必须是当前版本');
+    assert.deepEqual(Object.keys(entry.body ?? {}), ['status'], '整户状态 body 只能有 status');
+    assert.ok(['启用', '停用'].includes(entry.body.status));
+    assert.equal(entry.search, '');
+    tenant.status = entry.body.status;
+    tenant.version += 1;
+    return json(route, 200, {
+      tenantId: tenant.tenantId,
+      name: tenant.name,
+      status: tenant.status,
+      version: tenant.version,
+    });
+  }
+
+  const employeeNameMatch = path.match(
+    /^\/api\/v1\/developer\/customers\/([^/]+)\/employees\/([^/]+)\/name$/,
+  );
+  if (employeeNameMatch && method === 'PATCH') {
+    if (!(await guardStepUp(route, request, path, method))) return;
+    const employee = findEmployee(employeeNameMatch[1], employeeNameMatch[2]);
+    assert.ok(employee, '员工不存在');
+    assert.equal(entry.ifMatch, `"${employee.version}"`, '员工改名强 If-Match 必须是当前版本');
+    assert.deepEqual(Object.keys(entry.body ?? {}), ['name'], '员工改名 body 只能有 name');
+    assert.equal(entry.search, '');
+    employee.name = entry.body.name;
+    employee.version += 1;
+    return json(route, 200, { ...employee });
+  }
+
+  const employeeStatusMatch = path.match(
+    /^\/api\/v1\/developer\/customers\/([^/]+)\/employees\/([^/]+)\/status$/,
+  );
+  if (employeeStatusMatch && method === 'PATCH') {
+    if (!(await guardStepUp(route, request, path, method))) return;
+    const employee = findEmployee(employeeStatusMatch[1], employeeStatusMatch[2]);
+    assert.ok(employee, '员工不存在');
+    assert.equal(entry.ifMatch, `"${employee.version}"`, '员工启停强 If-Match 必须是当前版本');
+    assert.deepEqual(Object.keys(entry.body ?? {}), ['status'], '员工启停 body 只能有 status');
+    assert.ok(['在职', '停用'].includes(entry.body.status));
+    assert.equal(entry.search, '');
+    employee.status = entry.body.status;
+    employee.version += 1;
+    return json(route, 200, { ...employee });
+  }
+
   if (employeesMatch && method === 'GET') {
     const tenantId = employeesMatch[1];
     const keyword = url.searchParams.get('keyword') ?? '';
@@ -513,6 +742,33 @@ await context.route('**/api/**', async (route) => {
       await keywordHold.gate.promise;
     }
     return json(route, 200, employeesFor(tenantId, keyword, url.searchParams.get('cursor') ?? undefined));
+  }
+
+  if (employeesMatch && method === 'POST') {
+    const tenantId = employeesMatch[1];
+    if (!(await guardStepUp(route, request, path, method))) return;
+    assert.ok(tenants.has(tenantId), '新建员工客户不存在');
+    assert.deepEqual(
+      Object.keys(entry.body ?? {}).sort(),
+      ['companyIds', 'name', 'phone', 'positionIds'],
+      '新建员工 body 只能包含契约四字段',
+    );
+    assert.equal(entry.search, '');
+    assert.equal(entry.ifMatch, null);
+    const body = entry.body;
+    const created = {
+      id: EMP_CREATED,
+      tenantId,
+      name: body.name,
+      phoneMasked: `138****${String(body.phone).slice(-4)}`,
+      status: '在职',
+      isOwner: false,
+      version: 1,
+    };
+    const list = employeesByTenant.get(tenantId) ?? [];
+    if (!list.some((employee) => employee.id === EMP_CREATED)) list.push(created);
+    employeesByTenant.set(tenantId, list);
+    return json(route, 201, created);
   }
 
   const summaryMatch = path.match(
@@ -525,9 +781,10 @@ await context.route('**/api/**', async (route) => {
       ...(employeesPage2ByTenant.get(tenantId) ?? []),
     ];
     const disabledEmployees = all.filter((e) => e.status === '停用').length;
+    const tenant = tenantItem(tenantId);
     return json(route, 200, {
       tenantId,
-      version: 1,
+      version: tenant.version,
       totalEmployees: all.length,
       activeEmployees: all.length - disabledEmployees,
       disabledEmployees,
@@ -577,6 +834,7 @@ await context.route('**/api/**', async (route) => {
       bad.push('签发 POST 请求体必须严格只有 {confirm:true}');
     }
     if (entry.idempotencyKey !== null) bad.push('签发 POST 不得发送 Idempotency-Key');
+    if (!(await guardStepUp(route, request, path, method))) return;
     const employee = findEmployee(tenantId, employeeId);
     if (!employee) {
       return json(route, 404, { code: 'NOT_FOUND', message: RAW_ERROR_SENTINEL });
@@ -607,6 +865,17 @@ await context.route('**/api/**', async (route) => {
     }
     if (mode === 'error401') {
       return json(route, 401, { code: 'UNAUTHENTICATED', message: RAW_ERROR_SENTINEL });
+    }
+    if (mode === 'error401Invalid') {
+      loggedOut = true;
+      return json(route, 401, { code: 'UNAUTHENTICATED', message: RAW_ERROR_SENTINEL });
+    }
+    if (mode === 'rate429') {
+      return json(route, 429, {
+        code: 'RATE_LIMITED',
+        message: RAW_ERROR_SENTINEL,
+        details: { retryAfterSeconds: 12 },
+      });
     }
     if (mode === 'error403') {
       return json(route, 403, { code: 'FORBIDDEN', message: RAW_ERROR_SENTINEL });
@@ -662,11 +931,13 @@ await context.route('**/api/**', async (route) => {
 const page = await context.newPage();
 page.setDefaultTimeout(10_000);
 const external = [];
+const consoleMessages = [];
 page.on('request', (r) => {
   if (!r.url().startsWith(base) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) {
     external.push(r.url());
   }
 });
+page.on('console', (message) => consoleMessages.push(message.text()));
 
 const row = (name) => page.getByRole('row').filter({ hasText: name });
 const statusRequests = (tenantId) =>
@@ -714,6 +985,13 @@ async function gotoDirectory(identity) {
     () => requests.some((r) => r.method === 'GET' && r.path === '/api/v1/developer/auth/me'),
     '读取开发者身份',
   );
+  const meRequest = requests.find(
+    (r) => r.method === 'GET' && r.path === '/api/v1/developer/auth/me',
+  );
+  assert.equal(meRequest.interaction, null, 'me 自动读取绝不带手动保活头');
+  for (const request of directoryRequests()) {
+    assert.equal(request.interaction, null, '初始目录自动加载不得带手动保活头');
+  }
 }
 
 async function assertRowHas(name, text) {
@@ -746,8 +1024,40 @@ async function openIssueConfirm() {
   await page.getByRole('dialog', { name: '签发临时密码' }).waitFor();
 }
 
-async function confirmIssueOnce() {
+async function fillStepUp(dialog, code = nextStepUpCode()) {
+  await dialog.getByLabel(STEP_UP_LABEL).fill(code);
+  return code;
+}
+
+async function assertStepUpCleared(dialog) {
+  const input = dialog.getByLabel(STEP_UP_LABEL);
+  assert.equal(await input.inputValue(), '', '目标/版本/取消/响应后动态码输入必须清空');
+  assert.equal(await input.isDisabled(), false, '清码后应可手动输入下一码');
+}
+
+async function assertNoStepUpLeak(label, codes = stepUpCodes) {
+  const state = await page.evaluate(() => ({
+    href: location.href,
+    localStorage: JSON.stringify(localStorage),
+    sessionStorage: JSON.stringify(sessionStorage),
+    cookie: document.cookie,
+    body: document.body.innerText,
+    copied: window.__copyCalls ?? 0,
+  }));
+  for (const marker of new Set(codes)) {
+    assert.ok(!state.href.includes(marker), `${label}: URL 不得包含动态码`);
+    assert.ok(!state.localStorage.includes(marker), `${label}: localStorage 不得包含动态码`);
+    assert.ok(!state.sessionStorage.includes(marker), `${label}: sessionStorage 不得包含动态码`);
+    assert.ok(!state.cookie.includes(marker), `${label}: Cookie 不得包含动态码`);
+    assert.ok(!state.body.includes(marker), `${label}: 页面文本不得残留动态码`);
+    assert.ok(!consoleMessages.some((text) => text.includes(marker)), `${label}: 控制台不得输出动态码`);
+  }
+  assert.equal(state.copied, 0, `${label}: 不得写入剪贴板`);
+}
+
+async function confirmIssueOnce(code) {
   const dialog = page.getByRole('dialog', { name: '签发临时密码' });
+  await fillStepUp(dialog, code);
   await dialog.getByRole('button', { name: '确认签发临时密码', exact: true }).click();
 }
 
@@ -825,6 +1135,23 @@ try {
   await selectTenant(TENANT_NAME[T1]);
   await row('综合员工甲').waitFor();
   await waitFor(() => statusRequests(T1).length >= 1, '全权加载首屏状态');
+  assert.equal(
+    employeeRequests(T1).at(-1).interaction,
+    'manual',
+    '用户切户加载员工列表必须带手动保活头',
+  );
+  assert.equal(
+    statusRequests(T1).at(-1).interaction,
+    'manual',
+    '用户切户加载员工登录状态必须带手动保活头',
+  );
+  assert.equal(
+    requests
+      .filter((r) => r.method === 'GET' && r.path.endsWith('/status-summary'))
+      .at(-1).interaction,
+    'manual',
+    '用户切户加载整户统计必须带手动保活头',
+  );
   await waitFor(
     async () => (await row('综合主账号乙').innerText()).includes('已改密'),
     '首屏状态渲染完成',
@@ -870,6 +1197,8 @@ try {
   assertQuery(statusPage2, { limit: '20', cursor: 'status-page-2' }, '登录状态第二页');
   const empPage2 = employeeRequests(T1).find((r) => r.query.cursor === 'emp-page-2');
   assert.ok(statusPage2 && empPage2, '加载更多同时请求员工与登录状态下一页');
+  assert.equal(statusPage2.interaction, 'manual', '加载更多登录状态必须带手动保活头');
+  assert.equal(empPage2.interaction, 'manual', '加载更多员工必须带手动保活头');
   assertQuery(empPage2, { limit: '20', cursor: 'emp-page-2' }, '员工第二页');
   await waitFor(
     async () => (await row('综合员工甲').innerText()).includes('临时待改'),
@@ -919,6 +1248,9 @@ try {
   const keywordStatusReq = statusRequests(T1).find((r) => r.query.keyword === newKeyword);
   assertQuery(keywordStatusReq, { limit: '20', keyword: newKeyword }, '状态搜索');
   assert.equal(keywordStatusReq.search.includes('version'), false, '搜索 GET 不得带版本');
+  assert.equal(keywordStatusReq.interaction, 'manual', '员工搜索筛选必须带手动保活头');
+  const keywordEmployeeReq = employeeRequests(T1).find((r) => r.query.keyword === newKeyword);
+  assert.equal(keywordEmployeeReq.interaction, 'manual', '员工搜索必须带手动保活头');
   oldGate.resolve();
   keywordHold = null;
   await page.waitForTimeout(150);
@@ -933,12 +1265,22 @@ try {
   assert.equal((await bodyText()).includes(RAW_ERROR_SENTINEL), false, '读取错误不得透传原始异常');
   const recordsCountBeforeRetry = recordsRequests(T1, EMP_A).length;
   assert.equal(recordsCountBeforeRetry, 1, '打开历史只发一次请求且不自动重试');
+  assert.equal(
+    recordsRequests(T1, EMP_A)[0].interaction,
+    'manual',
+    '手动打开员工登录记录必须带手动保活头',
+  );
   await page.waitForTimeout(150);
   assert.equal(recordsRequests(T1, EMP_A).length, 1, '读取失败不得自动重试');
   assertQuery(recordsRequests(T1, EMP_A)[0], { limit: '20' }, '登录记录查询只有 limit');
   await page.getByRole('button', { name: '重试读取记录', exact: true }).click();
   await page.getByRole('list', { name: '员工成功登录记录' }).waitFor();
   assert.equal(recordsRequests(T1, EMP_A).length, 2, '手动重试才发第二次读取');
+  assert.equal(
+    recordsRequests(T1, EMP_A)[1].interaction,
+    'manual',
+    '手动重试登录记录必须带手动保活头',
+  );
   const recordsDialog = page.getByRole('dialog', { name: '员工登录记录' });
   const recordsText = await recordsDialog.innerText();
   for (const text of ['2026-12-29 09:02:03', '2026-12-29 00:30:00', '2026-12-28 07:15:00', '有效', '已撤销', '已过期']) {
@@ -965,6 +1307,16 @@ try {
   assert.equal(statusRequests(T1).length, 1, '状态读取失败等待后仍不自动重试');
   await page.getByRole('button', { name: '重试登录状态', exact: true }).click();
   await waitFor(() => statusRequests(T1).length === 2, '手动重试登录状态');
+  assert.equal(
+    statusRequests(T1)[0].interaction,
+    'manual',
+    '切户首次加载登录状态必须带手动保活头',
+  );
+  assert.equal(
+    statusRequests(T1)[1].interaction,
+    'manual',
+    '手动重试登录状态必须带手动保活头',
+  );
   await waitFor(
     async () => (await row('综合主账号乙').innerText()).includes('已改密'),
     '重试后状态渲染完成',
@@ -1014,10 +1366,19 @@ try {
     '首次登录',
     '强制修改密码',
     '本次交付弹窗展示一次',
+    '身份验证器 6 位动态码',
+    '签发员工临时密码',
   ]) {
     assert.equal(confirmText.includes(text), true, `确认弹窗应说明: ${text}`);
   }
-  assert.equal(await confirmDialog.locator('input, textarea, select').count(), 0, '确认弹窗不得有输入控件');
+  assert.equal(await confirmDialog.locator('input').count(), 1, '确认弹窗只允许通用动态码输入框');
+  assert.equal(await confirmDialog.locator('input[name="step-up-code"]').count(), 1);
+  assert.equal(await confirmDialog.locator('textarea, select').count(), 0);
+  assert.equal(
+    await confirmDialog.getByRole('button', { name: '确认签发临时密码', exact: true }).isDisabled(),
+    true,
+    '未输入动态码前不得签发',
+  );
   assert.equal(issueRequests().length, 0, '打开确认弹窗零 POST');
   await page.keyboard.press('Enter');
   await page.waitForTimeout(120);
@@ -1029,6 +1390,7 @@ try {
   assert.equal(issueRequests().length, 0, '取消零 POST');
 
   await openIssueConfirm();
+  const issueCode = await fillStepUp(page.getByRole('dialog', { name: '签发临时密码' }));
   const postGate = deferred();
   issueHold = postGate;
   const refreshGate = deferred();
@@ -1069,7 +1431,11 @@ try {
   assert.equal(issuedReq.search, '', '签发 POST 不得带查询参数');
   assert.deepEqual(issuedReq.body, { confirm: true }, '签发请求体严格只有 confirm:true');
   assert.equal(issuedReq.ifMatch, '"7"', '签发强 If-Match 必须是目标员工当前版本');
+  assert.equal(issuedReq.totp, issueCode, '动态码只经本次请求头传递且保留前导零');
+  assert.equal(issuedReq.interaction, 'manual', '敏感写必须带手动交互标记');
   assert.equal(issuedReq.idempotencyKey, null, '签发不得发送 Idempotency-Key');
+  assert.ok(!JSON.stringify(issuedReq.body).includes(issueCode), '动态码不得进入请求体');
+  assert.ok(!issuedReq.search.includes(issueCode), '动态码不得进入 URL');
   assert.equal(issueRequests().length, 1, '只发一次 POST');
   const secretElement = page.getByTestId('employee-temporary-password');
   assert.equal(await secretElement.count(), 1, '交付弹窗展示一次性临时密码');
@@ -1090,10 +1456,18 @@ try {
   }
   assert.equal(await page.evaluate(() => window.__copyCalls), 0, '不得自动复制到剪贴板');
   await waitFor(() => statusRequests(T1).length > statusBeforeIssueRefresh, '签发成功后刷新登录状态');
+  for (const refreshReq of statusRequests(T1).slice(statusBeforeIssueRefresh)) {
+    assert.equal(refreshReq.interaction, null, '签发成功后自动刷新登录状态不得带保活头');
+  }
   assert.equal(await page.getByRole('dialog', { name: '临时密码已签发' }).count(), 1, '延迟状态刷新不得关闭交付弹窗');
   assert.equal((await secretElement.innerText()) === lastIssueSecret, true, '刷新期间交付明文仍在本次内存展示');
   await waitFor(() => directoryRequests().length >= 2, '签发成功后刷新目录');
   await waitFor(() => employeeRequests(T1).length >= 2, '签发成功后刷新员工列表');
+  assert.equal(
+    employeeRequests(T1).at(-1).interaction,
+    null,
+    '签发成功后自动刷新员工列表不得带保活头',
+  );
   const secretAtDelivery = lastIssueSecret;
   await deliveryDialog.getByRole('button', { name: '已收妥，关闭', exact: true }).click();
   assert.equal(await page.getByRole('dialog', { name: '临时密码已签发' }).count(), 0);
@@ -1103,6 +1477,7 @@ try {
   const confirmAfterIssue = await page.getByRole('dialog', { name: '签发临时密码' }).innerText();
   assert.equal(confirmAfterIssue.includes('v8'), true, '关闭后再次确认必须使用新版本 v8');
   assert.equal(confirmAfterIssue.includes('v7'), false, '关闭后不得再使用旧版本 v7');
+  await assertStepUpCleared(page.getByRole('dialog', { name: '签发临时密码' }));
   assert.equal(issueRequests().length, 1, '仅打开确认不得再发 POST');
   await page.getByRole('dialog', { name: '签发临时密码' }).getByRole('button', { name: '取消', exact: true }).click();
   refreshGate.resolve();
@@ -1261,6 +1636,7 @@ try {
   await row('综合员工甲').waitFor();
   await openIssueConfirm();
   assert.equal((await page.getByRole('dialog', { name: '签发临时密码' }).innerText()).includes('v7'), true);
+  await fillStepUp(page.getByRole('dialog', { name: '签发临时密码' }));
   const empAfterMutation = findEmployee(T1, EMP_A);
   empAfterMutation.version = 9;
   const employeesBeforeMismatch = employeeRequests(T1).length;
@@ -1333,13 +1709,6 @@ try {
       needsRefresh: true,
     },
     {
-      mode: 'error401',
-      title: '需要登录开发者后台',
-      blocked: true,
-      uncertain: false,
-      needsRefresh: false,
-    },
-    {
       mode: 'error403',
       title: '未获签发权限',
       blocked: true,
@@ -1403,10 +1772,859 @@ try {
     assert.equal(issueRequests().length, 1, `${invalidMode} 不得自动重试`);
   }
 
+  // ===== 9. 6B：客户/员工 7 项敏感写复用动态码确认（401 / 429 / 取消 / 目标变化 / 重复点击 / 窄屏） =====
+  // 9a) 签发动态码错误（401）时 /me 复核仍有效：等待下一码、不退出、手动重试成功。
+  await gotoDirectory(FULL_IDENTITY);
+  await selectTenant(TENANT_NAME[T1]);
+  await row('综合员工甲').waitFor();
+  const meRechecksBeforeWrong = requests.filter(
+    (r) => r.method === 'GET' && r.path === '/api/v1/developer/auth/me',
+  ).length;
+  await openIssueConfirm();
+  const wrongCodeDialog = page.getByRole('dialog', { name: '签发临时密码' });
+  await wrongCodeDialog.getByLabel(STEP_UP_LABEL).fill(WRONG_TOTP);
+  await wrongCodeDialog.getByRole('button', { name: '确认签发临时密码', exact: true }).click();
+  await wrongCodeDialog
+    .getByRole('alert')
+    .filter({ hasText: '动态码不正确或该时间步已使用，请等待下一码后再试。' })
+    .waitFor();
+  assert.equal(page.url(), `${base}/developer/customers`, '动态码错误不得整页退出');
+  assert.equal(issueRequests().length, 1, '动态码错误只发一次 POST');
+  await assertStepUpCleared(wrongCodeDialog);
+  assert.equal(
+    await wrongCodeDialog.getByRole('button', { name: '确认签发临时密码', exact: true }).isDisabled(),
+    true,
+    '动态码错误后必须等待手动输入下一码',
+  );
+  await waitFor(
+    () =>
+      requests.filter((r) => r.method === 'GET' && r.path === '/api/v1/developer/auth/me').length ===
+      meRechecksBeforeWrong + 1,
+    '动态码错误 401 必须结合 /me 复核',
+  );
+  await page.waitForTimeout(180);
+  assert.equal(issueRequests().length, 1, '动态码错误不得自动重试');
+  const issueRetryCode = await fillStepUp(wrongCodeDialog);
+  assert.ok(issueRetryCode.startsWith('0'), '动态码保留前导零');
+  await wrongCodeDialog.getByRole('button', { name: '确认签发临时密码', exact: true }).click();
+  await page.getByRole('dialog', { name: '临时密码已签发' }).waitFor();
+  assert.equal(issueRequests().length, 2, '手动输入下一码后才允许重试');
+  await page
+    .getByRole('dialog', { name: '临时密码已签发' })
+    .getByRole('button', { name: '已收妥，关闭', exact: true })
+    .click();
+  await assertNoStepUpLeak('签发动态码错误重试后', [WRONG_TOTP, issueRetryCode]);
+
+  // 9b) 签发 429：保留等待时间语义、不自动重试；手动下一码重试成功。
+  await gotoDirectory(FULL_IDENTITY);
+  await selectTenant(TENANT_NAME[T1]);
+  await row('综合员工甲').waitFor();
+  issueMode = 'rate429';
+  await openIssueConfirm();
+  const rateDialog = page.getByRole('dialog', { name: '签发临时密码' });
+  const rateCode = await fillStepUp(rateDialog);
+  await rateDialog.getByRole('button', { name: '确认签发临时密码', exact: true }).click();
+  await rateDialog
+    .getByRole('alert')
+    .filter({ hasText: '动态码尝试次数过多，请等待 12 秒后再试；本页不会自动重试。' })
+    .waitFor();
+  assert.equal(page.url(), `${base}/developer/customers`, '429 不得整页退出');
+  assert.equal(issueRequests().length, 1);
+  await assertStepUpCleared(rateDialog);
+  assert.equal(
+    await rateDialog.getByRole('button', { name: '确认签发临时密码', exact: true }).isDisabled(),
+    true,
+  );
+  await page.waitForTimeout(180);
+  assert.equal(issueRequests().length, 1, '429 不得自动重试');
+  issueMode = 'ok';
+  const rateRetryCode = await fillStepUp(rateDialog);
+  await rateDialog.getByRole('button', { name: '确认签发临时密码', exact: true }).click();
+  await page.getByRole('dialog', { name: '临时密码已签发' }).waitFor();
+  assert.equal(issueRequests().length, 2, '429 后手动下一码重试成功');
+  await page
+    .getByRole('dialog', { name: '临时密码已签发' })
+    .getByRole('button', { name: '已收妥，关闭', exact: true })
+    .click();
+  await assertNoStepUpLeak('签发429重试后', [rateCode, rateRetryCode]);
+
+  // 9c) 真实会话失效（写 401 且 /me 401）：清屏回登录，不残留敏感数据。
+  await gotoDirectory(FULL_IDENTITY);
+  await selectTenant(TENANT_NAME[T1]);
+  await row('综合员工甲').waitFor();
+  issueMode = 'error401Invalid';
+  await openIssueConfirm();
+  const invalidSessionDialog = page.getByRole('dialog', { name: '签发临时密码' });
+  const invalidSessionCode = await fillStepUp(invalidSessionDialog);
+  await invalidSessionDialog.getByRole('button', { name: '确认签发临时密码', exact: true }).click();
+  await page.waitForURL('**/developer/login');
+  await page.getByRole('heading', { name: '开发者登录' }).waitFor();
+  assert.equal(await page.getByRole('dialog', { name: '签发临时密码' }).count(), 0);
+  assert.equal((await bodyText()).includes('综合员工甲'), false, '真实失效必须清屏旧员工');
+  assert.equal((await bodyText()).includes('138****1001'), false, '真实失效必须清屏旧手机号');
+  assert.equal(issueRequests().length, 1, '真实失效只发一次 POST');
+  await page.waitForTimeout(180);
+  assert.equal(issueRequests().length, 1, '真实失效不得自动重试');
+  await assertNoStepUpLeak('真实会话失效后', [invalidSessionCode]);
+
+  // 9d) 新开客户：取消零写入 → 目标变化清码 → 重复点击仅一次 → 仅本次请求头 + 原 body。
+  await gotoDirectory(FULL_IDENTITY);
+  const createCustomerPosts = () =>
+    requests.filter((r) => r.method === 'POST' && r.path === '/api/v1/developer/customers');
+  const newCustomerDialog = page.getByRole('dialog', { name: '新开客户' });
+  await page.getByRole('button', { name: '新开客户', exact: true }).click();
+  await newCustomerDialog.waitFor();
+  await assertStepUpCleared(newCustomerDialog);
+  await newCustomerDialog.getByRole('textbox', { name: '客户姓名', exact: true }).fill('取消客户');
+  await newCustomerDialog.getByRole('textbox', { name: '公司名称', exact: true }).fill('取消公司');
+  await newCustomerDialog.getByRole('textbox', { name: '手机号', exact: true }).fill('18900003002');
+  const cancelCustomerCode = await fillStepUp(newCustomerDialog);
+  await newCustomerDialog.getByRole('button', { name: '取消', exact: true }).click();
+  await newCustomerDialog.waitFor({ state: 'detached' });
+  assert.equal(createCustomerPosts().length, 0, '取消新开客户必须零写入');
+  await assertNoStepUpLeak('新开客户取消', [cancelCustomerCode]);
+
+  await page.getByRole('button', { name: '新开客户', exact: true }).click();
+  await newCustomerDialog.waitFor();
+  await assertStepUpCleared(newCustomerDialog);
+  await newCustomerDialog.getByRole('textbox', { name: '客户姓名', exact: true }).fill('合成新客户');
+  await newCustomerDialog.getByRole('textbox', { name: '公司名称', exact: true }).fill('合成新公司');
+  await newCustomerDialog.getByRole('textbox', { name: '手机号', exact: true }).fill('18900003001');
+  await fillStepUp(newCustomerDialog, '000401');
+  await newCustomerDialog.getByRole('textbox', { name: '客户姓名', exact: true }).fill('目标变化客户');
+  await assertStepUpCleared(newCustomerDialog);
+  assert.equal(
+    await newCustomerDialog.getByRole('button', { name: '确认开户', exact: true }).isDisabled(),
+    true,
+    '新开客户目标变化后必须清码并禁用确认',
+  );
+  await newCustomerDialog.getByRole('textbox', { name: '客户姓名', exact: true }).fill('合成新客户');
+  const finalCustomerCode = await fillStepUp(newCustomerDialog, '000402');
+  const createCustomerHold = deferred();
+  writeHold = {
+    method: 'POST',
+    pathPattern: /^\/api\/v1\/developer\/customers$/,
+    promise: createCustomerHold.promise,
+  };
+  await newCustomerDialog
+    .getByRole('button', { name: '确认开户', exact: true })
+    .evaluate((button) => {
+      button.click();
+      button.click();
+    });
+  await waitFor(() => createCustomerPosts().length === 1, '新开客户双击只发一次 POST');
+  await page.waitForTimeout(150);
+  assert.equal(createCustomerPosts().length, 1, '新开客户挂起期间不得重发');
+  writeHold = null;
+  createCustomerHold.resolve();
+  await newCustomerDialog.waitFor({ state: 'detached' });
+  await page.getByText(/已新开客户「合成新客户」/).waitFor();
+  await page.locator('.dev-cust__row').filter({ hasText: '合成新客户' }).waitFor();
+  const createdCustomerReq = createCustomerPosts()[0];
+  assert.equal(createdCustomerReq.totp, finalCustomerCode);
+  assert.equal(createdCustomerReq.interaction, 'manual');
+  assert.equal(createdCustomerReq.ifMatch, null);
+  assert.equal(createdCustomerReq.search, '');
+  assert.deepEqual(createdCustomerReq.body, {
+    name: '合成新客户',
+    ownerName: '合成新客户',
+    companyName: '合成新公司',
+    phone: '18900003001',
+  });
+  assert.ok(!JSON.stringify(createdCustomerReq.body).includes(finalCustomerCode));
+  await assertNoStepUpLeak('新开客户成功后', ['000401', '000402']);
+
+  // 9e) 客户改名：取消零写入 → 目标变化清码 → 强 If-Match + 仅本次请求头。
+  await gotoDirectory(FULL_IDENTITY);
+  await selectTenant(TENANT_NAME[T1]);
+  await row('综合员工甲').waitFor();
+  const customerNamePatches = () =>
+    requests.filter(
+      (r) => r.method === 'PATCH' && r.path === `/api/v1/developer/customers/${T1}/name`,
+    );
+  const renameCustomerDialog = page.getByRole('dialog', { name: '修改客户姓名' });
+  await page.getByRole('button', { name: '修改客户姓名', exact: true }).click();
+  await renameCustomerDialog.waitFor();
+  await assertStepUpCleared(renameCustomerDialog);
+  const renameCustomerOriginalText = await renameCustomerDialog.innerText();
+  assert.ok(renameCustomerOriginalText.includes('原客户：合成客户甲'), '改名确认必须显示原客户名');
+  assert.ok(renameCustomerOriginalText.includes('138****1002'), '改名确认必须显示已有脱敏主账号号码');
+  await renameCustomerDialog.getByRole('textbox', { name: '客户姓名', exact: true }).fill('改名客户甲');
+  assert.ok(
+    (await renameCustomerDialog.innerText()).includes('新名：改名客户甲'),
+    '改名确认必须显示原名 → 新名',
+  );
+  const cancelRenameCustomerCode = await fillStepUp(renameCustomerDialog);
+  await renameCustomerDialog.getByRole('button', { name: '取消', exact: true }).click();
+  await renameCustomerDialog.waitFor({ state: 'detached' });
+  assert.equal(customerNamePatches().length, 0, '取消客户改名必须零写入');
+  await assertNoStepUpLeak('客户改名取消', [cancelRenameCustomerCode]);
+
+  await page.getByRole('button', { name: '修改客户姓名', exact: true }).click();
+  await renameCustomerDialog.waitFor();
+  await renameCustomerDialog.getByRole('textbox', { name: '客户姓名', exact: true }).fill('改名客户甲');
+  await fillStepUp(renameCustomerDialog, '000411');
+  await renameCustomerDialog.getByRole('textbox', { name: '客户姓名', exact: true }).fill('改名客户乙');
+  await assertStepUpCleared(renameCustomerDialog);
+  assert.equal(
+    await renameCustomerDialog.getByRole('button', { name: '确认改名', exact: true }).isDisabled(),
+    true,
+  );
+  await renameCustomerDialog.getByRole('textbox', { name: '客户姓名', exact: true }).fill('改名客户甲');
+  const finalRenameCustomerCode = await fillStepUp(renameCustomerDialog, '000412');
+  await renameCustomerDialog.getByRole('button', { name: '确认改名', exact: true }).click();
+  await renameCustomerDialog.waitFor({ state: 'detached' });
+  await page.getByText(/客户姓名已改为「改名客户甲」/).waitFor();
+  await page.locator('.dev-cust__row').filter({ hasText: '改名客户甲' }).waitFor();
+  const renameCustomerReq = customerNamePatches()[0];
+  assert.equal(renameCustomerReq.ifMatch, '"1"');
+  assert.equal(renameCustomerReq.totp, finalRenameCustomerCode);
+  assert.equal(renameCustomerReq.interaction, 'manual');
+  assert.equal(renameCustomerReq.search, '');
+  assert.deepEqual(renameCustomerReq.body, { name: '改名客户甲' });
+  assert.ok(!JSON.stringify(renameCustomerReq.body).includes(finalRenameCustomerCode));
+  await assertNoStepUpLeak('客户改名成功后', ['000411', '000412']);
+
+  // 9f) 整户停用：取消零写入 → 强 If-Match + 仅本次请求头。
+  await gotoDirectory(FULL_IDENTITY);
+  await selectTenant(TENANT_NAME[T1]);
+  await row('综合员工甲').waitFor();
+  const customerStatusPatches = () =>
+    requests.filter(
+      (r) => r.method === 'PATCH' && r.path === `/api/v1/developer/customers/${T1}/status`,
+    );
+  const tenantStatusDialog = page.getByRole('dialog', { name: '整户停用客户' });
+  await page.getByRole('button', { name: '整户停用', exact: true }).click();
+  await tenantStatusDialog.waitFor();
+  assert.equal(
+    requests.filter((r) => r.method === 'GET' && r.path.endsWith('/status-summary')).at(-1)
+      .interaction,
+    'manual',
+    '打开整户停用确认前手动重取人数必须带保活头',
+  );
+  await assertStepUpCleared(tenantStatusDialog);
+  const cancelTenantStatusCode = await fillStepUp(tenantStatusDialog);
+  await tenantStatusDialog.getByRole('button', { name: '取消', exact: true }).click();
+  await tenantStatusDialog.waitFor({ state: 'detached' });
+  assert.equal(customerStatusPatches().length, 0, '取消整户停用必须零写入');
+  await assertNoStepUpLeak('整户停用取消', [cancelTenantStatusCode]);
+
+  await page.getByRole('button', { name: '整户停用', exact: true }).click();
+  await tenantStatusDialog.waitFor();
+  const finalTenantStatusCode = await fillStepUp(tenantStatusDialog);
+  await tenantStatusDialog.getByRole('button', { name: '确认整户停用', exact: true }).click();
+  await tenantStatusDialog.waitFor({ state: 'detached' });
+  await page.getByText(/客户「合成客户甲」已整户停用/).waitFor();
+  const tenantStatusReq = customerStatusPatches()[0];
+  assert.equal(tenantStatusReq.ifMatch, '"1"');
+  assert.equal(tenantStatusReq.totp, finalTenantStatusCode);
+  assert.equal(tenantStatusReq.interaction, 'manual');
+  assert.equal(tenantStatusReq.search, '');
+  assert.deepEqual(tenantStatusReq.body, { status: '停用' });
+  assert.ok(!JSON.stringify(tenantStatusReq.body).includes(finalTenantStatusCode));
+  await assertNoStepUpLeak('整户停用成功后', [finalTenantStatusCode]);
+
+  // 9g) 新建员工：取消零写入 → 目标变化清码 → 仅本次请求头 + 原四字段 body。
+  await gotoDirectory(FULL_IDENTITY);
+  await selectTenant(TENANT_NAME[T1]);
+  await row('综合员工甲').waitFor();
+  const createEmployeePosts = () =>
+    requests.filter(
+      (r) =>
+        r.method === 'POST' &&
+        r.path === `/api/v1/developer/customers/${T1}/employees`,
+    );
+  const newEmployeeDialog = page.getByRole('dialog', { name: '新建员工账号' });
+  await page.getByRole('button', { name: '新建员工账号', exact: true }).click();
+  await newEmployeeDialog.waitFor();
+  await newEmployeeDialog.getByRole('checkbox', { name: /合成公司甲/ }).waitFor();
+  assert.equal(
+    requests.filter((r) => r.method === 'GET' && r.path.endsWith('/employee-options')).at(-1)
+      .interaction,
+    'manual',
+    '打开新建员工弹窗读取候选必须带保活头',
+  );
+  await assertStepUpCleared(newEmployeeDialog);
+  await newEmployeeDialog.getByRole('textbox', { name: '姓名', exact: true }).fill('取消员工');
+  await newEmployeeDialog.getByRole('textbox', { name: '手机号', exact: true }).fill('18900004002');
+  await newEmployeeDialog.getByRole('checkbox', { name: /合成公司甲/ }).check();
+  await newEmployeeDialog.getByRole('checkbox', { name: /综合岗位/ }).check();
+  const cancelCreateEmployeeCode = await fillStepUp(newEmployeeDialog);
+  await newEmployeeDialog.getByRole('button', { name: '取消', exact: true }).click();
+  await newEmployeeDialog.waitFor({ state: 'detached' });
+  assert.equal(createEmployeePosts().length, 0, '取消新建员工必须零写入');
+  await assertNoStepUpLeak('新建员工取消', [cancelCreateEmployeeCode]);
+
+  await page.getByRole('button', { name: '新建员工账号', exact: true }).click();
+  await newEmployeeDialog.waitFor();
+  await newEmployeeDialog.getByRole('checkbox', { name: /合成公司甲/ }).waitFor();
+  assert.equal(
+    requests.filter((r) => r.method === 'GET' && r.path.endsWith('/employee-options')).at(-1)
+      .interaction,
+    'manual',
+    '重新打开新建员工弹窗读取候选必须带保活头',
+  );
+  await newEmployeeDialog.getByRole('textbox', { name: '姓名', exact: true }).fill('新建员工庚');
+  await newEmployeeDialog.getByRole('textbox', { name: '手机号', exact: true }).fill('18900004001');
+  await newEmployeeDialog.getByRole('checkbox', { name: /合成公司甲/ }).check();
+  await newEmployeeDialog.getByRole('checkbox', { name: /综合岗位/ }).check();
+  await fillStepUp(newEmployeeDialog, '000421');
+  await newEmployeeDialog.getByRole('textbox', { name: '姓名', exact: true }).fill('目标变化员工');
+  await assertStepUpCleared(newEmployeeDialog);
+  assert.equal(
+    await newEmployeeDialog.getByRole('button', { name: '新建', exact: true }).isDisabled(),
+    true,
+  );
+  await newEmployeeDialog.getByRole('textbox', { name: '姓名', exact: true }).fill('新建员工庚');
+  const finalCreateEmployeeCode = await fillStepUp(newEmployeeDialog, '000422');
+  await newEmployeeDialog.getByRole('button', { name: '新建', exact: true }).click();
+  await newEmployeeDialog.waitFor({ state: 'detached' });
+  await page.getByText(/已新建员工「新建员工庚」/).waitFor();
+  await row('新建员工庚').waitFor();
+  const createdEmployeeReq = createEmployeePosts()[0];
+  assert.equal(createdEmployeeReq.ifMatch, null);
+  assert.equal(createdEmployeeReq.totp, finalCreateEmployeeCode);
+  assert.equal(createdEmployeeReq.interaction, 'manual');
+  assert.equal(createdEmployeeReq.search, '');
+  assert.deepEqual(createdEmployeeReq.body, {
+    name: '新建员工庚',
+    phone: '18900004001',
+    companyIds: ['c1c1c1c1-1111-4111-8111-111111111111'],
+    positionIds: ['p1p1p1p1-1111-4111-8111-111111111111'],
+  });
+  assert.ok(!JSON.stringify(createdEmployeeReq.body).includes(finalCreateEmployeeCode));
+  await assertNoStepUpLeak('新建员工成功后', ['000421', '000422']);
+
+  // 9h) 员工改名：取消零写入 → 目标变化清码 → 强 If-Match + 仅本次请求头。
+  await gotoDirectory(FULL_IDENTITY);
+  await selectTenant(TENANT_NAME[T1]);
+  await row('综合员工甲').waitFor();
+  const employeeNamePatches = () =>
+    requests.filter(
+      (r) =>
+        r.method === 'PATCH' &&
+        r.path === `/api/v1/developer/customers/${T1}/employees/${EMP_A}/name`,
+    );
+  const renameEmployeeDialog = page.getByRole('dialog', { name: '修改员工姓名' });
+  await row('综合员工甲').getByRole('button', { name: '改名', exact: true }).click();
+  await renameEmployeeDialog.waitFor();
+  await assertStepUpCleared(renameEmployeeDialog);
+  await renameEmployeeDialog.getByRole('textbox', { name: '员工姓名', exact: true }).fill('改名员工甲');
+  const cancelRenameEmployeeCode = await fillStepUp(renameEmployeeDialog);
+  await renameEmployeeDialog.getByRole('button', { name: '取消', exact: true }).click();
+  await renameEmployeeDialog.waitFor({ state: 'detached' });
+  assert.equal(employeeNamePatches().length, 0, '取消员工改名必须零写入');
+  await assertNoStepUpLeak('员工改名取消', [cancelRenameEmployeeCode]);
+
+  await row('综合员工甲').getByRole('button', { name: '改名', exact: true }).click();
+  await renameEmployeeDialog.waitFor();
+  const renameEmployeeOriginalText = await renameEmployeeDialog.innerText();
+  assert.ok(renameEmployeeOriginalText.includes('原员工：综合员工甲'), '改名确认必须显示原员工名');
+  assert.ok(renameEmployeeOriginalText.includes('138****1001'), '改名确认必须显示已有脱敏手机号');
+  await renameEmployeeDialog.getByRole('textbox', { name: '员工姓名', exact: true }).fill('改名员工甲');
+  assert.ok(
+    (await renameEmployeeDialog.innerText()).includes('新名：改名员工甲'),
+    '改名确认必须显示原员工 → 新名',
+  );
+  await fillStepUp(renameEmployeeDialog, '000431');
+  await renameEmployeeDialog.getByRole('textbox', { name: '员工姓名', exact: true }).fill('改名员工乙');
+  await assertStepUpCleared(renameEmployeeDialog);
+  assert.equal(
+    await renameEmployeeDialog.getByRole('button', { name: '确认改名', exact: true }).isDisabled(),
+    true,
+  );
+  await renameEmployeeDialog.getByRole('textbox', { name: '员工姓名', exact: true }).fill('改名员工甲');
+  const finalRenameEmployeeCode = await fillStepUp(renameEmployeeDialog, '000432');
+  await renameEmployeeDialog.getByRole('button', { name: '确认改名', exact: true }).click();
+  await renameEmployeeDialog.waitFor({ state: 'detached' });
+  await page.getByText(/员工姓名已改为「改名员工甲」/).waitFor();
+  await row('改名员工甲').waitFor();
+  const renameEmployeeReq = employeeNamePatches()[0];
+  assert.equal(renameEmployeeReq.ifMatch, '"7"');
+  assert.equal(renameEmployeeReq.totp, finalRenameEmployeeCode);
+  assert.equal(renameEmployeeReq.interaction, 'manual');
+  assert.equal(renameEmployeeReq.search, '');
+  assert.deepEqual(renameEmployeeReq.body, { name: '改名员工甲' });
+  assert.ok(!JSON.stringify(renameEmployeeReq.body).includes(finalRenameEmployeeCode));
+  await assertNoStepUpLeak('员工改名成功后', ['000431', '000432']);
+
+  // 9i) 员工启停：取消零写入 → 重复点击仅一次请求 → 强 If-Match + 仅本次请求头。
+  await gotoDirectory(FULL_IDENTITY);
+  await selectTenant(TENANT_NAME[T1]);
+  await row('综合员工甲').waitFor();
+  const employeeStatusPatches = () =>
+    requests.filter(
+      (r) =>
+        r.method === 'PATCH' &&
+        r.path === `/api/v1/developer/customers/${T1}/employees/${EMP_A}/status`,
+    );
+  const employeeStatusDialog = page.getByRole('dialog', { name: '停用员工账号' });
+  await row('综合员工甲').getByRole('button', { name: '停用', exact: true }).click();
+  await employeeStatusDialog.waitFor();
+  await assertStepUpCleared(employeeStatusDialog);
+  const cancelEmployeeStatusCode = await fillStepUp(employeeStatusDialog);
+  await employeeStatusDialog.getByRole('button', { name: '取消', exact: true }).click();
+  await employeeStatusDialog.waitFor({ state: 'detached' });
+  assert.equal(employeeStatusPatches().length, 0, '取消员工停用必须零写入');
+  await assertNoStepUpLeak('员工停用取消', [cancelEmployeeStatusCode]);
+
+  await row('综合员工甲').getByRole('button', { name: '停用', exact: true }).click();
+  await employeeStatusDialog.waitFor();
+  const finalEmployeeStatusCode = await fillStepUp(employeeStatusDialog);
+  const employeeStatusHold = deferred();
+  writeHold = {
+    method: 'PATCH',
+    pathPattern: new RegExp(
+      `/api/v1/developer/customers/${T1}/employees/${EMP_A}/status$`,
+    ),
+    promise: employeeStatusHold.promise,
+  };
+  await employeeStatusDialog
+    .getByRole('button', { name: '确认停用', exact: true })
+    .evaluate((button) => {
+      button.click();
+      button.click();
+    });
+  await waitFor(() => employeeStatusPatches().length === 1, '员工停用重复点击只发一次 PATCH');
+  await page.waitForTimeout(150);
+  assert.equal(employeeStatusPatches().length, 1, '员工停用挂起期间不得重发');
+  writeHold = null;
+  employeeStatusHold.resolve();
+  await employeeStatusDialog.waitFor({ state: 'detached' });
+  await page.getByText(/已停用「综合员工甲」/).waitFor();
+  const employeeStatusReq = employeeStatusPatches()[0];
+  assert.equal(employeeStatusReq.ifMatch, '"7"');
+  assert.equal(employeeStatusReq.totp, finalEmployeeStatusCode);
+  assert.equal(employeeStatusReq.interaction, 'manual');
+  assert.equal(employeeStatusReq.search, '');
+  assert.deepEqual(employeeStatusReq.body, { status: '停用' });
+  assert.ok(!JSON.stringify(employeeStatusReq.body).includes(finalEmployeeStatusCode));
+  await assertNoStepUpLeak('员工停用成功后', [finalEmployeeStatusCode]);
+
+  // 9j) 新写流程冲突 409：只发一次、关闭确认、显示冲突提示，不自动重送。
+  await gotoDirectory(FULL_IDENTITY);
+  await selectTenant(TENANT_NAME[T1]);
+  await row('综合员工甲').waitFor();
+  await row('综合员工甲').getByRole('button', { name: '停用', exact: true }).click();
+  await employeeStatusDialog.waitFor();
+  writeFailureOnce = {
+    method: 'PATCH',
+    pathPattern: new RegExp(
+      `/api/v1/developer/customers/${T1}/employees/${EMP_A}/status$`,
+    ),
+    status: 409,
+    code: 'VERSION_CONFLICT',
+  };
+  const conflictCode = await fillStepUp(employeeStatusDialog);
+  await employeeStatusDialog.getByRole('button', { name: '确认停用', exact: true }).click();
+  await page.getByText('状态已被其他人修改').waitFor();
+  await employeeStatusDialog.waitFor({ state: 'detached' });
+  assert.equal(employeeStatusPatches().length, 1, '409 后不得自动重送');
+  await page.waitForTimeout(180);
+  assert.equal(employeeStatusPatches().length, 1, '409 等待后仍不得自动重送');
+  assert.equal((await bodyText()).includes(RAW_ERROR_SENTINEL), false, '409 不得透传原始异常');
+  await assertNoStepUpLeak('员工停用409后', [conflictCode]);
+  const conflictRefreshBefore = employeeRequests(T1).length;
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await waitFor(
+    () => employeeRequests(T1).length > conflictRefreshBefore,
+    '冲突提示手动刷新重载员工',
+  );
+  assert.equal(
+    employeeRequests(T1).at(-1).interaction,
+    'manual',
+    '冲突提示中的手动刷新必须带保活头',
+  );
+
+  // 9k) 切户：写确认弹窗打开时切换客户 → 关闭旧户弹窗、清码、零写入。
+  await gotoDirectory(FULL_IDENTITY);
+  await selectTenant(TENANT_NAME[T1]);
+  await row('综合员工甲').waitFor();
+  const switchRenameDialog = page.getByRole('dialog', { name: '修改员工姓名' });
+  await row('综合员工甲').getByRole('button', { name: '改名', exact: true }).click();
+  await switchRenameDialog.waitFor();
+  const switchRenameCode = await fillStepUp(switchRenameDialog);
+  await page.evaluate((name) => {
+    const target = [...document.querySelectorAll('.dev-cust__row')].find((el) =>
+      el.textContent?.includes(name),
+    );
+    target?.click();
+  }, TENANT_NAME[T2]);
+  await row('乙客户员工').waitFor();
+  assert.equal(await switchRenameDialog.count(), 0, '切户必须关闭旧户写弹窗');
+  assert.equal(
+    requests.filter(
+      (r) =>
+        r.method === 'PATCH' &&
+        r.path === `/api/v1/developer/customers/${T1}/employees/${EMP_A}/name`,
+    ).length,
+    0,
+    '切户未确认必须零写入',
+  );
+  await assertNoStepUpLeak('切户清码后', [switchRenameCode]);
+
+  // 9l) 迟到响应：员工改名在途时切户，旧响应不得在新客户页显示成功或旧数据、不得重发。
+  await gotoDirectory(FULL_IDENTITY);
+  await selectTenant(TENANT_NAME[T1]);
+  await row('综合员工甲').waitFor();
+  const lateRenameDialog = page.getByRole('dialog', { name: '修改员工姓名' });
+  await row('综合员工甲').getByRole('button', { name: '改名', exact: true }).click();
+  await lateRenameDialog.waitFor();
+  await lateRenameDialog.getByRole('textbox', { name: '员工姓名', exact: true }).fill('迟到员工');
+  const lateRenameCode = await fillStepUp(lateRenameDialog);
+  const lateRenameHold = deferred();
+  writeHold = {
+    method: 'PATCH',
+    pathPattern: new RegExp(
+      `/api/v1/developer/customers/${T1}/employees/${EMP_A}/name$`,
+    ),
+    promise: lateRenameHold.promise,
+  };
+  await lateRenameDialog.getByRole('button', { name: '确认改名', exact: true }).click();
+  await waitFor(
+    () =>
+      requests.filter(
+        (r) =>
+          r.method === 'PATCH' &&
+          r.path === `/api/v1/developer/customers/${T1}/employees/${EMP_A}/name`,
+      ).length === 1,
+    '迟到响应请求已发出',
+  );
+  await page.evaluate((name) => {
+    const target = [...document.querySelectorAll('.dev-cust__row')].find((el) =>
+      el.textContent?.includes(name),
+    );
+    target?.click();
+  }, TENANT_NAME[T2]);
+  await row('乙客户员工').waitFor();
+  assert.equal(await lateRenameDialog.count(), 0, '切户关闭在途写弹窗');
+  writeHold = null;
+  lateRenameHold.resolve();
+  await page.waitForTimeout(200);
+  assert.equal(
+    requests.filter(
+      (r) =>
+        r.method === 'PATCH' &&
+        r.path === `/api/v1/developer/customers/${T1}/employees/${EMP_A}/name`,
+    ).length,
+    1,
+    '迟到响应不得自动重发',
+  );
+  assert.equal((await bodyText()).includes('迟到员工'), false, '迟到响应不得在新客户页显示旧数据');
+  assert.equal((await bodyText()).includes('员工姓名已改为'), false, '迟到响应不得显示旧成功提示');
+  await assertNoStepUpLeak('迟到响应丢弃后', [lateRenameCode]);
+
+  // 9m) 320px 窄屏：客户写弹窗与签发确认框输入/按钮/内容不横向溢出，取消零写入。
+  await page.setViewportSize({ width: 320, height: 800 });
+  const assertNarrowStepUpDialog = async (dialog, label) => {
+    const metrics = await dialog.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const input = element.querySelector('input[name="step-up-code"]');
+      const inputRect = input?.getBoundingClientRect() ?? null;
+      return {
+        dialogLeft: rect.left,
+        dialogRight: rect.right,
+        dialogScrollWidth: element.scrollWidth,
+        dialogClientWidth: element.clientWidth,
+        inputLeft: inputRect?.left ?? null,
+        inputRight: inputRect?.right ?? null,
+        viewportWidth: window.innerWidth,
+        docScrollWidth: document.documentElement.scrollWidth,
+      };
+    });
+    assert.ok(
+      metrics.docScrollWidth <= metrics.viewportWidth + 1,
+      `${label}: 320px 页面不得横向溢出（${metrics.docScrollWidth} > ${metrics.viewportWidth}）`,
+    );
+    assert.ok(
+      metrics.dialogLeft >= 0 && metrics.dialogRight <= metrics.viewportWidth + 1,
+      `${label}: 弹窗必须在 320px 视口内`,
+    );
+    assert.ok(
+      metrics.dialogScrollWidth <= metrics.dialogClientWidth + 1,
+      `${label}: 弹窗内容不得横向溢出`,
+    );
+    assert.ok(
+      metrics.inputLeft !== null &&
+        metrics.inputRight !== null &&
+        metrics.inputLeft >= metrics.dialogLeft &&
+        metrics.inputRight <= metrics.dialogRight + 1,
+      `${label}: 动态码输入必须完整可见`,
+    );
+  };
+  await gotoDirectory(FULL_IDENTITY);
+  await page.getByRole('button', { name: '新开客户', exact: true }).click();
+  await newCustomerDialog.waitFor();
+  await assertNarrowStepUpDialog(newCustomerDialog, '新开客户320');
+  await newCustomerDialog.getByRole('textbox', { name: '客户姓名', exact: true }).fill('窄屏客户');
+  await fillStepUp(newCustomerDialog, '000441');
+  assert.equal(
+    await newCustomerDialog.getByRole('button', { name: '确认开户', exact: true }).isDisabled(),
+    false,
+  );
+  await newCustomerDialog.getByRole('button', { name: '取消', exact: true }).click();
+  await newCustomerDialog.waitFor({ state: 'detached' });
+  assert.equal(createCustomerPosts().length, 0, '320px 新开客户取消零写入');
+
+  await selectTenant(TENANT_NAME[T1]);
+  await row('综合员工甲').waitFor();
+  await openIssueConfirm();
+  const narrowIssueDialog = page.getByRole('dialog', { name: '签发临时密码' });
+  await assertNarrowStepUpDialog(narrowIssueDialog, '签发临时密码320');
+  await fillStepUp(narrowIssueDialog, '000442');
+  await narrowIssueDialog.getByRole('button', { name: '取消', exact: true }).click();
+  assert.equal(await narrowIssueDialog.count(), 0);
+  assert.equal(issueRequests().length, 0, '320px 签发取消零写入');
+
+  await row('综合员工甲').getByRole('button', { name: '停用', exact: true }).click();
+  const narrowEmployeeStatus = page.getByRole('dialog', { name: '停用员工账号' });
+  await narrowEmployeeStatus.waitFor();
+  await assertNarrowStepUpDialog(narrowEmployeeStatus, '停用员工账号320');
+  await fillStepUp(narrowEmployeeStatus, '000443');
+  await narrowEmployeeStatus.getByRole('button', { name: '取消', exact: true }).click();
+  await narrowEmployeeStatus.waitFor({ state: 'detached' });
+  assert.equal(employeeStatusPatches().length, 0, '320px 员工停用取消零写入');
+  await assertNoStepUpLeak('320px 取消后', ['000441', '000442', '000443']);
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  // ===== 10. 6B 复核回归：8 行目录 × 1280×900 / 320 窄屏正常 click（不 force）与改名原信息、409 重载清码 =====
+  const assertRealDialogVisible = async (dialog, label) => {
+    const metrics = await dialog.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return {
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        overflowY: style.overflowY,
+      };
+    });
+    assert.ok(
+      metrics.left >= -1 &&
+        metrics.right <= metrics.viewportWidth + 1 &&
+        metrics.top >= -1 &&
+        metrics.bottom <= metrics.viewportHeight + 1,
+      `${label}: 确认弹层必须完整位于视口内`,
+    );
+    assert.equal(metrics.overflowY, 'auto', `${label}: 确认弹层必须可滚动`);
+  };
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await gotoDirectory(FULL_IDENTITY);
+  await page.locator('.dev-cust__row').filter({ hasText: TENANT_NAME[T2] }).click();
+  await row('乙客户员工').waitFor();
+  assert.equal(
+    await page.locator('.dev-cust__detail table tbody tr').count(),
+    8,
+    '回归前置：客户应有 8 行员工',
+  );
+
+  // 10a) 1280×900 真实点击：员工改名（原员工+脱敏手机号 → 新名）。
+  const r10EmployeeRenameDialog = page.getByRole('dialog', { name: '修改员工姓名' });
+  await row('乙客户员工').getByRole('button', { name: '改名', exact: true }).click();
+  await r10EmployeeRenameDialog.waitFor();
+  await assertRealDialogVisible(r10EmployeeRenameDialog, '1280×900员工改名');
+  const r10EmployeeRenameText = await r10EmployeeRenameDialog.innerText();
+  assert.ok(r10EmployeeRenameText.includes('原员工：乙客户员工'), '应显示原员工名');
+  assert.ok(r10EmployeeRenameText.includes('138****2001'), '应显示原员工脱敏手机号');
+  await r10EmployeeRenameDialog.getByRole('textbox', { name: '员工姓名', exact: true }).fill('八行改名员工');
+  assert.ok(
+    (await r10EmployeeRenameDialog.innerText()).includes('新名：八行改名员工'),
+    '应显示原员工 → 新名',
+  );
+  await fillStepUp(r10EmployeeRenameDialog, '000501');
+  await r10EmployeeRenameDialog.getByRole('button', { name: '确认改名', exact: true }).click();
+  await r10EmployeeRenameDialog.waitFor({ state: 'detached' });
+  await page.getByText(/员工姓名已改为「八行改名员工」/).waitFor();
+  await row('八行改名员工').waitFor();
+
+  // 10b) 1280×900 真实点击：客户改名（原客户+脱敏主账号号码 → 新名）。
+  const r10CustomerRenameDialog = page.getByRole('dialog', { name: '修改客户姓名' });
+  await page.getByRole('button', { name: '修改客户姓名', exact: true }).click();
+  await r10CustomerRenameDialog.waitFor();
+  await assertRealDialogVisible(r10CustomerRenameDialog, '1280×900客户改名');
+  const r10CustomerRenameText = await r10CustomerRenameDialog.innerText();
+  assert.ok(r10CustomerRenameText.includes('原客户：合成客户乙'), '应显示原客户名');
+  assert.ok(r10CustomerRenameText.includes('138****2100'), '应显示已有脱敏主账号号码');
+  await r10CustomerRenameDialog.getByRole('textbox', { name: '客户姓名', exact: true }).fill('八行改名客户');
+  assert.ok(
+    (await r10CustomerRenameDialog.innerText()).includes('新名：八行改名客户'),
+    '应显示原客户 → 新名',
+  );
+  await fillStepUp(r10CustomerRenameDialog, '000502');
+  await r10CustomerRenameDialog.getByRole('button', { name: '确认改名', exact: true }).click();
+  await r10CustomerRenameDialog.waitFor({ state: 'detached' });
+  await page.getByText(/客户姓名已改为「八行改名客户」/).waitFor();
+
+  // 10c) 1280×900 真实点击：整户停用。
+  const r10TenantStatusDialog = page.getByRole('dialog', { name: '整户停用客户' });
+  await page.getByRole('button', { name: '整户停用', exact: true }).click();
+  await r10TenantStatusDialog.waitFor();
+  await assertRealDialogVisible(r10TenantStatusDialog, '1280×900整户停用');
+  await fillStepUp(r10TenantStatusDialog, '000503');
+  await r10TenantStatusDialog.getByRole('button', { name: '确认整户停用', exact: true }).click();
+  await r10TenantStatusDialog.waitFor({ state: 'detached' });
+  await page.getByText(/客户「八行改名客户」已整户停用/).waitFor();
+
+  // 10d) 1280×900 真实点击：员工停用。
+  const r10EmployeeStatusDialog = page.getByRole('dialog', { name: '停用员工账号' });
+  await row('八行改名员工').getByRole('button', { name: '停用', exact: true }).click();
+  await r10EmployeeStatusDialog.waitFor();
+  await assertRealDialogVisible(r10EmployeeStatusDialog, '1280×900员工停用');
+  await fillStepUp(r10EmployeeStatusDialog, '000504');
+  await r10EmployeeStatusDialog.getByRole('button', { name: '确认停用', exact: true }).click();
+  await r10EmployeeStatusDialog.waitFor({ state: 'detached' });
+  await page.getByText(/已停用「八行改名员工」/).waitFor();
+
+  // 10e) 1280×900 真实点击：新建员工。
+  const r10EmployeeCreateDialog = page.getByRole('dialog', { name: '新建员工账号' });
+  await page.getByRole('button', { name: '新建员工账号', exact: true }).click();
+  await r10EmployeeCreateDialog.waitFor();
+  await r10EmployeeCreateDialog.getByRole('checkbox', { name: /合成公司甲/ }).waitFor();
+  await assertRealDialogVisible(r10EmployeeCreateDialog, '1280×900新建员工');
+  await r10EmployeeCreateDialog.getByRole('textbox', { name: '姓名', exact: true }).fill('八行新增员工');
+  await r10EmployeeCreateDialog.getByRole('textbox', { name: '手机号', exact: true }).fill('18900005001');
+  await r10EmployeeCreateDialog.getByRole('checkbox', { name: /合成公司甲/ }).check();
+  await r10EmployeeCreateDialog.getByRole('checkbox', { name: /综合岗位/ }).check();
+  await fillStepUp(r10EmployeeCreateDialog, '000505');
+  await r10EmployeeCreateDialog.getByRole('button', { name: '新建', exact: true }).click();
+  await r10EmployeeCreateDialog.waitFor({ state: 'detached' });
+  await page.getByText(/已新建员工「八行新增员工」/).waitFor();
+  await row('八行新增员工').waitFor();
+
+  // 10f) 1280×900 真实点击：新开客户。
+  const r10NewCustomerDialog = page.getByRole('dialog', { name: '新开客户' });
+  await page.getByRole('button', { name: '新开客户', exact: true }).click();
+  await r10NewCustomerDialog.waitFor();
+  await assertRealDialogVisible(r10NewCustomerDialog, '1280×900新开客户');
+  await r10NewCustomerDialog.getByRole('textbox', { name: '客户姓名', exact: true }).fill('八行新客户');
+  await r10NewCustomerDialog.getByRole('textbox', { name: '公司名称', exact: true }).fill('八行新公司');
+  await r10NewCustomerDialog.getByRole('textbox', { name: '手机号', exact: true }).fill('18900005002');
+  await fillStepUp(r10NewCustomerDialog, '000506');
+  await r10NewCustomerDialog.getByRole('button', { name: '确认开户', exact: true }).click();
+  await r10NewCustomerDialog.waitFor({ state: 'detached' });
+  await page.getByText(/已新开客户「八行新客户」/).waitFor();
+  await assertNoStepUpLeak('1280×900真实点击六写后', [
+    '000501',
+    '000502',
+    '000503',
+    '000504',
+    '000505',
+    '000506',
+  ]);
+
+  // 10g) 320px 窄屏真实点击：员工改名与客户改名都能正常确认（不 force、不放大屏幕）。
+  await page.setViewportSize({ width: 320, height: 800 });
+  await gotoDirectory(FULL_IDENTITY);
+  await selectTenant(TENANT_NAME[T2]);
+  await row('乙客户员工').waitFor();
+  const r10NarrowRenameDialog = page.getByRole('dialog', { name: '修改员工姓名' });
+  await row('乙客户员工').getByRole('button', { name: '改名', exact: true }).click();
+  await r10NarrowRenameDialog.waitFor();
+  await assertRealDialogVisible(r10NarrowRenameDialog, '320px员工改名');
+  await r10NarrowRenameDialog.getByRole('textbox', { name: '员工姓名', exact: true }).fill('窄屏改名员工');
+  await fillStepUp(r10NarrowRenameDialog, '000511');
+  await r10NarrowRenameDialog.getByRole('button', { name: '确认改名', exact: true }).click();
+  await r10NarrowRenameDialog.waitFor({ state: 'detached' });
+  await page.getByText(/员工姓名已改为「窄屏改名员工」/).waitFor();
+
+  const r10NarrowCustomerRenameDialog = page.getByRole('dialog', { name: '修改客户姓名' });
+  await page.getByRole('button', { name: '修改客户姓名', exact: true }).click();
+  await r10NarrowCustomerRenameDialog.waitFor();
+  await assertRealDialogVisible(r10NarrowCustomerRenameDialog, '320px客户改名');
+  await r10NarrowCustomerRenameDialog.getByRole('textbox', { name: '客户姓名', exact: true }).fill('窄屏改名客户');
+  await fillStepUp(r10NarrowCustomerRenameDialog, '000512');
+  await r10NarrowCustomerRenameDialog.getByRole('button', { name: '确认改名', exact: true }).click();
+  await r10NarrowCustomerRenameDialog.waitFor({ state: 'detached' });
+  await page.getByText(/客户姓名已改为「窄屏改名客户」/).waitFor();
+  await assertNoStepUpLeak('320px真实点击改名后', ['000511', '000512']);
+
+  // 10h) 409 重载清码且不重试：旧版本提交冲突 → 自动重载最新版本、清码、关闭确认、不自动重送。
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await gotoDirectory(FULL_IDENTITY);
+  await selectTenant(TENANT_NAME[T1]);
+  await row('综合员工甲').waitFor();
+  const r10EmployeesBeforeConflict = employeeRequests(T1).length;
+  const r10ConflictDialog = page.getByRole('dialog', { name: '修改员工姓名' });
+  await row('综合员工甲').getByRole('button', { name: '改名', exact: true }).click();
+  await r10ConflictDialog.waitFor();
+  await r10ConflictDialog.getByRole('textbox', { name: '员工姓名', exact: true }).fill('冲突改名员工');
+  const r10ConflictCode = await fillStepUp(r10ConflictDialog, '000521');
+  findEmployee(T1, EMP_A).version = 9;
+  writeFailureOnce = {
+    method: 'PATCH',
+    pathPattern: new RegExp(
+      `/api/v1/developer/customers/${T1}/employees/${EMP_A}/name$`,
+    ),
+    status: 409,
+    code: 'VERSION_CONFLICT',
+  };
+  await r10ConflictDialog.getByRole('button', { name: '确认改名', exact: true }).click();
+  await page.getByText('姓名已被其他人修改').waitFor();
+  await r10ConflictDialog.waitFor({ state: 'detached' });
+  await waitFor(
+    () => employeeRequests(T1).length > r10EmployeesBeforeConflict,
+    '409 后自动重载最新员工目录',
+  );
+  assert.equal(
+    employeeRequests(T1).at(-1).interaction,
+    null,
+    '409 后的自动重载不得带手动保活头',
+  );
+  const r10ConflictPatches = () =>
+    requests.filter(
+      (r) =>
+        r.method === 'PATCH' &&
+        r.path === `/api/v1/developer/customers/${T1}/employees/${EMP_A}/name`,
+    );
+  assert.equal(r10ConflictPatches().length, 1, '409 只发一次 PATCH');
+  await page.waitForTimeout(180);
+  assert.equal(r10ConflictPatches().length, 1, '409 不得自动重试');
+  assert.equal((await bodyText()).includes(RAW_ERROR_SENTINEL), false, '409 不得透传原始异常');
+  await row('综合员工甲').getByRole('button', { name: '改名', exact: true }).click();
+  await r10ConflictDialog.waitFor();
+  await assertStepUpCleared(r10ConflictDialog);
+  const r10ReopenedText = await r10ConflictDialog.innerText();
+  assert.ok(r10ReopenedText.includes('提交版本：v9'), '409 重载后必须显示最新版本 v9');
+  assert.equal(
+    await r10ConflictDialog.getByRole('button', { name: '确认改名', exact: true }).isDisabled(),
+    true,
+    '409 重开后动态码已清空，确认必须禁用',
+  );
+  await r10ConflictDialog.getByRole('button', { name: '取消', exact: true }).click();
+  await r10ConflictDialog.waitFor({ state: 'detached' });
+  await assertNoStepUpLeak('改名409重载清码后', [r10ConflictCode]);
+
+  // 10i) 客户搜索筛选：用户输入筛选必须带保活头；随后无手动操作的自动状态不继承。
+  await gotoDirectory(FULL_IDENTITY);
+  const customerGetsBefore = directoryRequests().length;
+  await page.getByPlaceholder('搜索客户名称').fill('合成客户');
+  await waitFor(
+    () => directoryRequests().length > customerGetsBefore,
+    '客户搜索筛选请求',
+  );
+  assert.equal(
+    directoryRequests().at(-1).interaction,
+    'manual',
+    '客户搜索筛选必须带手动保活头',
+  );
+  const customerGetsAfterSearch = directoryRequests().length;
+  await page.getByPlaceholder('搜索客户名称').fill('');
+  await page.waitForTimeout(150);
+  // 初始空关键词数据仍在 30 秒缓存新鲜期内：清空筛选直接复用缓存，不发自动请求。
+  assert.equal(
+    directoryRequests().length,
+    customerGetsAfterSearch,
+    '清空筛选命中新鲜缓存时不得额外发自动请求',
+  );
+
   assert.deepEqual(bad, [], `越界/未预期请求: ${bad.join('; ')}`);
   assert.deepEqual(external, [], `发生外站请求: ${external.join('; ')}`);
   console.log(
-    'developer-employee-ops e2e passed: permission combos (both/login/issue/neither/password-only) → target guards & zero requests → statuses pagination/strict matching/Shanghai time/out-of-order/search empty/error retry/403 clear → records on-demand/retry/blocked → issue confirm/double-click/exact If-Match+body/response validation/delivery once/refresh keeps dialog/close destroys/new version prevents stale → late response pagehide/popstate/tenant-switch/logout/unmount discard → 409/428/422/404/500/network/401/403 single POST no retry & safe copy → invalid response discards secret',
+    'developer-employee-ops e2e passed: permission combos (both/login/issue/neither/password-only) → target guards & zero requests → statuses pagination/strict matching/Shanghai time/out-of-order/search empty/error retry/403 clear → records on-demand/retry/blocked → issue confirm step-up/double-click/exact If-Match+body/response validation/delivery once/refresh keeps dialog/close destroys/new version prevents stale → late response pagehide/popstate/tenant-switch/logout/unmount discard → 409/428/422/404/500/network/401/403 single POST no retry & safe copy → invalid response discards secret → 6B seven sensitive writes: customer create/rename/status, employee create/rename/status, issue temp password with leading-zero TOTP header + manual interaction, unchanged bodies/If-Match/capability/target rules, cancel/target-change/duplicate-click zero-write/once, 401 /me recheck wait-next vs invalid clear, 429/409, tenant-switch/late-response drop, 320px, no URL/storage/clipboard/console leak, reads/auth no code header',
   );
 } finally {
   await context?.close().catch(() => undefined);

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   canEnterDeveloperConsole,
   canReadDeveloperAudit,
@@ -5,6 +6,7 @@ import {
 } from '../../lib/developer-access';
 import { Alert, Button, Card, CardHeader } from '../../ui';
 import { canReadCustomerDirectory, canReadDeveloperBusiness } from './developer-ops-rules';
+import { DeveloperSecurityPanel } from './DeveloperSecurityPanel';
 import './DeveloperOps.css';
 
 /**
@@ -15,6 +17,7 @@ import './DeveloperOps.css';
  */
 
 export interface DeveloperNavIdentity {
+  readonly id?: string;
   readonly name: string;
   readonly scopes: readonly string[];
 }
@@ -33,7 +36,21 @@ function linkClass(active: boolean): string {
 }
 
 export function DeveloperNav({ identity, current, onLogout, loggingOut = false }: DeveloperNavProps) {
+  const [securityOpen, setSecurityOpen] = useState(false);
   const scopes = identity?.scopes;
+  const identityKey = identity
+    ? `${identity.id ?? ''}|${identity.name}|${identity.scopes.join(',')}`
+    : 'anonymous';
+
+  useEffect(() => {
+    // 身份变化即关闭面板并由 key 卸载重建，清空密码/动态码/新恢复码等敏感状态。
+    setSecurityOpen(false);
+  }, [identityKey]);
+
+  const beginLogout = () => {
+    setSecurityOpen(false);
+    onLogout?.();
+  };
   const items: { key: DeveloperNavCurrent; label: string; href: string }[] = [];
   if (canReadDeveloperOverview(scopes)) {
     items.push({ key: 'overview', label: '工作台', href: '/developer/overview' });
@@ -71,16 +88,28 @@ export function DeveloperNav({ identity, current, onLogout, loggingOut = false }
       </div>
       <div className="dev-nav__right">
         {identity && (
+          <Button variant="sm" onClick={() => setSecurityOpen(true)}>
+            账号安全
+          </Button>
+        )}
+        {identity && (
           <span className="dev-nav__user" title="当前开发者身份">
             {identity.name}
           </span>
         )}
         {identity && onLogout && (
-          <Button variant="sm" disabled={loggingOut} onClick={onLogout}>
+          <Button variant="sm" disabled={loggingOut} onClick={beginLogout}>
             {loggingOut ? '退出中…' : '退出开发者登录'}
           </Button>
         )}
       </div>
+      {securityOpen && identity && (
+        <DeveloperSecurityPanel
+          key={identityKey}
+          identityName={identity.name}
+          onClose={() => setSecurityOpen(false)}
+        />
+      )}
     </nav>
   );
 }

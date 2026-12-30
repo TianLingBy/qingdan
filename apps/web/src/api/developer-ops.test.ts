@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createAdminAccountsApi } from './admin-accounts';
 import { ApiClient, ApiError } from './client';
 import { createDeveloperOpsApi } from './developer-ops';
 
@@ -245,6 +246,33 @@ describe('developer-ops API 接线（8 条真实契约）', () => {
       permissions: ['api_integration.create', 'developer_customer_accounts.read'],
     });
     expectNoCacheBypass(calls[0]!);
+    expect(new Headers(calls[0]!.init.headers).get('X-Developer-TOTP')).toBeNull();
+    expect(new Headers(calls[0]!.init.headers).get('X-Developer-Interaction')).toBeNull();
+  });
+
+  it('权限修改 PATCH 敏感确认：仅本次请求头带 6 位动态码（保留前导零）与 manual 交互标记，body/URL 不加字段', async () => {
+    const { api, calls } = makeApi(async () => jsonResponse(permissionsPayload));
+    await api.updateAccountPermissions(
+      ACCOUNT,
+      { permissions: ['developer_tenants.update'], extra: 'ignored' } as never,
+      7,
+      { totp: '000123', signal: new AbortController().signal },
+    );
+
+    expect(calls).toHaveLength(1);
+    const url = new URL(calls[0]!.url, 'https://qingdan.example');
+    expect(url.pathname).toBe(`/api/v1/admin-accounts/${ACCOUNT}/permissions`);
+    expect(url.search).toBe('');
+    const headers = new Headers(calls[0]!.init.headers);
+    expect(headers.get('If-Match')).toBe('"7"');
+    expect(headers.get('X-Developer-TOTP')).toBe('000123');
+    expect(headers.get('X-Developer-Interaction')).toBe('manual');
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({
+      permissions: ['developer_tenants.update'],
+    });
+    expect(String(calls[0]!.init.body)).not.toContain('000123');
+    expect(String(calls[0]!.url)).not.toContain('000123');
+    expectNoCacheBypass(calls[0]!);
   });
 
   it('独立签发权开关 PATCH：强 If-Match + 仅 granted 布尔，不影响七项权限体', async () => {
@@ -260,6 +288,31 @@ describe('developer-ops API 接线（8 条真实契约）', () => {
     expect(calls[0]!.init.method).toBe('PATCH');
     expect(new Headers(calls[0]!.init.headers).get('If-Match')).toBe('"4"');
     expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ granted: false });
+    expectNoCacheBypass(calls[0]!);
+    expect(new Headers(calls[0]!.init.headers).get('X-Developer-TOTP')).toBeNull();
+    expect(new Headers(calls[0]!.init.headers).get('X-Developer-Interaction')).toBeNull();
+  });
+
+  it('独立签发权开关 PATCH 敏感确认：仅本次请求头带 6 位动态码与 manual 标记，body 仍只有 granted', async () => {
+    const { api, calls } = makeApi(async () => jsonResponse({ ...permissionsPayload, version: 5 }));
+    await api.setEmployeePasswordGrant(
+      ACCOUNT,
+      { granted: true, permissions: ['developer_tenants.create'] } as never,
+      4,
+      { totp: '000456' },
+    );
+
+    expect(calls).toHaveLength(1);
+    const url = new URL(calls[0]!.url, 'https://qingdan.example');
+    expect(url.pathname).toBe(`/api/v1/admin-accounts/${ACCOUNT}/employee-password-grant`);
+    expect(url.search).toBe('');
+    const headers = new Headers(calls[0]!.init.headers);
+    expect(headers.get('If-Match')).toBe('"4"');
+    expect(headers.get('X-Developer-TOTP')).toBe('000456');
+    expect(headers.get('X-Developer-Interaction')).toBe('manual');
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ granted: true });
+    expect(String(calls[0]!.init.body)).not.toContain('000456');
+    expect(String(calls[0]!.url)).not.toContain('000456');
     expectNoCacheBypass(calls[0]!);
   });
 
@@ -294,6 +347,37 @@ describe('developer-ops API 接线（8 条真实契约）', () => {
     expect(headers.get('Authorization')).toBeNull();
     expect(String(calls[0]!.url)).not.toContain(SYNTHETIC_TEMP_PASSWORD);
     expect(calls[0]!.init.credentials).toBe('include');
+    expect(new Headers(calls[0]!.init.headers).get('X-Developer-TOTP')).toBeNull();
+    expect(new Headers(calls[0]!.init.headers).get('X-Developer-Interaction')).toBeNull();
+  });
+
+  it('单员工临时密码签发敏感确认：仅本次请求头带 6 位动态码（保留前导零）与 manual 标记，body/URL/幂等键不变', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(issuedPayload));
+    const { api, calls } = makeApi(fetchImpl);
+    await api.issueTemporaryEmployeePassword(
+      TENANT,
+      EMPLOYEE,
+      { confirm: true, totp: '001234' } as never,
+      4,
+      { totp: '001234', signal: new AbortController().signal },
+    );
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(1);
+    const url = new URL(calls[0]!.url, 'https://qingdan.example');
+    expect(url.pathname).toBe(
+      `/api/v1/developer/customers/${TENANT}/employees/${EMPLOYEE}/temporary-password`,
+    );
+    expect(url.search).toBe('');
+    const headers = new Headers(calls[0]!.init.headers);
+    expect(headers.get('If-Match')).toBe('"4"');
+    expect(headers.get('X-Developer-TOTP')).toBe('001234');
+    expect(headers.get('X-Developer-Interaction')).toBe('manual');
+    expect(headers.get('Idempotency-Key')).toBeNull();
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ confirm: true });
+    expect(String(calls[0]!.init.body)).not.toContain('001234');
+    expect(String(calls[0]!.url)).not.toContain('001234');
+    expectNoCacheBypass(calls[0]!);
   });
 
   it('签发显式确认缺失或 false 时拒绝且不发任何请求', async () => {
@@ -391,7 +475,6 @@ describe('developer-ops API 接线（8 条真实契约）', () => {
         return jsonResponse(account);
       },
     });
-    const { createAdminAccountsApi } = await import('./admin-accounts');
     const adminApi = createAdminAccountsApi(client);
     const page = await adminApi.list({ cursor: 'cur-1', limit: 5 });
     expect(page.items[0]?.capabilities).toEqual(account.capabilities);
@@ -421,5 +504,137 @@ describe('developer-ops API 接线（8 条真实契约）', () => {
     expect(new Headers(calls[2]!.init.headers).get('If-Match')).toBe('"6"');
     expect(JSON.parse(String(calls[2]!.init.body))).toEqual({ status: 'disabled' });
     expectNoCacheBypass(calls[2]!);
+    expect(new Headers(calls[1]!.init.headers).get('X-Developer-TOTP')).toBeNull();
+    expect(new Headers(calls[1]!.init.headers).get('X-Developer-Interaction')).toBeNull();
+    expect(new Headers(calls[2]!.init.headers).get('X-Developer-TOTP')).toBeNull();
+    expect(new Headers(calls[2]!.init.headers).get('X-Developer-Interaction')).toBeNull();
+  });
+
+  it('旧 admin-accounts 敏感写确认：新建/启停仅本次请求头带动态码与 manual 标记，body/URL 不加字段', async () => {
+    const calls: Call[] = [];
+    const account = {
+      id: ACCOUNT,
+      name: '合成账号',
+      phone: '138****0001',
+      status: 'disabled' as const,
+      createdAt: '2026-12-29T10:00:00.000Z',
+      version: 6,
+      capabilities: {
+        canViewPermissions: true,
+        canManageStatus: true,
+        canConfigureEmployeePasswordGrant: false,
+      },
+    };
+    const client = new ApiClient({
+      baseUrl: '/api/v1',
+      newRequestId: () => 'req-test',
+      fetchImpl: async (input, init) => {
+        calls.push({ url: String(input), init: init ?? {} });
+        return jsonResponse(init?.method === 'POST' ? { ...account, status: 'active' } : account, init?.method === 'POST' ? 201 : 200);
+      },
+    });
+    const adminApi = createAdminAccountsApi(client);
+
+    await adminApi.list({ limit: 100 }, { totp: '000777' } as never);
+    expect(new Headers(calls[0]!.init.headers).get('X-Developer-TOTP')).toBeNull();
+    expect(new Headers(calls[0]!.init.headers).get('X-Developer-Interaction')).toBeNull();
+
+    await adminApi.create(
+      { name: '新账号', phone: '13800000001', totp: '000789', extra: 'ignored' } as never,
+      { totp: '000789' },
+    );
+    const createHeaders = new Headers(calls[1]!.init.headers);
+    expect(createHeaders.get('X-Developer-TOTP')).toBe('000789');
+    expect(createHeaders.get('X-Developer-Interaction')).toBe('manual');
+    expect(createHeaders.get('If-Match')).toBeNull();
+    expect(new URL(calls[1]!.url, 'https://qingdan.example').search).toBe('');
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ name: '新账号', phone: '13800000001' });
+    expect(String(calls[1]!.init.body)).not.toContain('000789');
+    expectNoCacheBypass(calls[1]!);
+
+    await adminApi.setStatus(ACCOUNT, 'disabled', 6, { totp: '001234' });
+    const statusHeaders = new Headers(calls[2]!.init.headers);
+    expect(statusHeaders.get('If-Match')).toBe('"6"');
+    expect(statusHeaders.get('X-Developer-TOTP')).toBe('001234');
+    expect(statusHeaders.get('X-Developer-Interaction')).toBe('manual');
+    expect(new URL(calls[2]!.url, 'https://qingdan.example').search).toBe('');
+    expect(JSON.parse(String(calls[2]!.init.body))).toEqual({ status: 'disabled' });
+    expect(String(calls[2]!.init.body)).not.toContain('001234');
+    expectNoCacheBypass(calls[2]!);
+  });
+
+  it('名册 4 项敏感写遇 401/403/409/428/429 均只发一次并原样上抛，不重试', async () => {
+    const operations = [
+      async (api: ReturnType<typeof createDeveloperOpsApi>, adminApi: ReturnType<typeof createAdminAccountsApi>) => {
+        await adminApi.create({ name: '新账号', phone: '13800000001' }, { totp: '000123' });
+      },
+      async (api: ReturnType<typeof createDeveloperOpsApi>, adminApi: ReturnType<typeof createAdminAccountsApi>) => {
+        await adminApi.setStatus(ACCOUNT, 'disabled', 6, { totp: '000123' });
+      },
+      async (api: ReturnType<typeof createDeveloperOpsApi>) => {
+        await api.updateAccountPermissions(ACCOUNT, { permissions: [] }, 6, { totp: '000123' });
+      },
+      async (api: ReturnType<typeof createDeveloperOpsApi>) => {
+        await api.setEmployeePasswordGrant(ACCOUNT, { granted: true }, 6, { totp: '000123' });
+      },
+    ];
+    for (const [status, code] of [
+      [401, 'UNAUTHENTICATED'],
+      [403, 'FORBIDDEN'],
+      [409, 'VERSION_CONFLICT'],
+      [428, 'PRECONDITION_REQUIRED'],
+      [429, 'RATE_LIMITED'],
+    ] as const) {
+      for (const run of operations) {
+        const fetchImpl = vi.fn(async () =>
+          jsonResponse(
+            { code, message: '合成错误', ...(status === 429 ? { details: { retryAfterSeconds: 37 } } : {}) },
+            status,
+          ),
+        );
+        const { api, calls } = makeApi(fetchImpl);
+        const adminApi = createAdminAccountsApi(
+          new ApiClient({
+            baseUrl: '/api/v1',
+            fetchImpl,
+          }),
+        );
+        const error = await run(api, adminApi).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ApiError);
+        expect(error).toMatchObject({ status, code });
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+      }
+    }
+  });
+
+  it('读取端点即使误传 totp 也不发送动态码头', async () => {
+    const { api, calls } = makeApi(async () => jsonResponse(overviewPayload));
+    await api.getOverview({ totp: '000123' } as never);
+    await api.getAccountPermissions(ACCOUNT, { totp: '000123' } as never);
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(new Headers(call.init.headers).get('X-Developer-TOTP')).toBeNull();
+      expect(new Headers(call.init.headers).get('X-Developer-Interaction')).toBeNull();
+    }
+  });
+
+  it('读取端点仅按本次调用显式 interaction=manual 发送保活头；默认/自动调用不发送', async () => {
+    const { api, calls } = makeApi(async () => jsonResponse(overviewPayload));
+    await api.getOverview();
+    await api.getOverview({ interaction: 'manual' });
+    await api.listAuditEvents({ limit: 20 }, { interaction: 'manual' });
+    await api.listEmployeeLoginStatuses(TENANT, { limit: 20 }, { interaction: 'manual' });
+    await api.listEmployeeLoginRecords(TENANT, EMPLOYEE, { limit: 20 }, { interaction: 'manual' });
+    await api.getAccountPermissions(ACCOUNT, { interaction: 'manual' });
+
+    expect(calls.length).toBe(6);
+    expect(new Headers(calls[0]!.init.headers).get('X-Developer-Interaction')).toBeNull();
+    for (const call of calls.slice(1)) {
+      expect(new Headers(call.init.headers).get('X-Developer-Interaction')).toBe('manual');
+      expect(new Headers(call.init.headers).get('X-Developer-TOTP')).toBeNull();
+    }
+    // 同一读取方法下一次无选项调用仍不继承手动头。
+    await api.getOverview();
+    expect(new Headers(calls[6]!.init.headers).get('X-Developer-Interaction')).toBeNull();
   });
 });

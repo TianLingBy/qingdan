@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PageQuerySchema, pageSchema } from './pagination.js';
 import { defineRoute } from './registry.js';
+import { DEVELOPER_STEP_UP_REQUEST_HEADERS } from './http.js';
 
 const phone = z.string().regex(/^1\d{10}$/);
 const status = z.enum(['active', 'disabled']);
@@ -29,17 +30,26 @@ export const DeveloperPasswordLoginOptionsSchema = z.object({ passwordLoginEnabl
 export const DeveloperPasswordLoginInputSchema = z
   .object({ phone, password: z.string().min(1).max(128) })
   .strict();
+export const DEVELOPER_AUTH_NEXT_STATUSES = [
+  'password_change_required',
+  'enrollment_required',
+  'totp_required',
+] as const;
+export const DeveloperMfaNextStatusSchema = z.enum(DEVELOPER_AUTH_NEXT_STATUSES);
+export const DeveloperMfaNextSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('password_change_required') }).strict(),
+  z.object({ status: z.literal('enrollment_required') }).strict(),
+  z.object({ status: z.literal('totp_required') }).strict(),
+]);
+export type DeveloperMfaNextStatus = z.infer<typeof DeveloperMfaNextStatusSchema>;
+export type DeveloperMfaNext = z.infer<typeof DeveloperMfaNextSchema>;
 export const DeveloperPasswordChangeInputSchema = z
   .object({
-    phone,
-    currentPassword: z.string().min(1).max(128),
     newPassword: z.string().min(8).max(128),
   })
   .strict();
-export const DeveloperPasswordLoginOutputSchema = z.discriminatedUnion('status', [
-  AdminIdentitySchema.extend({ status: z.literal('ok') }),
-  z.object({ status: z.literal('password_change_required') }).strict(),
-]);
+export const DeveloperPasswordLoginOutputSchema = DeveloperMfaNextSchema;
+export const DeveloperPasswordChangeOutputSchema = DeveloperMfaNextSchema;
 
 const consoleRoute = { module: 'developer', domain: 'api_integration', ai: { policy: 'forbid' } } as const;
 const auth = '/api/v1/developer/auth';
@@ -58,14 +68,14 @@ export const ADMIN_ACCOUNT_ROUTES = [
     summary: '开发者内测密码登录开关', response: { status: 200, schema: DeveloperPasswordLoginOptionsSchema } }),
   defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_auth.password_login', method: 'POST',
     path: auth + '/password/login', action: 'read', publicAccess: true, audit: { kind: 'write' },
-    summary: '开发者内测密码登录（临时密码首次必须改密，改密前不发业务会话）',
+    summary: '开发者密码登录第一步（只返回首改/绑定验证器/动态码下一步，不直接签发会话）',
     request: { body: DeveloperPasswordLoginInputSchema },
     response: { status: 200, schema: DeveloperPasswordLoginOutputSchema } }),
   defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_auth.password_change', method: 'POST',
     path: auth + '/password/change', action: 'read', publicAccess: true, audit: { kind: 'write' },
-    summary: '开发者内测密码首次/重置后改密（成功后签发独立会话）',
+    summary: '开发者密码首次/重置后强改（只轮换挑战并返回下一步，不直接签发会话）',
     request: { body: DeveloperPasswordChangeInputSchema },
-    response: { status: 200, schema: AdminIdentitySchema } }),
+    response: { status: 200, schema: DeveloperPasswordChangeOutputSchema } }),
   defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_auth.me', method: 'GET',
     path: auth + '/me', action: 'read', summary: '当前开发者会话身份',
     response: { status: 200, schema: AdminIdentitySchema } }),
@@ -77,9 +87,11 @@ export const ADMIN_ACCOUNT_ROUTES = [
     request: { query: PageQuerySchema }, response: { status: 200, schema: AdminAccountPageSchema } }),
   defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_account.create', method: 'POST',
     path: directory, action: 'create', audit: { kind: 'write' }, summary: '创建默认只读的开发者管理员账号',
-    request: { body: AdminAccountCreateInputSchema }, response: { status: 201, schema: AdminAccountSchema } }),
+    request: { body: AdminAccountCreateInputSchema, headers: DEVELOPER_STEP_UP_REQUEST_HEADERS },
+    response: { status: 201, schema: AdminAccountSchema } }),
   defineRoute({ ...consoleRoute, operationId: 'api_integration.admin_account.update', method: 'PATCH',
     path: directory + '/{id}', action: 'update', audit: { kind: 'write' }, requiresIfMatch: true,
-    summary: '启用或停用开发者管理员账号', request: { body: AdminAccountStatusInputSchema },
+    summary: '启用或停用开发者管理员账号',
+    request: { body: AdminAccountStatusInputSchema, headers: DEVELOPER_STEP_UP_REQUEST_HEADERS },
     response: { status: 200, schema: AdminAccountSchema } }),
 ];

@@ -15,6 +15,7 @@ describe('DeveloperNav 导航按真实 scopes 显示', () => {
     expect(html).not.toContain('/developer/audit-logs');
     expect(html).not.toContain('/developer/business');
     expect(html).not.toContain('退出开发者登录');
+    expect(html).not.toContain('账号安全');
   });
 
   it('审计单权限、目录单权限都不显示业务只读，也不显示其他无权入口', () => {
@@ -25,6 +26,7 @@ describe('DeveloperNav 导航按真实 scopes 显示', () => {
       />,
     );
     expect(auditHtml).toContain('href="/developer/audit-logs"');
+    expect(auditHtml).toContain('账号安全');
     expect(auditHtml).not.toMatch(businessLink);
     expect(auditHtml).not.toContain('href="/developer"');
 
@@ -78,5 +80,23 @@ describe('DeveloperNav 导航按真实 scopes 显示', () => {
     }
     expect(html).toMatch(businessLink);
     expect(html).toContain('退出开发者登录');
+    expect(html).toContain('账号安全');
+  });
+
+  it('任何已登录运维身份都显示账号安全入口，无权页面入口保持隐藏', () => {
+    const minimal = renderToStaticMarkup(
+      <DeveloperNav identity={{ name: '最小权限运维', scopes: ['api_integration.read'] }} current="accounts" />,
+    );
+    expect(minimal).toContain('账号安全');
+    expect(minimal).toContain('href="/developer"');
+    expect(minimal).not.toContain('/developer/overview');
+    expect(minimal).not.toContain('/developer/audit-logs');
+    expect(minimal).not.toContain('/developer/customers');
+    expect(minimal).not.toContain('/developer/business');
+    const unnamedScopes = renderToStaticMarkup(
+      <DeveloperNav identity={{ name: '仅身份', scopes: [] }} current="accounts" />,
+    );
+    expect(unnamedScopes).toContain('账号安全');
+    expect(unnamedScopes).not.toContain('/developer/overview');
   });
 });

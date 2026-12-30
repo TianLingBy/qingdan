@@ -240,6 +240,10 @@ describe('developer-customers API 接线', () => {
     expect(calls[2]!.init.method).toBe('PATCH');
     expect(new Headers(calls[2]!.init.headers).get('If-Match')).toBe('"1"');
     expect(JSON.parse(String(calls[2]!.init.body))).toEqual({ status: '停用' });
+    for (const call of calls) {
+      expect(new Headers(call.init.headers).get('X-Developer-TOTP')).toBeNull();
+      expect(new Headers(call.init.headers).get('X-Developer-Interaction')).toBeNull();
+    }
   });
 
   it('改名：客户/员工各打 PATCH name 端点，body 只有 name，If-Match 用目标当前版本', async () => {
@@ -263,5 +267,172 @@ describe('developer-customers API 接线', () => {
     }
     expect(new Headers(calls[0]!.init.headers).get('If-Match')).toBe('"3"');
     expect(new Headers(calls[1]!.init.headers).get('If-Match')).toBe('"6"');
+    for (const call of calls) {
+      expect(new Headers(call.init.headers).get('X-Developer-TOTP')).toBeNull();
+      expect(new Headers(call.init.headers).get('X-Developer-Interaction')).toBeNull();
+    }
+  });
+
+  it('6 项客户/员工敏感写：仅本次请求头带 6 位动态码（保留前导零）+ manual，body/URL/If-Match 保持原契约', async () => {
+    const calls: Call[] = [];
+    const employeeId = 'e1e1e1e1-1111-4111-8111-111111111111';
+    const responses: unknown[] = [
+      {
+        id: employeeId,
+        tenantId: TENANT_A,
+        name: '改名员工',
+        phoneMasked: '189****2001',
+        status: '停用',
+        isOwner: false,
+        version: 3,
+      },
+      { tenantId: TENANT_A, name: '改名客户', version: 4 },
+      {
+        id: employeeId,
+        tenantId: TENANT_A,
+        name: '改名员工',
+        phoneMasked: '189****2001',
+        status: '在职',
+        isOwner: false,
+        version: 4,
+      },
+      {
+        id: employeeId,
+        tenantId: TENANT_A,
+        name: '新员工',
+        phoneMasked: '189****2009',
+        status: '在职',
+        isOwner: false,
+        version: 1,
+      },
+      {
+        tenantId: TENANT_A,
+        name: '合成客户',
+        status: '启用',
+        version: 1,
+        company: { id: 'c1', name: '首家公司', code: '0001' },
+        position: { id: 'p1', name: '普通员工' },
+        owner: { id: 'o1', employeeNo: '000001', name: '老板', phoneMasked: '189****0001', status: '在职', version: 1 },
+      },
+      { tenantId: TENANT_A, name: '合成客户', status: '停用', version: 2 },
+    ];
+    const api = apiWith(async () => jsonResponse(responses[calls.length - 1]), calls);
+
+    await api.setEmployeeStatus(TENANT_A, employeeId, { status: '停用' }, 2, { totp: '000101' });
+    await api.renameCustomer(TENANT_A, '改名客户', 3, { totp: '000102' });
+    await api.renameEmployee(TENANT_A, employeeId, '改名员工', 3, { totp: '000103' });
+    await api.createEmployee(
+      TENANT_A,
+      {
+        name: '新员工',
+        phone: '18900002009',
+        companyIds: ['c1'],
+        positionIds: ['p1'],
+      },
+      { totp: '000104' },
+    );
+    await api.createCustomer(
+      { name: '合成客户', companyName: '首家公司', ownerName: '老板', phone: '18900001234' },
+      { totp: '000105' },
+    );
+    await api.setTenantStatus(TENANT_A, '停用', 1, { totp: '000106' });
+
+    expect(calls).toHaveLength(6);
+    const expected = [
+      { path: `/api/v1/developer/customers/${TENANT_A}/employees/${employeeId}/status`, method: 'PATCH', ifMatch: '"2"', body: { status: '停用' }, totp: '000101' },
+      { path: `/api/v1/developer/customers/${TENANT_A}/name`, method: 'PATCH', ifMatch: '"3"', body: { name: '改名客户' }, totp: '000102' },
+      { path: `/api/v1/developer/customers/${TENANT_A}/employees/${employeeId}/name`, method: 'PATCH', ifMatch: '"3"', body: { name: '改名员工' }, totp: '000103' },
+      {
+        path: `/api/v1/developer/customers/${TENANT_A}/employees`,
+        method: 'POST',
+        ifMatch: null,
+        body: { name: '新员工', phone: '18900002009', companyIds: ['c1'], positionIds: ['p1'] },
+        totp: '000104',
+      },
+      { path: '/api/v1/developer/customers', method: 'POST', ifMatch: null, body: { name: '合成客户', companyName: '首家公司', ownerName: '老板', phone: '18900001234' }, totp: '000105' },
+      { path: `/api/v1/developer/customers/${TENANT_A}/status`, method: 'PATCH', ifMatch: '"1"', body: { status: '停用' }, totp: '000106' },
+    ];
+    for (let i = 0; i < expected.length; i += 1) {
+      const item = expected[i]!;
+      const call = calls[i]!;
+      const url = new URL(call.url, 'https://qingdan.example');
+      expect(url.pathname).toBe(item.path);
+      expect(url.search).toBe('');
+      expect(call.init.method).toBe(item.method);
+      expect(call.init.credentials).toBe('include');
+      const headers = new Headers(call.init.headers);
+      expect(headers.get('If-Match')).toBe(item.ifMatch);
+      expect(headers.get('X-Developer-TOTP')).toBe(item.totp);
+      expect(headers.get('X-Developer-Interaction')).toBe('manual');
+      expect(JSON.parse(String(call.init.body))).toEqual(item.body);
+      expect(String(call.init.body)).not.toContain(item.totp);
+      expect(url.search).not.toContain(item.totp);
+    }
+  });
+
+  it('6 项敏感写遇 401/403/409/428/429 均只发一次并原样上抛，不自动重试', async () => {
+    const employeeId = 'e1e1e1e1-1111-4111-8111-111111111111';
+    const operations = [
+      (api: ReturnType<typeof createDeveloperCustomersApi>) =>
+        api.setEmployeeStatus(TENANT_A, employeeId, { status: '停用' }, 2, { totp: '000101' }),
+      (api: ReturnType<typeof createDeveloperCustomersApi>) =>
+        api.renameCustomer(TENANT_A, '改名客户', 3, { totp: '000102' }),
+      (api: ReturnType<typeof createDeveloperCustomersApi>) =>
+        api.renameEmployee(TENANT_A, employeeId, '改名员工', 3, { totp: '000103' }),
+      (api: ReturnType<typeof createDeveloperCustomersApi>) =>
+        api.createEmployee(TENANT_A, { name: '新员工', phone: '18900002009', companyIds: ['c1'], positionIds: ['p1'] }, { totp: '000104' }),
+      (api: ReturnType<typeof createDeveloperCustomersApi>) =>
+        api.createCustomer({ name: '合成客户', companyName: '首家公司', ownerName: '老板', phone: '18900001234' }, { totp: '000105' }),
+      (api: ReturnType<typeof createDeveloperCustomersApi>) =>
+        api.setTenantStatus(TENANT_A, '停用', 1, { totp: '000106' }),
+    ];
+    for (const [status, code] of [
+      [401, 'UNAUTHENTICATED'],
+      [403, 'FORBIDDEN'],
+      [409, 'VERSION_CONFLICT'],
+      [428, 'PRECONDITION_REQUIRED'],
+      [429, 'RATE_LIMITED'],
+    ] as const) {
+      for (const run of operations) {
+        const calls: Call[] = [];
+        const fetchImpl = async () => jsonResponse({ code, message: '合成错误' }, status);
+        const api = apiWith(fetchImpl as typeof fetch, calls);
+        const error = await run(api).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ApiError);
+        expect(error).toMatchObject({ status, code });
+        expect(calls).toHaveLength(1);
+      }
+    }
+  });
+
+  it('目录读取仅显式 interaction=manual 时带保活头，默认自动/无选项绝不带', async () => {
+    const calls: Call[] = [];
+    const api = apiWith(
+      async (input) => {
+        const path = new URL(String(input), 'https://x').pathname;
+        if (path.endsWith('/employees')) return jsonResponse({ items: [], nextCursor: null });
+        if (path.endsWith('/employee-options')) {
+          return jsonResponse({ companies: [], positions: [] });
+        }
+        if (path.endsWith('/status-summary')) {
+          return jsonResponse({ tenantId: TENANT_A, version: 1, totalEmployees: 0, activeEmployees: 0, disabledEmployees: 0 });
+        }
+        return jsonResponse({ items: [], nextCursor: null });
+      },
+      calls,
+    );
+    await api.listCustomers();
+    await api.listCustomers({ limit: 20 }, { interaction: 'manual' });
+    await api.listEmployees(TENANT_A);
+    await api.listEmployees(TENANT_A, { limit: 20 }, { interaction: 'manual' });
+    await api.getEmployeeOptions(TENANT_A, { interaction: 'manual' });
+    await api.getTenantSummary(TENANT_A, { interaction: 'manual' });
+    expect(calls).toHaveLength(6);
+    expect(new Headers(calls[0]!.init.headers).get('X-Developer-Interaction')).toBeNull();
+    expect(new Headers(calls[2]!.init.headers).get('X-Developer-Interaction')).toBeNull();
+    for (const call of [calls[1]!, calls[3]!, calls[4]!, calls[5]!]) {
+      expect(new Headers(call.init.headers).get('X-Developer-Interaction')).toBe('manual');
+      expect(new Headers(call.init.headers).get('X-Developer-TOTP')).toBeNull();
+    }
   });
 });
